@@ -114,7 +114,7 @@ export default function DiscoveryImportPage() {
                 <td><span className={`import-status import-${row.import_status.toLowerCase()}`}>{row.import_status.replaceAll("_", " ")}</span><div className="import-subline">{row.match_reason}</div></td>
               </tr>)}
             </tbody></table></div>
-            <p className="discovery-note">New leads are stored separately in lead_data/intrigue_imported_leads.csv, then shown alongside the 20 existing prospects. Imported records start as pending, unresearched, and not approved for contact.</p>
+            <p className="discovery-note">New leads are added to the Lead Hunter database alongside the existing prospects. Imported records start as pending, unresearched, and not approved for contact.</p>
           </section>
         </>}
       </main>

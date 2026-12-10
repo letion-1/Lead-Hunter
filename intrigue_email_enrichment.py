@@ -23,6 +23,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import lead_db
+
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "lead_data"
 DEST = DATA / "intrigue_email_contacts.csv"
@@ -163,14 +165,11 @@ def classify(address: str, domain: str) -> tuple[str, str]:
 
 
 def load_leads() -> list[dict[str, str]]:
-    result: list[dict[str, str]] = []
-    for name in ("intrigue_review_queue.csv", "intrigue_imported_leads.csv"):
-        file = DATA / name
-        if not file.exists():
-            continue
-        with file.open("r", encoding="utf-8-sig", newline="") as stream:
-            result.extend(dict(row) for row in csv.DictReader(stream) if row.get("lead_number"))
-    return result
+    conn = lead_db.connect()
+    try:
+        return [{k: "" if v is None else str(v) for k, v in row.items()} for row in lead_db.list_prospects(conn)]
+    finally:
+        conn.close()
 
 
 def load_existing() -> list[dict[str, str]]:

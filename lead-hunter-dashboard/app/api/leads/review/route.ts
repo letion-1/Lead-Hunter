@@ -1,146 +1,42 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { parse } from "csv-parse/sync";
-import {
-  dataDir,
-  queuePath,
-  storePath,
-  readReviewStore,
-  reviewKey,
-  type Decision,
-  type ReviewRecord,
-} from "../../../review-store";
+import { DECISIONS, getProspect, reviewerName, reviewHistory, saveReview, type Decision } from "../../../lib/db";
+import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../../lib/local-request";
+import { revokeIfRejected } from "../../../proposal-store";
 
-type QueueLead = {
-  lead_number: string;
-  company: string;
-  website: string;
-  phone: string;
-};
+const LEAD_ID = /^(?:[0-9]{1,5}|imp-[a-f0-9]{24})$/;
 
-const allowed: Decision[] = [
-  "PENDING",
-  "SHORTLIST",
-  "NEEDS_RESEARCH",
-  "REJECTED",
-];
-
-let writeQueue: Promise<unknown> = Promise.resolve();
+/** Review history for one prospect: GET /api/leads/review?lead=<lead_number> */
+export async function GET(request: Request) {
+  if (!isLocalRequest(request)) return localOnly();
+  const lead = new URL(request.url).searchParams.get("lead") || "";
+  if (!LEAD_ID.test(lead)) return Response.json({ error: "Invalid lead" }, { status: 400 });
+  if (!getProspect(lead)) return Response.json({ error: "Prospect not found" }, { status: 404 });
+  return Response.json({ history: reviewHistory(lead) }, { headers: { "Cache-Control": "no-store" } });
+}
 
 export async function POST(request: Request) {
+  if (!isLocalWrite(request)) return localOnly();
   try {
-    const origin = request.headers.get("origin");
-    const host = request.headers.get("host");
-
-    if (origin && new URL(origin).host !== host) {
-      return Response.json(
-        { error: "Cross-origin request rejected." },
-        { status: 403 }
-      );
-    }
-
-    const raw = await request.text();
-
-    if (raw.length > 8000) {
-      return Response.json(
-        { error: "Request too large." },
-        { status: 413 }
-      );
-    }
-
-    const input = JSON.parse(raw);
+    const input = await readJsonObject(request, 8000);
+    if (!input) return Response.json({ error: "Invalid request." }, { status: 400 });
 
     const leadNumber = String(input.lead_number ?? "");
-    const company = String(input.company ?? "");
     const decision = String(input.decision ?? "");
     const notes = String(input.notes ?? "").trim();
 
-    if (
-      !allowed.includes(decision as Decision) ||
-      notes.length > 2000
-    ) {
-      return Response.json(
-        { error: "Invalid decision or notes." },
-        { status: 400 }
-      );
+    if (!LEAD_ID.test(leadNumber) || !DECISIONS.includes(decision as Decision) || notes.length > 2000) {
+      return Response.json({ error: "Invalid decision or notes." }, { status: 400 });
+    }
+    const lead = getProspect(leadNumber);
+    if (!lead || (input.company !== undefined && lead.company !== String(input.company))) {
+      return Response.json({ error: "Prospect not found in current queue." }, { status: 404 });
     }
 
-    const csv = await readFile(queuePath, "utf8");
-
-    const leads = parse(csv, {
-      columns: true,
-      bom: true,
-      skip_empty_lines: true,
-    }) as QueueLead[];
-
-    // Include imported leads when saving review decisions.
-    let importedLeads: QueueLead[] = [];
-    try {
-      const extraCsv = await readFile(
-        dataDir + "/intrigue_imported_leads.csv", "utf8"
-      );
-      importedLeads = parse(extraCsv, {
-        columns: true, bom: true, skip_empty_lines: true,
-      }) as QueueLead[];
-    } catch (err) {
-      if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) {
-        throw err;
-      }
-    }
-    const lead = [...leads, ...importedLeads].find(
-      item =>
-        item.lead_number === leadNumber &&
-        item.company === company
-    );
-
-    if (!lead) {
-      return Response.json(
-        { error: "Prospect not found in current queue." },
-        { status: 404 }
-      );
-    }
-
-    const task = writeQueue.then(async () => {
-      const records = await readReviewStore();
-
-      const saved: ReviewRecord = {
-        company: lead.company,
-        decision: decision as Decision,
-        notes,
-        updated_at: new Date().toISOString(),
-      };
-
-      records[reviewKey(lead)] = saved;
-
-      await mkdir(dataDir, { recursive: true });
-
-      const tempFile =
-        storePath + "." + process.pid + "." +
-        Date.now() + ".tmp";
-
-      await writeFile(
-        tempFile,
-        JSON.stringify(records, null, 2),
-        { encoding: "utf8", flag: "wx" }
-      );
-
-      await rename(tempFile, storePath);
-
-      return saved;
-    });
-
-    writeQueue = task.then(
-      () => undefined,
-      () => undefined
-    );
-
-    const saved = await task;
-
-    return Response.json({ ok: true, saved });
+    const actor = reviewerName();
+    const saved = saveReview(leadNumber, decision as Decision, notes, actor);
+    revokeIfRejected(leadNumber, decision, actor);
+    return Response.json({ ok: true, saved, history: reviewHistory(leadNumber) });
   } catch (error) {
     console.error("Review save failed:", error);
-    return Response.json(
-      { error: "Could not save review decision." },
-      { status: 500 }
-    );
+    return Response.json({ error: "Could not save review decision." }, { status: 500 });
   }
 }

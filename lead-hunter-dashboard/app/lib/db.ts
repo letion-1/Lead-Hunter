@@ -1,0 +1,225 @@
+// SQLite data layer for the dashboard. One database file shared with the Python
+// workers (lead_db.py); schema in ../db/schema.sql. node:sqlite is synchronous, so
+// each call below runs to completion before another request can touch the database
+// from this process. Multi-statement writes use BEGIN IMMEDIATE so the Python
+// workers cannot interleave.
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { domainKey, phoneKey } from "./identity";
+
+export const rootDir = path.resolve(process.cwd(), "..");
+export const dataDir = path.join(rootDir, "lead_data");
+
+export type Decision = "PENDING" | "SHORTLIST" | "NEEDS_RESEARCH" | "REJECTED";
+export const DECISIONS: Decision[] = ["PENDING", "SHORTLIST", "NEEDS_RESEARCH", "REJECTED"];
+
+export type Lead = Record<string, string>;
+export type ReviewRecord = { lead_number: string; decision: Decision; notes: string; reviewer: string; updated_at: string };
+export type ReviewEvent = ReviewRecord & { id: number; source: string; created_at: string };
+export type ProposalStatus = "DRAFT" | "APPROVED";
+export type ProposalRow = {
+  lead_number: string; company: string; status: ProposalStatus; service_id: string; language: string;
+  price_eur: string; title: string; body: string; reviewer_notes: string; source_url: string;
+  source_quote: string; evidence_hash: string; approved_hash: string; approved_by: string;
+  approved_at: string; created_at: string; updated_at: string;
+};
+export type ApprovalAction = "APPROVED" | "REVOKED" | "INVALIDATED";
+export type ApprovalEvent = {
+  id: number; lead_number: string; action: ApprovalAction; actor: string; reason: string;
+  content_hash: string; created_at: string;
+};
+
+type GlobalWithDb = typeof globalThis & { __leadHunterDb?: { file: string; db: DatabaseSync } };
+
+export function databaseFile(): string {
+  return process.env.LEAD_HUNTER_DB || path.join(dataDir, "lead_hunter.db");
+}
+
+/** Open (once per process) and bring the schema up to date. */
+export function getDb(): DatabaseSync {
+  const holder = globalThis as GlobalWithDb;
+  const file = databaseFile();
+  if (holder.__leadHunterDb?.file === file) return holder.__leadHunterDb.db;
+  holder.__leadHunterDb?.db.close();
+  if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;");
+  db.exec(readFileSync(path.join(rootDir, "db", "schema.sql"), "utf8"));
+  db.exec("PRAGMA foreign_keys = ON;");
+  holder.__leadHunterDb = { file, db };
+  return db;
+}
+
+export function closeDb(): void {
+  const holder = globalThis as GlobalWithDb;
+  holder.__leadHunterDb?.db.close();
+  holder.__leadHunterDb = undefined;
+}
+
+export function tx<T>(work: (db: DatabaseSync) => T): T {
+  const db = getDb();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work(db);
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export const now = () => new Date().toISOString();
+
+function plain<T>(row: unknown): T {
+  return { ...(row as object) } as T;
+}
+
+// ---------------------------------------------------------------- prospects
+
+const PROSPECT_VIEW = `
+  SELECT p.*, COALESCE(r.decision, 'PENDING') AS human_decision,
+         COALESCE(r.notes, '') AS reviewer_notes, COALESCE(r.updated_at, '') AS reviewed_at
+  FROM prospects p LEFT JOIN reviews r ON r.lead_number = p.lead_number`;
+
+function asLead(row: unknown): Lead {
+  const lead: Lead = {};
+  for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+    lead[key] = value === null || value === undefined ? "" : String(value);
+  }
+  return lead;
+}
+
+export function listProspects(): Lead[] {
+  return getDb().prepare(PROSPECT_VIEW + " ORDER BY p.rowid").all().map(asLead);
+}
+
+export function getProspect(leadNumber: string): Lead | null {
+  const row = getDb().prepare(PROSPECT_VIEW + " WHERE p.lead_number = ?").get(leadNumber);
+  return row ? asLead(row) : null;
+}
+
+const PROSPECT_TEXT_FIELDS = [
+  "company", "website", "phone", "email", "emails", "email_status", "category", "address",
+  "google_maps", "source_id", "review_rating", "review_count", "data_source",
+  "discovery_source_url", "discovery_job_id", "source_url", "source_quote", "fit_hypothesis",
+  "confidence", "potential_opportunity", "discovery_question", "proposal_draft", "ai_status",
+  "review_status", "possible_duplicate_of", "contact_permission", "imported_at",
+] as const;
+
+/** Insert new imported prospects. Fails (and inserts nothing) if any id already exists. */
+export function insertImportedProspects(rows: Lead[]): number {
+  return tx(db => {
+    const stamp = now();
+    const columns = ["lead_number", ...PROSPECT_TEXT_FIELDS, "origin", "domain", "phone_key", "created_at", "updated_at"];
+    const insert = db.prepare(
+      `INSERT INTO prospects (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`
+    );
+    for (const row of rows) {
+      const values: SQLInputValue[] = [
+        row.lead_number,
+        ...PROSPECT_TEXT_FIELDS.map(field => (row[field] ?? "").trim()),
+        "imported", domainKey(row.website || ""), phoneKey(row.phone || ""),
+        row.imported_at || stamp, stamp,
+      ];
+      insert.run(...values);
+    }
+    return rows.length;
+  });
+}
+
+// ------------------------------------------------------------------ reviews
+
+export function getReview(leadNumber: string): ReviewRecord | null {
+  const row = getDb().prepare("SELECT * FROM reviews WHERE lead_number = ?").get(leadNumber);
+  return row ? plain<ReviewRecord>(row) : null;
+}
+
+/** Save the current decision and append it to the history (only when something changed). */
+export function saveReview(leadNumber: string, decision: Decision, notes: string, reviewer: string): ReviewRecord {
+  return tx(db => {
+    const prior = db.prepare("SELECT decision, notes FROM reviews WHERE lead_number = ?").get(leadNumber) as
+      { decision: string; notes: string } | undefined;
+    const record: ReviewRecord = { lead_number: leadNumber, decision, notes, reviewer, updated_at: now() };
+    if (prior && prior.decision === decision && prior.notes === notes) {
+      return plain<ReviewRecord>(db.prepare("SELECT * FROM reviews WHERE lead_number = ?").get(leadNumber));
+    }
+    if (!prior && decision === "PENDING" && !notes) return record;
+    db.prepare(`INSERT INTO reviews (lead_number, decision, notes, reviewer, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (lead_number) DO UPDATE SET decision = excluded.decision, notes = excluded.notes,
+      reviewer = excluded.reviewer, updated_at = excluded.updated_at`)
+      .run(leadNumber, decision, notes, reviewer, record.updated_at);
+    db.prepare(`INSERT INTO review_events (lead_number, decision, notes, reviewer, source, created_at)
+      VALUES (?, ?, ?, ?, 'dashboard', ?)`).run(leadNumber, decision, notes, reviewer, record.updated_at);
+    return record;
+  });
+}
+
+export function reviewHistory(leadNumber: string): ReviewEvent[] {
+  return getDb().prepare("SELECT * FROM review_events WHERE lead_number = ? ORDER BY id DESC")
+    .all(leadNumber).map(row => plain<ReviewEvent>(row));
+}
+
+// ----------------------------------------------------------------- research
+
+export function getResearchData<T>(leadNumber: string): T | null {
+  const row = getDb().prepare("SELECT data FROM research_results WHERE lead_number = ?").get(leadNumber) as
+    { data: string } | undefined;
+  return row ? JSON.parse(row.data) as T : null;
+}
+
+export function allResearchData<T>(): Record<string, T> {
+  const result: Record<string, T> = {};
+  for (const row of getDb().prepare("SELECT lead_number, data FROM research_results").all() as
+    { lead_number: string; data: string }[]) {
+    result[row.lead_number] = JSON.parse(row.data) as T;
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------- proposals
+
+export function getProposal(leadNumber: string): ProposalRow | null {
+  const row = getDb().prepare("SELECT * FROM proposals WHERE lead_number = ?").get(leadNumber);
+  return row ? plain<ProposalRow>(row) : null;
+}
+
+export function allProposals(): Record<string, ProposalRow> {
+  const result: Record<string, ProposalRow> = {};
+  for (const row of getDb().prepare("SELECT * FROM proposals").all()) {
+    const proposal = plain<ProposalRow>(row);
+    result[proposal.lead_number] = proposal;
+  }
+  return result;
+}
+
+const PROPOSAL_COLUMNS = [
+  "lead_number", "company", "status", "service_id", "language", "price_eur", "title", "body",
+  "reviewer_notes", "source_url", "source_quote", "evidence_hash", "approved_hash", "approved_by",
+  "approved_at", "created_at", "updated_at",
+] as const;
+
+/** Insert or replace a proposal row (callers enforce the business rules inside tx()). */
+export function writeProposal(db: DatabaseSync, proposal: ProposalRow): void {
+  db.prepare(`INSERT INTO proposals (${PROPOSAL_COLUMNS.join(", ")})
+    VALUES (${PROPOSAL_COLUMNS.map(() => "?").join(", ")})
+    ON CONFLICT (lead_number) DO UPDATE SET
+    ${PROPOSAL_COLUMNS.filter(c => c !== "lead_number").map(c => `${c} = excluded.${c}`).join(", ")}`)
+    .run(...PROPOSAL_COLUMNS.map(column => proposal[column]));
+}
+
+export function addApprovalEvent(db: DatabaseSync, event: Omit<ApprovalEvent, "id">): void {
+  db.prepare(`INSERT INTO approval_events (lead_number, action, actor, reason, content_hash, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(event.lead_number, event.action, event.actor, event.reason, event.content_hash, event.created_at);
+}
+
+export function approvalHistory(leadNumber: string): ApprovalEvent[] {
+  return getDb().prepare("SELECT * FROM approval_events WHERE lead_number = ? ORDER BY id DESC")
+    .all(leadNumber).map(row => plain<ApprovalEvent>(row));
+}
+
+export function reviewerName(): string {
+  return (process.env.LEAD_HUNTER_REVIEWER || "local reviewer").slice(0, 80);
+}

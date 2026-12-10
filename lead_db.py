@@ -1,0 +1,111 @@
+"""Lead Hunter SQLite access for the Python workers.
+
+The database lives at lead_data/lead_hunter.db (override with LEAD_HUNTER_DB).
+The schema is db/schema.sql, shared with the dashboard (app/lib/db.ts).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "lead_data"
+SCHEMA = ROOT / "db" / "schema.sql"
+
+DECISIONS = ("PENDING", "SHORTLIST", "NEEDS_RESEARCH", "REJECTED")
+
+# Hosts that identify a platform, not a business. Kept in step with app/lib/identity.ts.
+SHARED_HOSTS = (
+    "mobile.de", "home.mobile.de", "facebook.com", "instagram.com",
+    "google.com", "maps.google.com", "linktr.ee",
+)
+
+
+def db_path() -> Path:
+    return Path(os.environ.get("LEAD_HUNTER_DB") or DATA / "lead_hunter.db")
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def connect(path: Path | str | None = None) -> sqlite3.Connection:
+    target = Path(path) if path else db_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(target, timeout=10, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 10000")
+    conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def normalize_name(value: str) -> str:
+    text = unicodedata.normalize("NFKD", value or "")
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def domain_key(url: str) -> str:
+    try:
+        split = urlsplit((url or "").strip())
+    except ValueError:
+        return ""
+    if split.scheme not in ("http", "https") or not split.hostname:
+        return ""
+    host = split.hostname.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if any(host == item or host.endswith("." + item) for item in SHARED_HOSTS):
+        return ""
+    return host
+
+
+def phone_key(value: str) -> str:
+    digits = re.sub(r"\D", "", value or "")
+    if digits.startswith("0049"):
+        digits = digits[2:]
+    if digits.startswith("490"):  # "+49 (0)211 ..." written with the trunk zero
+        digits = "49" + digits[3:]
+    elif digits.startswith("0") and len(digits) >= 9:
+        digits = "49" + digits[1:]
+    return digits if len(digits) >= 9 else ""
+
+
+def _row(row: sqlite3.Row | None) -> dict | None:
+    return dict(row) if row is not None else None
+
+
+PROSPECT_VIEW = """
+SELECT p.*, COALESCE(r.decision, 'PENDING') AS human_decision,
+       COALESCE(r.notes, '') AS reviewer_notes
+FROM prospects p LEFT JOIN reviews r ON r.lead_number = p.lead_number
+"""
+
+
+def get_prospect(conn: sqlite3.Connection, lead_number: str) -> dict | None:
+    return _row(conn.execute(PROSPECT_VIEW + " WHERE p.lead_number = ?", (lead_number,)).fetchone())
+
+
+def list_prospects(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(row) for row in conn.execute(PROSPECT_VIEW + " ORDER BY p.rowid")]
+
+
+def upsert_research(conn: sqlite3.Connection, lead_number: str, data: dict) -> None:
+    conn.execute(
+        """
+        INSERT INTO research_results (lead_number, data, ai_status, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (lead_number) DO UPDATE SET
+          data = excluded.data, ai_status = excluded.ai_status, updated_at = excluded.updated_at
+        """,
+        (lead_number, json.dumps(data, ensure_ascii=False), str(data.get("ai_status") or ""),
+         str(data.get("updated_at") or now())),
+    )

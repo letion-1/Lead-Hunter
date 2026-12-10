@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { parse } from "csv-parse/sync";
+import {
+  addApprovalEvent, getProposal, getProspect, getResearchData, getReview, tx, now, writeProposal,
+  type Lead, type ProposalRow,
+} from "./lib/db";
 
-export type Lead = Record<string, string>;
+export type { Lead } from "./lib/db";
 export type EvidencePage = { url: string; excerpt: string };
 export type Research = {
   company?: string;
@@ -18,28 +19,7 @@ export type Research = {
 };
 export type Language = "en" | "de";
 export type OfferId = "receptionist" | "quotation" | "crm" | "platform" | "custom";
-export type Proposal = {
-  lead_number: string;
-  company: string;
-  status: "DRAFT";
-  service_id: OfferId;
-  language: Language;
-  price_eur: string;
-  title: string;
-  body: string;
-  reviewer_notes: string;
-  source_url: string;
-  source_quote: string;
-  evidence_hash: string;
-  created_at: string;
-  updated_at: string;
-  contact_permission: "NOT_ASSESSED_DO_NOT_SEND";
-};
-
-const root = path.resolve(process.cwd(), "..");
-const data = path.join(root, "lead_data");
-const resultDir = path.join(data, "research_results");
-const draftDir = path.join(data, "proposal_drafts");
+export type Proposal = ProposalRow & { service_id: OfferId; language: Language };
 
 export const offers: Record<OfferId, { en: string; de: string; suggested: string }> = {
   receptionist: { en: "AI Receptionist & Appointment Intake", de: "KI-Telefonassistenz und Terminaufnahme", suggested: "1500" },
@@ -55,43 +35,11 @@ export function isOfferId(value: unknown): value is OfferId {
 export function isLanguage(value: unknown): value is Language {
   return value === "en" || value === "de";
 }
-export function recordKey(number: string): string {
-  return createHash("sha256").update(number).digest("hex").slice(0, 24);
+export function readResearch(number: string): Research | null {
+  return getResearchData<Research>(number);
 }
-function researchFile(number: string): string {
-  return path.join(resultDir, `${recordKey(number)}.json`);
-}
-function draftFile(number: string): string {
-  return path.join(draftDir, `${recordKey(number)}.json`);
-}
-export async function optionalJson<T>(filename: string): Promise<T | null> {
-  try {
-    return JSON.parse(await readFile(filename, "utf8")) as T;
-  } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return null;
-    throw error;
-  }
-}
-export async function readLeads(): Promise<Lead[]> {
-  const leads: Lead[] = [];
-  for (const file of ["intrigue_review_queue.csv", "intrigue_imported_leads.csv"]) {
-    try {
-      const content = await readFile(path.join(data, file), "utf8");
-      if (content.trim()) {
-        leads.push(...(parse(content, { columns: true, bom: true, skip_empty_lines: true }) as Lead[]));
-      }
-    } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") continue;
-      throw error;
-    }
-  }
-  return leads;
-}
-export async function readResearch(number: string): Promise<Research | null> {
-  return optionalJson<Research>(researchFile(number));
-}
-export async function readDraft(number: string): Promise<Proposal | null> {
-  return optionalJson<Proposal>(draftFile(number));
+export function readDraft(number: string): Proposal | null {
+  return getProposal(number) as Proposal | null;
 }
 const compact = (value: string) => value.replace(/\s+/g, " ").trim().toLocaleLowerCase();
 export function verifiedEvidence(research: Research | null): boolean {
@@ -180,13 +128,119 @@ export function createProposal(lead: Lead, research: Research, offerId: OfferId,
     lead_number: lead.lead_number, company, status: "DRAFT", service_id: offerId, language,
     price_eur: price, title, body, reviewer_notes: "",
     source_url: url, source_quote: quote, evidence_hash: evidenceHash(research),
-    created_at: stamp, updated_at: stamp, contact_permission: "NOT_ASSESSED_DO_NOT_SEND",
+    approved_hash: "", approved_by: "", approved_at: "",
+    created_at: stamp, updated_at: stamp,
   };
 }
-export async function saveDraft(proposal: Proposal): Promise<void> {
-  await mkdir(draftDir, { recursive: true });
-  const destination = draftFile(proposal.lead_number);
-  const temporary = `${destination}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
-  await writeFile(temporary, JSON.stringify(proposal, null, 2), { encoding: "utf8", flag: "wx" });
-  await rename(temporary, destination);
+
+
+// ------------------------------------------------------------ draft workflow
+// Every function below re-reads the current state inside one transaction, so a
+// decision is always made on the latest data.
+
+type Outcome = { code: number; error: string } | { code: 200; proposal: Proposal };
+const fail = (code: number, error: string): Outcome => ({ code, error });
+
+/** Hash of exactly what a human approves. Any change to it voids the approval. */
+export function contentHash(p: Pick<Proposal, "title" | "body" | "price_eur" | "service_id" | "language" | "evidence_hash">): string {
+  return createHash("sha256").update(JSON.stringify([
+    p.title, p.body, p.price_eur, p.service_id, p.language, p.evidence_hash,
+  ])).digest("hex");
+}
+
+/** True only when a human approved this exact content and nothing has changed since. */
+export function isApprovedForOutreach(proposal: Proposal | null, research: Research | null): boolean {
+  return Boolean(proposal && proposal.status === "APPROVED" && proposal.approved_hash &&
+    proposal.approved_hash === contentHash(proposal) &&
+    verifiedEvidence(research) && research && proposal.evidence_hash === evidenceHash(research));
+}
+
+export function createDraft(leadNumber: string, offerId: OfferId, language: Language): Outcome {
+  return tx(db => {
+    const lead = getProspect(leadNumber);
+    if (!lead) return fail(404, "Lead not found");
+    const research = readResearch(leadNumber);
+    if (!research || !verifiedEvidence(research)) {
+      return fail(409, "Research needs a verified source quotation before a proposal can be drafted.");
+    }
+    if (getProposal(leadNumber)) return fail(409, "A draft already exists for this business. Edit it instead of overwriting it.");
+    const proposal = createProposal(lead, research, offerId, language);
+    writeProposal(db, proposal);
+    return { code: 200, proposal };
+  });
+}
+
+export type DraftEdits = Pick<Proposal, "title" | "body" | "reviewer_notes" | "price_eur" | "service_id" | "language">;
+
+export function saveDraftEdits(leadNumber: string, edits: DraftEdits, actor: string): Outcome {
+  return tx(db => {
+    const prior = readDraft(leadNumber);
+    if (!prior) return fail(404, "Create a draft before saving edits.");
+    const research = readResearch(leadNumber);
+    if (!research || !verifiedEvidence(research) || prior.evidence_hash !== evidenceHash(research)) {
+      return fail(409, "Research has changed since this draft was created. Preserve the draft and review the new evidence before updating.");
+    }
+    const stamp = now();
+    const next: Proposal = { ...prior, ...edits, updated_at: stamp };
+    if (prior.status === "APPROVED" && contentHash(next) !== prior.approved_hash) {
+      next.status = "DRAFT";
+      next.approved_hash = ""; next.approved_by = ""; next.approved_at = "";
+      addApprovalEvent(db, {
+        lead_number: leadNumber, action: "INVALIDATED", actor,
+        reason: "Proposal edited after approval", content_hash: contentHash(next), created_at: stamp,
+      });
+    }
+    writeProposal(db, next);
+    return { code: 200, proposal: next };
+  });
+}
+
+/** Why a draft cannot be approved yet, or null when it can. */
+export function approvalBlocker(leadNumber: string): string | null {
+  const proposal = readDraft(leadNumber);
+  if (!proposal) return "Create and review a proposal draft first.";
+  if (proposal.status === "APPROVED") return "This proposal is already approved.";
+  if (getReview(leadNumber)?.decision !== "SHORTLIST") return "Shortlist the prospect in the review queue before approving outreach.";
+  const research = readResearch(leadNumber);
+  if (!research || !verifiedEvidence(research) || proposal.evidence_hash !== evidenceHash(research)) {
+    return "The research evidence changed or is unverified. Reconcile it before approving.";
+  }
+  return null;
+}
+
+export function approveDraft(leadNumber: string, expectedHash: string, actor: string, reason: string): Outcome {
+  return tx(db => {
+    const blocker = approvalBlocker(leadNumber);
+    if (blocker) return fail(409, blocker);
+    const proposal = readDraft(leadNumber) as Proposal;
+    const hash = contentHash(proposal);
+    if (hash !== expectedHash) return fail(409, "The proposal changed since you opened it. Reload and review it again.");
+    const stamp = now();
+    const next: Proposal = { ...proposal, status: "APPROVED", approved_hash: hash, approved_by: actor, approved_at: stamp };
+    writeProposal(db, next);
+    addApprovalEvent(db, { lead_number: leadNumber, action: "APPROVED", actor, reason, content_hash: hash, created_at: stamp });
+    return { code: 200, proposal: next };
+  });
+}
+
+export function revokeApproval(leadNumber: string, actor: string, reason: string): Outcome {
+  return tx(db => {
+    const proposal = readDraft(leadNumber);
+    if (!proposal) return fail(404, "No proposal for this prospect.");
+    if (proposal.status !== "APPROVED") return fail(409, "This proposal is not approved.");
+    const stamp = now();
+    const next: Proposal = { ...proposal, status: "DRAFT", approved_hash: "", approved_by: "", approved_at: "" };
+    writeProposal(db, next);
+    addApprovalEvent(db, {
+      lead_number: leadNumber, action: "REVOKED", actor, reason, content_hash: contentHash(proposal), created_at: stamp,
+    });
+    return { code: 200, proposal: next };
+  });
+}
+
+/** Moving a prospect off the shortlist withdraws any outreach approval it had. */
+export function revokeIfRejected(leadNumber: string, decision: string, actor: string): void {
+  if (decision === "SHORTLIST") return;
+  const proposal = readDraft(leadNumber);
+  if (proposal?.status === "APPROVED") revokeApproval(leadNumber, actor, `Review decision changed to ${decision}`);
 }

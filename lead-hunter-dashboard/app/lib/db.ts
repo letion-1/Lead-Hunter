@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { domainKey, phoneKey } from "./identity";
-import { ddlPath, inTx, postgresDb, schemaFor, sqliteDb, usePostgres, WORKSPACE_TABLES, type Db } from "./sql";
+import { ddlText, inTx, postgresDb, schemaFor, sqliteDb, usePostgres, WORKSPACE_TABLES, type Db } from "./sql";
 import { currentTenant } from "./tenant";
 
 export const rootDir = process.env.LEAD_HUNTER_ROOT || path.resolve(process.cwd(), "..");
@@ -68,7 +68,7 @@ export function openSqlite(): DatabaseSync {
   const { DatabaseSync: Sqlite } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const db = new Sqlite(file);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;");
-  db.exec(readFileSync(path.join(rootDir, "db", "schema.sql"), "utf8"));
+  db.exec(ddlText("schema"));
   // Columns added after a table first shipped (CREATE TABLE IF NOT EXISTS cannot add them).
   const sendLogColumns = db.prepare("PRAGMA table_info(send_log)").all().map(column => String((column as { name: string }).name));
   if (!sendLogColumns.includes("step")) db.exec("ALTER TABLE send_log ADD COLUMN step INTEGER NOT NULL DEFAULT 0");
@@ -86,7 +86,7 @@ export function database(): Db {
     const joined = inTx(`pg:${schema}`);
     if (joined) return joined;
     let db = cache.get(schema);
-    if (!db) { db = postgresDb(schema, WORKSPACE_TABLES, ddlPath(rootDir, "schema")); cache.set(schema, db); }
+    if (!db) { db = postgresDb(schema, WORKSPACE_TABLES, "schema"); cache.set(schema, db); }
     return db;
   }
   const file = databaseFile();

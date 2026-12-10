@@ -137,3 +137,9 @@ describe("postgres", () => {
     assert.equal((await jobs.openJobs()).length, 0);
   });
 });
+
+test("the embedded table definitions match db/*.sql (run node tools/embed-sql.mjs after editing them)", async () => {
+  const { generated } = await import("../tools/embed-sql.mjs");
+  const { readFileSync } = await import("node:fs");
+  assert.equal(readFileSync(new URL("../app/lib/schema-sql.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n"), generated());
+});

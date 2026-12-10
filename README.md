@@ -8,7 +8,11 @@ Lead Hunter is INTRIGUE's local prospecting tool. It finds businesses (OpenStree
 | --- | --- |
 | `lead-hunter-dashboard/` | Next.js 16 / React 19 dashboard and API routes (overview, discovery, research, review, proposals) |
 | `lead_discovery.py`, `lead_research.py`, `lead_qualify.py`, `lead_ai_analyst.py`, `lead_review_queue.py` | Batch pipeline: discover → research → qualify → AI review → review queue |
-| `lead_research_one.py` | Researches a single lead (called by the dashboard's Research page) |
+| `research_engine.py` | Polite website crawler (up to 6 pages, robots.txt) and evidence-backed signal detection |
+| `opportunity.py` | Service matching rules, optional verified AI review, and the 0-100 opportunity score |
+| `db/services.json` | INTRIGUE service catalogue used for matching |
+| `lead_research_one.py` | Researches and scores one prospect (called by the dashboard's Research page) |
+| `lead_research_batch.py` | Researches many prospects in one run (called by the Top opportunities page) |
 | `intrigue_osm_discovery.py` | OpenStreetMap discovery fallback (called by the dashboard) |
 | `intrigue_email_enrichment.py`, `intrigue_discovery_emails.py` | Website-only contact email scanning (called by the dashboard) |
 | `db/schema.sql` | SQLite schema, shared by the dashboard and the Python workers |
@@ -56,6 +60,19 @@ Node.js 22.13 or newer is required (the dashboard uses the built-in `node:sqlite
 .venv\Scripts\python -m unittest discover tests
 cd lead-hunter-dashboard; npm test
 ```
+
+## Research and ranking
+
+- **Top opportunities** (dashboard) ranks every researched, non-rejected prospect by a 0-100 score and shows the best-fitting service, the reasons, a quote from the website, and an insight question. "Why this score" opens the breakdown and all evidence.
+- Research reads up to six public pages per website (home, contact, services, booking, about, careers, prices/FAQ), one request at a time, respecting robots.txt. It detects signals such as phone-only booking, quote requests, hiring, several locations, no video, no HTTPS or no mobile layout. Every signal keeps the page URL and the literal text it came from.
+- Signals are matched to the five services in `db/services.json` by explainable rules. Score = service fit (50) + evidence (20) + business activity from reviews and hiring (20) + reachability (10).
+- **AI review** (optional, needs `OPENROUTER_API_KEY`) reads the pages and proposes up to three opportunities. An AI finding is kept only if its quote appears word for word on the cited page; everything else is discarded and counted.
+- Websites that time out or block the crawler are stored but left unscored, and are retried later (6 hours, or 7 days when blocked).
+- From the command line:
+  ```powershell
+  .venv\Scripts\python lead_research_batch.py --limit 30          # add --ai for the AI review
+  .venv\Scripts\python lead_research_batch.py --rescore           # re-apply the rules to stored research, no web requests
+  ```
 
 ## Review and approval
 

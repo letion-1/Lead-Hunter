@@ -223,3 +223,83 @@ export function approvalHistory(leadNumber: string): ApprovalEvent[] {
 export function reviewerName(): string {
   return (process.env.LEAD_HUNTER_REVIEWER || "local reviewer").slice(0, 80);
 }
+
+// ------------------------------------------------------------ opportunities
+
+export type Opportunity = {
+  id: number; lead_number: string; service: string; fit: number; confidence: "high" | "medium" | "low";
+  title: string; hypothesis: string; insight_question: string; reasons: string[];
+  evidence: { signal: string; label: string; url: string; quote?: string; detail?: string }[];
+  source: "rules" | "ai" | "rules+ai"; created_at: string;
+};
+export type RankedProspect = {
+  rank: number; lead_number: string; company: string; website: string; category: string; address: string;
+  phone: string; review_count: string; review_rating: string; human_decision: string; has_proposal: boolean;
+  score: number; breakdown: { fit: number; evidence: number; activity: number; reachability: number };
+  reasons: string[]; top_service: string; research_status: string; scored_at: string;
+  opportunities: Opportunity[];
+};
+
+function asOpportunity(row: unknown): Opportunity {
+  const raw = plain<Record<string, unknown>>(row);
+  return { ...raw, reasons: JSON.parse(String(raw.reasons)), evidence: JSON.parse(String(raw.evidence)) } as Opportunity;
+}
+
+export function allOpportunities(): Record<string, Opportunity[]> {
+  const result: Record<string, Opportunity[]> = {};
+  for (const row of getDb().prepare("SELECT * FROM opportunities ORDER BY lead_number, fit DESC, id").all()) {
+    const opp = asOpportunity(row);
+    (result[opp.lead_number] ||= []).push(opp);
+  }
+  return result;
+}
+
+export function opportunitiesFor(leadNumber: string): Opportunity[] {
+  return getDb().prepare("SELECT * FROM opportunities WHERE lead_number = ? ORDER BY fit DESC, id")
+    .all(leadNumber).map(asOpportunity);
+}
+
+/** Researched prospects ranked by score. Rejected prospects are left out. */
+export function rankedProspects(limit = 30): RankedProspect[] {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT p.lead_number, p.company, p.website, p.category, p.address, p.phone, p.review_count, p.review_rating,
+           COALESCE(r.decision, 'PENDING') AS human_decision,
+           EXISTS (SELECT 1 FROM proposals d WHERE d.lead_number = p.lead_number) AS has_proposal,
+           s.score, s.breakdown, s.reasons, s.top_service, s.research_status, s.scored_at
+    FROM prospect_scores s
+    JOIN prospects p ON p.lead_number = s.lead_number
+    LEFT JOIN reviews r ON r.lead_number = p.lead_number
+    WHERE COALESCE(r.decision, 'PENDING') <> 'REJECTED'
+    ORDER BY s.score DESC, p.company
+    LIMIT ?`).all(limit) as Record<string, unknown>[];
+  const opps = db.prepare("SELECT * FROM opportunities WHERE lead_number = ? ORDER BY fit DESC, id");
+  return rows.map((row, index) => ({
+    rank: index + 1,
+    lead_number: String(row.lead_number), company: String(row.company), website: String(row.website),
+    category: String(row.category), address: String(row.address), phone: String(row.phone),
+    review_count: String(row.review_count), review_rating: String(row.review_rating),
+    human_decision: String(row.human_decision), has_proposal: Boolean(row.has_proposal),
+    score: Number(row.score), breakdown: JSON.parse(String(row.breakdown)), reasons: JSON.parse(String(row.reasons)),
+    top_service: String(row.top_service), research_status: String(row.research_status), scored_at: String(row.scored_at),
+    opportunities: opps.all(String(row.lead_number)).map(asOpportunity),
+  }));
+}
+
+export type Coverage = { prospects: number; researched: number; unreadable: number; rejected: number };
+
+/** researched = scored; unreadable = website could not be read yet (timeout or blocked), will be retried. */
+export function researchCoverage(): Coverage {
+  const row = getDb().prepare(`
+    SELECT (SELECT COUNT(*) FROM prospects) AS prospects,
+           (SELECT COUNT(*) FROM prospect_scores) AS researched,
+           (SELECT COUNT(*) FROM research_results r WHERE json_type(r.data, '$.signals') IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM prospect_scores s WHERE s.lead_number = r.lead_number)) AS unreadable,
+           (SELECT COUNT(*) FROM reviews WHERE decision = 'REJECTED') AS rejected`).get() as Coverage;
+  return { ...row };
+}
+
+export type Service = { id: string; en: string; de: string; summary: string };
+export function serviceCatalogue(): Service[] {
+  return (JSON.parse(readFileSync(path.join(rootDir, "db", "services.json"), "utf8")) as { services: Service[] }).services;
+}

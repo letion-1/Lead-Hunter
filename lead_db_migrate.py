@@ -37,6 +37,7 @@ TEXT_FIELDS = (
     "review_status", "possible_duplicate_of", "contact_permission", "imported_at",
 )
 SCORE_FIELDS = ("priority", "score_reasons", "suggested_service")
+LISTING_FIELDS = ("category", "address", "review_count", "review_rating", "google_maps", "source_id")
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -90,6 +91,10 @@ def upsert_prospect(conn: sqlite3.Connection, lead: dict[str, str], origin: str,
     values["ai_status"] = values["ai_status"] or "not_analyzed"
     values["contact_permission"] = values["contact_permission"] or "NOT_ASSESSED_DO_NOT_SEND"
     values.update({field: (score.get(field) or "").strip() for field in SCORE_FIELDS})
+    # The queue CSV lacks listing data; take it from the qualified CSV when missing.
+    for field in LISTING_FIELDS:
+        if not values[field]:
+            values[field] = (score.get(field) or "").strip()
     values.update({
         "lead_number": number,
         "origin": origin,

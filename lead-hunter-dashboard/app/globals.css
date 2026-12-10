@@ -279,3 +279,43 @@ blockquote{margin:0;border-left:3px solid var(--gold);padding:17px 18px;backgrou
 .approval-panel small{color:#8591a0;font-size:11px}
 .approval-state{margin:0;font-size:13px;color:#5b6573}
 .approval-ok{color:#357453;font-weight:600}
+
+/* Phase 3: top opportunities */
+.opp-run{margin:18px 0;padding:16px 18px;border:1px solid #e6e9ee;border-radius:14px;background:#fff;display:grid;gap:10px}
+.opp-run h2{margin:0;font-size:16px}
+.opp-run-controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.opp-run-controls label{display:flex;gap:6px;align-items:center;font-size:13px}
+.opp-progress{display:grid;gap:6px;font-size:13px}
+.opp-bar{height:6px;border-radius:4px;background:#eef1f5;overflow:hidden;min-width:120px}
+.opp-bar span{display:block;height:100%;background:#b8903a}
+.opp-filters{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px}
+.opp-filters button{border:1px solid #dfe3e9;background:#fff;border-radius:999px;padding:6px 12px;font-size:12px;cursor:pointer}
+.opp-filters button.active{background:#1d2533;color:#fff;border-color:#1d2533}
+.opp-list{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.opp-card{display:grid;grid-template-columns:44px 1fr;gap:14px;padding:16px 18px;border:1px solid #e6e9ee;border-radius:14px;background:#fff}
+.opp-rank{font-size:22px;font-weight:700;color:#b8903a;text-align:center}
+.opp-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.opp-head h3{margin:0;font-size:16px}
+.opp-head p{margin:2px 0 0;font-size:12px}
+.opp-score{text-align:right;line-height:1}
+.opp-score strong{font-size:26px}
+.opp-score small{color:#8591a0}
+.opp-service{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:12px}
+.opp-chip{background:#f3eddf;color:#7a5d1d;border-radius:999px;padding:3px 10px;font-weight:600}
+.opp-chip-ai{background:#e8f3ec;color:#357453}
+.opp-confidence{text-transform:capitalize;color:#6b7684}
+.opp-high{color:#357453;font-weight:600}
+.opp-title{margin:8px 0 4px;font-weight:600}
+.opp-reasons{margin:4px 0;padding-left:18px;font-size:13px;color:#4a5563}
+.opp-quote{margin:8px 0;padding:8px 12px;border-left:3px solid #b8903a;background:#fbf8f1;font-size:13px}
+.opp-question{margin:6px 0;font-size:13px}
+.opp-question span{display:block;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:#8591a0}
+.opp-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.opp-decision{margin-left:auto;font-size:12px}
+.opp-details{margin-top:12px;display:grid;gap:10px}
+.opp-breakdown{display:grid;gap:6px}
+.opp-breakdown>div{display:grid;grid-template-columns:130px 1fr 44px;gap:10px;align-items:center;font-size:12px}
+.opp-evidence{font-size:12px;padding-left:18px}
+.research-opp{margin:8px 0;padding:10px 12px;border:1px solid #ece6d6;border-radius:10px;background:#fffcf4;font-size:13px}
+.research-opp ul{margin:6px 0;padding-left:18px}
+.research-signals{font-size:13px;padding-left:18px}

@@ -1,4 +1,4 @@
-"""Run from the repo root: .venv\Scripts\python -m unittest discover tests"""
+r"""Run from the repo root: .venv\Scripts\python -m unittest discover tests"""
 import csv
 import hashlib
 import json

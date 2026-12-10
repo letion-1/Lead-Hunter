@@ -188,7 +188,7 @@ How it fits together:
 
 ### 1. Create the Supabase project
 
-1. At [supabase.com](https://supabase.com), create a project. Pick the **Frankfurt (eu-central-1)** region, next to Vercel's `fra1` in `vercel.json`. Save the database password somewhere safe.
+1. At [supabase.com](https://supabase.com), create a project. Pick a region near you and set the same area in `vercel.json` ("regions"): it is `dub1` (Dublin), next to West EU (Ireland, eu-west-1). Save the database password somewhere safe.
 2. Click **Connect** at the top of the project. Copy two connection strings and put your database password in each:
    - **Transaction pooler** (port 6543) for Vercel.
    - **Session pooler** (port 5432) for the worker and the migration script.

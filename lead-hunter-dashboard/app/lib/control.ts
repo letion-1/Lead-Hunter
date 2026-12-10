@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { defaultDatabaseFile, now, rootDir } from "./db";
-import { CONTROL_SCHEMA, CONTROL_TABLES, ddlPath, postgresDb, sqliteDb, usePostgres, type Db } from "./sql";
+import { CONTROL_SCHEMA, CONTROL_TABLES, ddlText, postgresDb, sqliteDb, usePostgres, type Db } from "./sql";
 import { atLeast, currentTenant, type Role, type Tenant, type TenantUser } from "./tenant";
 
 export type Workspace = { id: number; slug: string; name: string; created_at: string };
@@ -29,7 +29,7 @@ function openControlSqlite(): DatabaseSync {
   const { DatabaseSync: Sqlite } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const db = new Sqlite(file);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000; PRAGMA foreign_keys = ON;");
-  db.exec(readFileSync(path.join(rootDir, "db", "control.sql"), "utf8"));
+  db.exec(ddlText("control"));
   // The default workspace is the existing single-business data (lead_data/lead_hunter.db).
   db.prepare("INSERT OR IGNORE INTO workspaces (id, slug, name, created_at) VALUES (1, 'default', ?, ?)")
     .run(process.env.LEAD_HUNTER_WORKSPACE_NAME || "INTRIGUE Studios", now());
@@ -41,7 +41,7 @@ function openControlSqlite(): DatabaseSync {
 export async function controlDb(): Promise<Db> {
   if (!usePostgres()) return sqliteDb(openControlSqlite, `sqlite:${controlFile()}`);
   const holder = globalThis as Holder;
-  if (!holder.__leadHunterControlPg) holder.__leadHunterControlPg = postgresDb(CONTROL_SCHEMA, CONTROL_TABLES, ddlPath(rootDir, "control"));
+  if (!holder.__leadHunterControlPg) holder.__leadHunterControlPg = postgresDb(CONTROL_SCHEMA, CONTROL_TABLES, "control");
   const db = holder.__leadHunterControlPg;
   if (!holder.__leadHunterControlSeeded) {
     await db.run("INSERT OR IGNORE INTO workspaces (id, slug, name, created_at) VALUES (1, 'default', ?, ?)", [process.env.LEAD_HUNTER_WORKSPACE_NAME || "INTRIGUE Studios", now()]);

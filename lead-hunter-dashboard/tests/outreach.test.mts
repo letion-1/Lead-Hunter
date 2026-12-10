@@ -10,7 +10,7 @@ const QUOTE = "Termine vereinbaren Sie bitte telefonisch unter";
 const research = { evidence_status: "read", pages: [{ url: "https://praxis-sonne.de/kontakt", excerpt: `Kontakt. ${QUOTE} 0211 123.` }] };
 const opp = (service: string, evidence: object[]) => ({ service, fit: 60, evidence }) as never;
 
-test("only evidence that still holds can open a message", () => {
+test("only evidence that still holds can open a message", async () => {
   const found = draftingEvidence(lead, research, [
     opp("ai_receptionist", [
       { signal: "opening_hours", label: "Hours", url: "https://praxis-sonne.de/kontakt", detail: "no fact sentence for this" },
@@ -24,7 +24,7 @@ test("only evidence that still holds can open a message", () => {
   assert.deepEqual(draftingEvidence(lead, null, [opp("ai_receptionist", [])]), []);
 });
 
-test("German and English drafts", () => {
+test("German and English drafts", async () => {
   const e: Evidence = { service: "ai_receptionist", signal: "phone_booking", label: "", url: "https://praxis-sonne.de/kontakt", quote: QUOTE, detail: "" };
   const de = composeOutreach(lead, e, "de", "Mara Klein");
   assert.match(de.title, /Praxis Sonne/);
@@ -44,13 +44,13 @@ test("German and English drafts", () => {
   assert.notEqual(de.evidence_hash, en.evidence_hash);
 });
 
-test("language follows the address", () => {
+test("language follows the address", async () => {
   assert.equal(defaultLanguage(lead), "de");
   assert.equal(defaultLanguage({ address: "106 Rue Herriot, 69002 Lyon, France", website: "https://x.fr" } as never), "en");
   assert.equal(defaultLanguage({ address: "Hauptstraße 5, Essen", website: "" } as never), "de");
 });
 
-test("AI wording must keep the quote and add no numbers, links or emails", () => {
+test("AI wording must keep the quote and add no numbers, links or emails", async () => {
   const e: Evidence = { service: "ai_receptionist", signal: "phone_booking", label: "", url: "u", quote: QUOTE, detail: "" };
   const draft = composeOutreach(lead, e, "de", "");
   const ok = { title: "Frage zu Ihren Anrufen", body: draft.body.replace("Guten Tag,", "Hallo,") };

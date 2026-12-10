@@ -1,7 +1,9 @@
-"""Lead Hunter SQLite access for the Python workers.
+"""Lead Hunter database access for the Python workers.
 
-The database lives at lead_data/lead_hunter.db (override with LEAD_HUNTER_DB).
-The schema is db/schema.sql, shared with the dashboard (app/lib/db.ts).
+Locally the database is SQLite at lead_data/lead_hunter.db (override with LEAD_HUNTER_DB).
+When the dashboard is hosted on Supabase, the worker passes DATABASE_URL and
+LEAD_HUNTER_PG_SCHEMA (the workspace's schema) and the same calls go to Postgres.
+The schema is db/schema.sql, shared with the dashboard (app/lib/db.ts and app/lib/sql.ts).
 """
 from __future__ import annotations
 
@@ -35,7 +37,62 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def connect(path: Path | str | None = None) -> sqlite3.Connection:
+class PgRow(dict):
+    """A Postgres row that reads like sqlite3.Row: by column name or by position."""
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+    def __iter__(self):  # unpacking a row gives its values, as with sqlite3.Row
+        return iter(list(self.values()))
+
+    def keys(self):  # dict(row) still works
+        return list(super().keys())
+
+
+class PgConnection:
+    """The small part of sqlite3.Connection the workers use, on top of psycopg."""
+
+    def __init__(self, url: str, schema: str):
+        import psycopg  # only needed in hosted mode (requirements.txt: psycopg[binary])
+
+        if not re.fullmatch(r"ws_[a-z0-9_]+", schema):
+            raise ValueError("Invalid LEAD_HUNTER_PG_SCHEMA")
+
+        def row_factory(cursor):
+            names = [c.name for c in cursor.description or []]
+            return lambda values: PgRow(zip(names, values))
+
+        self._conn = psycopg.connect(url, autocommit=True, row_factory=row_factory, prepare_threshold=None)
+        # The dashboard creates the schema and its tables before queuing work.
+        self._conn.execute(f'SET search_path TO "{schema}"')
+
+    @staticmethod
+    def _sql(sql: str) -> str | None:
+        text = sql.strip()
+        if text.upper().startswith("PRAGMA"):
+            return None
+        if text.upper() == "BEGIN IMMEDIATE":
+            return "BEGIN"
+        text = text.replace("%", "%%").replace("?", "%s")
+        return text
+
+    def execute(self, sql: str, params=()):
+        query = self._sql(sql)
+        if query is None:
+            return self._conn.cursor()
+        return self._conn.execute(query, tuple(params))
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def connect(path: Path | str | None = None):
+    url = os.environ.get("DATABASE_URL", "")
+    if url.startswith(("postgres://", "postgresql://")) and not path:
+        return PgConnection(url, os.environ.get("LEAD_HUNTER_PG_SCHEMA") or "ws_default")
     target = Path(path) if path else db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(target, timeout=10, isolation_level=None)
@@ -79,7 +136,7 @@ def phone_key(value: str) -> str:
     return digits if len(digits) >= 9 else ""
 
 
-def _row(row: sqlite3.Row | None) -> dict | None:
+def _row(row) -> dict | None:
     return dict(row) if row is not None else None
 
 
@@ -95,7 +152,7 @@ def get_prospect(conn: sqlite3.Connection, lead_number: str) -> dict | None:
 
 
 def list_prospects(conn: sqlite3.Connection) -> list[dict]:
-    return [dict(row) for row in conn.execute(PROSPECT_VIEW + " ORDER BY p.rowid")]
+    return [dict(row) for row in conn.execute(PROSPECT_VIEW + " ORDER BY p.created_at, p.lead_number")]
 
 
 def upsert_research(conn: sqlite3.Connection, lead_number: str, data: dict) -> None:

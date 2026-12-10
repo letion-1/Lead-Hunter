@@ -62,3 +62,20 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   at         TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS login_attempts_key ON login_attempts (key, at);
+
+-- Heavy work (Maps search, website research, videos, publishing) queued by the
+-- dashboard and run by a worker (worker/run.mts) on a machine with Python and ffmpeg.
+CREATE TABLE IF NOT EXISTS jobs (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  workspace_id INTEGER NOT NULL,
+  kind         TEXT NOT NULL,
+  payload      TEXT NOT NULL DEFAULT '{}',
+  status       TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
+  result       TEXT NOT NULL DEFAULT '',
+  worker       TEXT NOT NULL DEFAULT '',
+  created_by   TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  started_at   TEXT NOT NULL DEFAULT '',
+  finished_at  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS jobs_queue ON jobs (status, id);

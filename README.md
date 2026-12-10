@@ -175,6 +175,77 @@ Lead Hunter can hold several businesses. Each **workspace** has its own database
 
 Not included yet: billing, password reset by email (an owner can remove a member and invite them again), and two-factor sign-in.
 
+## Hosting on Vercel and Supabase
+
+The dashboard can run on Vercel with its data in Supabase. Locally nothing changes: without `DATABASE_URL` it keeps using the SQLite files in `lead_data/`.
+
+How it fits together:
+
+- **Supabase Postgres** holds everything that was in SQLite. Each workspace gets its own schema (`ws_default`, `ws_<name>`), and the workspaces, users, sessions, audit log and job queue live in `lh_control`. Tables are created on first use.
+- **Supabase Storage** holds the social images and videos (bucket `lead-hunter-media`, private, created automatically). Small files the dashboard reads (discovery results, research progress, the contacts file) and the sign-in tokens of connected accounts are stored in the database. Tokens are encrypted with `LEAD_HUNTER_SECRET_KEY`.
+- **Vercel** runs the dashboard pages and quick actions: reviewing, drafts, approvals, sending approved emails, checking Outlook replies, publishing approved posts.
+- **The worker** runs the heavy jobs Vercel cannot: Google Maps discovery, website research, contact scans and image or video rendering. The dashboard puts these in a queue table, and the worker picks them up. Run it on your PC (or any server with the repo, Python and ffmpeg). When it is off, the jobs wait and run once it starts. The worker never sends emails or publishes posts.
+
+### 1. Create the Supabase project
+
+1. At [supabase.com](https://supabase.com), create a project. Pick the **Frankfurt (eu-central-1)** region, next to Vercel's `fra1` in `vercel.json`. Save the database password somewhere safe.
+2. Click **Connect** at the top of the project. Copy two connection strings and put your database password in each:
+   - **Transaction pooler** (port 6543) for Vercel.
+   - **Session pooler** (port 5432) for the worker and the migration script.
+3. In **Project Settings → API keys**, copy the project URL and the **service_role** secret key. This key can read and write everything, so it goes only into Vercel and your own `.env.local`, never into the browser, a chat or git.
+
+### 2. Copy your existing data (optional)
+
+In `lead-hunter-dashboard/.env.local`, add `DATABASE_URL` (the session pooler string), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `LEAD_HUNTER_SECRET_KEY`. Then run:
+
+```powershell
+cd lead-hunter-dashboard
+npm run migrate:supabase -- --dry-run
+npm run migrate:supabase
+```
+
+It copies the control database, every workspace's tables, the discovery and research files, connected accounts and social media. Your local files are not changed, and running it twice is safe. With `DATABASE_URL` in `.env.local`, `npm run dev` on your PC also uses Supabase. Remove the line to go back to the local files.
+
+### 3. Deploy to Vercel
+
+1. In Vercel, import the GitHub repository and set **Root Directory** to `lead-hunter-dashboard`. The framework is detected as Next.js.
+2. Under **Settings → Environment Variables**, add:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | The transaction pooler string (port 6543) |
+| `SUPABASE_URL` | `https://<project>.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | The service_role key |
+| `LEAD_HUNTER_MODE` | `hosted` |
+| `LEAD_HUNTER_SETUP_TOKEN` | A long random string, used once to create the first owner |
+| `LEAD_HUNTER_SECRET_KEY` | A long random string. Use the same value everywhere and never change it, or saved keys and tokens can no longer be read |
+| `LEAD_HUNTER_PUBLIC_URL` | Your address, for example `https://lead-hunter.vercel.app` |
+
+   Then add your own keys (`OPENROUTER_API_KEY`, `MS_CLIENT_ID` and so on) here, or later per workspace on the Settings page.
+3. Deploy, open `/login`, and create the first owner with the setup code.
+4. For Outlook, X, LinkedIn and TikTok sign-ins, add the Vercel address to each app's allowed redirect URLs, as in the sections above.
+
+### 4. Start the worker
+
+On your PC, with the setup steps above done once (Python `.venv`, and ffmpeg or the Maps scraper if you use them), put the **session pooler** string as `DATABASE_URL` plus the same `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `LEAD_HUNTER_SECRET_KEY` in `lead-hunter-dashboard/.env.local`, then:
+
+```powershell
+cd lead-hunter-dashboard
+npm run worker
+```
+
+Leave the window open. It prints each job as it runs. Stop it with Ctrl+C. To run it on a server instead, build the Docker image as above and run `docker run -d --restart unless-stopped --no-healthcheck --env-file .env.worker lead-hunter npm run worker`, with the same variables in `.env.worker`.
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Supabase Postgres. Unset means local SQLite |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Storage for images and videos |
+| `SUPABASE_STORAGE_BUCKET` | Bucket name (default `lead-hunter-media`) |
+| `DATABASE_POOL_MAX` | Connections per server instance (default 3) |
+| `DATABASE_SSL` | `off` only for a local Postgres without SSL |
+| `LEAD_HUNTER_WORK_DIR` | Where the worker keeps working copies (default `lead_data/work`) |
+| `LEAD_HUNTER_RUN_JOBS_HERE` | `1` to run heavy jobs inside the dashboard instead of the worker (a server you run yourself, not Vercel) |
+
 ## Analytics
 
 The **Analytics** page only reads data; it never sends or changes anything. It shows:

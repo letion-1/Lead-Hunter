@@ -8,21 +8,21 @@ import { dailyLimit, sendApproved, sendBlocker, sendLog, sendMode, sentAt, sentT
 const LEAD_ID = /^(?:[0-9]{1,5}|imp-[a-f0-9]{24})$/;
 
 export async function GET(request: Request) {
-  if (!isLocalRequest(request)) return localOnly();
+  if (!(await isLocalRequest(request))) return localOnly();
   const lead = new URL(request.url).searchParams.get("lead") || "";
   if (!LEAD_ID.test(lead)) return Response.json({ error: "Invalid lead" }, { status: 400 });
-  const prospect = getProspect(lead);
+  const prospect = await getProspect(lead);
   if (!prospect) return Response.json({ error: "Prospect not found" }, { status: 404 });
   const to = new URL(request.url).searchParams.get("to") ?? prospect.email ?? "";
   return Response.json({
-    mode: sendMode(), testRecipient: testRecipient(), dailyLimit: dailyLimit(), sentToday: sentToday(),
+    mode: sendMode(), testRecipient: testRecipient(), dailyLimit: dailyLimit(), sentToday: (await sentToday()),
     outlook: { configured: outlookConfigured(), account: readToken()?.account || "" },
-    email: prospect.email || "", sentAt: sentAt(lead), blocker: sendBlocker(lead, to), log: sendLog(lead, 20),
+    email: prospect.email || "", sentAt: (await sentAt(lead)), blocker: (await sendBlocker(lead, to)), log: (await sendLog(lead, 20)),
   }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) return localOnly();
+  if (!(await isLocalWrite(request))) return localOnly();
   const body = await readJsonObject(request, 2000);
   if (!body) return Response.json({ error: "Invalid JSON" }, { status: 400 });
   const { lead_number: lead, to, content_hash: hash } = body;

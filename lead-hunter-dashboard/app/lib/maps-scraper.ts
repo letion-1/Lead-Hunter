@@ -1,8 +1,8 @@
 // Where the Google Maps scraper (gosom/google-maps-scraper) lives, and how to search with it.
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { rootDir as root } from "./db";
 
-const root = path.resolve(process.cwd(), "..");
 const CANDIDATES = ["google-maps-scraper-diagnostic.exe", "google-maps-scraper.exe", "google-maps-scraper"];
 
 /** The scraper binary: GOOGLE_MAPS_SCRAPER if set, otherwise a known name in the repo root. */

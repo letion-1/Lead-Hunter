@@ -3,8 +3,9 @@
 // settings that every workspace may share (OAuth app ids, versions, limits). That way one
 // business never sends as another, or spends another's API credits.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { databaseFile, getDb, now, reviewerName, workspaceDir } from "./db";
-import { currentTenant, hostedMode } from "./tenant";
+import { database, databaseFile, now, openSqlite, reviewerName, workspaceDir } from "./db";
+import { schemaFor, usePostgres } from "./sql";
+import { currentSlot, currentTenant, hostedMode } from "./tenant";
 
 type Spec = { key: string; label: string; group: string; secret?: boolean; shared?: boolean; help?: string };
 export const SETTINGS: Spec[] = [
@@ -76,11 +77,30 @@ const sharedByOperator = () => new Set((process.env.LEAD_HUNTER_SHARED_SETTINGS 
 
 function stored(key: string): string | undefined {
   try {
-    const row = getDb().prepare("SELECT value FROM workspace_settings WHERE key = ?").get(key) as { value: string } | undefined;
+    if (usePostgres()) {
+      const value = currentSlot()?.settings?.get(key);
+      return value ? unseal(value) : undefined;
+    }
+    const row = openSqlite().prepare("SELECT value FROM workspace_settings WHERE key = ?").get(key) as { value: string } | undefined;
     return row ? unseal(row.value) : undefined;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Postgres mode: read the current workspace's saved settings once per request, so that
+ * setting() can stay synchronous. The API guard calls this; workers call it after runAs().
+ */
+export async function loadSettings(): Promise<void> {
+  if (!usePostgres()) return;
+  const slot = currentSlot();
+  if (!slot) return;
+  const rows = await database().all<{ key: string; value: string }>("SELECT key, value FROM workspace_settings");
+  slot.settings = new Map(rows.map(row => [row.key, row.value]));
+  // Sign-in tokens of connected accounts (connections.ts), read synchronously later.
+  const files = await database().all<{ path: string; content: string }>("SELECT path, content FROM workspace_files WHERE path LIKE 'connections/%'");
+  slot.connections = new Map(files.map(row => [row.path, row.content]));
 }
 
 /** A setting for the current workspace (or the environment where that is allowed). */
@@ -97,21 +117,22 @@ export function settingsEnv(): Record<string, string | undefined> {
   return new Proxy({}, { get: (_target, key) => typeof key === "string" ? setting(key) : undefined });
 }
 
-export function saveSetting(key: string, value: string): void {
+export async function saveSetting(key: string, value: string): Promise<void> {
   const spec = SPEC.get(key);
   if (!spec) throw new Error("Unknown setting.");
   const clean = value.trim().slice(0, 20000);
-  if (!clean) { getDb().prepare("DELETE FROM workspace_settings WHERE key = ?").run(key); return; }
+  if (!clean) { await database().run("DELETE FROM workspace_settings WHERE key = ?", [key]); await loadSettings(); return; }
   if (spec.secret && hostedMode() && !masterKey()) throw new Error("Set LEAD_HUNTER_SECRET_KEY on the server before saving keys.");
   if (key === "GOOGLE_SERVICE_ACCOUNT_FILE" && hostedMode()) throw new Error("In hosted mode paste the key JSON instead of a file path.");
-  getDb().prepare(`INSERT INTO workspace_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
-    .run(key, spec.secret ? seal(clean) : clean, reviewerName(), now());
+  await database().run(`INSERT INTO workspace_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+  [key, spec.secret ? seal(clean) : clean, reviewerName(), now()]);
+  await loadSettings();
 }
 
 /** What the settings page shows: secrets only as "set", never their value. */
-export function listSettings() {
-  const rows = new Map((getDb().prepare("SELECT key, value, updated_by, updated_at FROM workspace_settings").all() as { key: string; value: string; updated_by: string; updated_at: string }[])
+export async function listSettings() {
+  const rows = new Map((await database().all<{ key: string; value: string; updated_by: string; updated_at: string }>("SELECT key, value, updated_by, updated_at FROM workspace_settings"))
     .map(row => [row.key, row]));
   return SETTINGS.map(spec => {
     const row = rows.get(spec.key);
@@ -132,6 +153,7 @@ export function workerEnv(): NodeJS.ProcessEnv {
     if (value) env[spec.key] = value; else delete env[spec.key];
   }
   env.LEAD_HUNTER_DB = databaseFile();
+  if (usePostgres()) env.LEAD_HUNTER_PG_SCHEMA = schemaFor(currentTenant()?.slug || "default");
   env.LEAD_HUNTER_DATA = workspaceDir();
   delete env.LEAD_HUNTER_SECRET_KEY;
   delete env.LEAD_HUNTER_SETUP_TOKEN;

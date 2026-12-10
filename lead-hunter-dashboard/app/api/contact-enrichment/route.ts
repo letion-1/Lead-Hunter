@@ -1,33 +1,22 @@
-import path from "node:path";
-import { readFile, stat } from "node:fs/promises";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { parse } from "csv-parse/sync";
-import { getProspect, listProspects, pythonExe, rootDir, workspaceDir } from "../../lib/db";
-import { workerEnv } from "../../lib/settings";
+import { getProspect, listProspects } from "../../lib/db";
+import { CONTACTS_FILE } from "../../lib/contact-enrichment-run";
+import { readStored } from "../../lib/files";
+import { runJob } from "../../lib/jobs";
 import { isLocalRequest, isLocalWrite } from "../../lib/local-request";
 
-// This endpoint deliberately only works on the local development server.
 // No contact detail ever authorizes promotional outreach.
-const execFileAsync = promisify(execFile);
-const root = rootDir;
-const csvPath = () => path.join(workspaceDir(), "intrigue_email_contacts.csv");
-const scriptPath = path.join(root, "intrigue_email_enrichment.py");
-const pythonPath = pythonExe();
+export const maxDuration = 90;
 let running = false;
 
-
 export async function GET(request: Request) {
-  if (!isLocalRequest(request)) return Response.json({ error: "Local development only" }, { status: 403 });
+  if (!(await isLocalRequest(request))) return Response.json({ error: "Local development only" }, { status: 403 });
   try {
-    const raw = await readFile(csvPath(), "utf8").catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return "";
-      throw error;
-    });
+    const raw = await readStored(CONTACTS_FILE) || "";
     // INTRIGUE_DISCOVERY_EMAIL_V1: add newly imported, scraper-discovered contacts
     // without overwriting the separate verified website-scan CSV.
     const contacts = (raw.trim() ? parse(raw, { columns: true, bom: true, skip_empty_lines: true }) : []) as Array<Record<string, string>>;
-    const imported = listProspects().filter(row => row.origin === "imported");
+    const imported = (await listProspects()).filter(row => row.origin === "imported");
     const known = new Set(contacts.filter(row => row.email).map(row => row.lead_number + "|" + row.email.toLowerCase()));
     for (const row of imported) {
       if (!row.lead_number) continue;
@@ -51,7 +40,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) {
+  if (!(await isLocalWrite(request))) {
     return Response.json({ error: "Local development only" }, { status: 403 });
   }
   let id: unknown;
@@ -64,21 +53,14 @@ export async function POST(request: Request) {
   if (typeof id !== "string" || !/^(?:\d{1,5}|imp-[a-f0-9]{24})$/.test(id)) {
     return Response.json({ error: "Invalid lead ID" }, { status: 400 });
   }
-  if (!getProspect(id)) return Response.json({ error: "Lead not found" }, { status: 404 });
+  if (!(await getProspect(id))) return Response.json({ error: "Lead not found" }, { status: 404 });
   if (running) return Response.json({ error: "Another email scan is in progress" }, { status: 409 });
-  try {
-    await stat(pythonPath);
-    await stat(scriptPath);
-  } catch {
-    return Response.json({ error: "Email enrichment worker or Python virtual environment missing" }, { status: 503 });
-  }
   running = true;
   try {
-    const result = await execFileAsync(pythonPath, [scriptPath, "--lead-id", id], {
-      cwd: root, windowsHide: true, timeout: 70_000, maxBuffer: 12_000,
-      env: workerEnv(),
-    });
-    return Response.json({ ok: true, details: result.stdout }, { headers: { "Cache-Control": "no-store" } });
+    const outcome = await runJob("contact_enrichment", { lead: id }, 80_000);
+    if (!outcome.done) return Response.json({ ok: true, queued: true, details: "The scan is waiting for the worker. Refresh in a minute." }, { status: 202 });
+    const details = (outcome.result as { details?: string } | null)?.details || "";
+    return Response.json({ ok: true, details }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Email enrichment scan failed", error);
     return Response.json({ error: "Website contact scan failed or timed out; review terminal and try later" }, { status: 500 });

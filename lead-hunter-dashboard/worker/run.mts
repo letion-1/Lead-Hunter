@@ -1,0 +1,61 @@
+// The Lead Hunter worker: runs the heavy jobs the hosted dashboard queues in Supabase
+// (Maps search, website research, contact scans, image and video rendering).
+//
+// Run it on any machine that has the repo's Python .venv (and ffmpeg and the Maps
+// scraper, if you use them), with the same DATABASE_URL and SUPABASE_* keys as Vercel:
+//   cd lead-hunter-dashboard && npm run worker
+// Stop it with Ctrl+C; a job it was running is marked failed after an hour.
+// It never sends emails or publishes posts: those stay a person's click in the dashboard.
+import { hostname } from "node:os";
+import { workspaceById, tenantFor } from "../app/lib/control";
+import { claimJob, finishJob, requeueStale, runHandler, type JobKind } from "../app/lib/jobs";
+import { loadSettings } from "../app/lib/settings";
+import { usePostgres } from "../app/lib/sql";
+import { runAs } from "../app/lib/tenant";
+
+if (!usePostgres()) {
+  console.error("DATABASE_URL is not set. The worker is only needed when the dashboard runs on Vercel with Supabase.");
+  process.exit(1);
+}
+
+const name = `${hostname()}-${process.pid}`;
+const once = process.argv.includes("--once");
+let stopping = false;
+process.on("SIGINT", () => { stopping = true; console.log("Stopping after the current job..."); });
+process.on("SIGTERM", () => { stopping = true; });
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+console.log(`Lead Hunter worker ${name} is waiting for jobs.`);
+let lastCleanup = 0;
+
+while (!stopping) {
+  if (Date.now() - lastCleanup > 10 * 60_000) {
+    const stale = await requeueStale().catch(() => 0);
+    if (stale) console.log(`Marked ${stale} stuck job(s) as failed.`);
+    lastCleanup = Date.now();
+  }
+  const job = await claimJob(name).catch(error => { console.error("Could not read the queue:", error instanceof Error ? error.message : error); return null; });
+  if (!job) {
+    if (once) break;
+    await sleep(3000);
+    continue;
+  }
+  const started = Date.now();
+  console.log(`Job ${job.id}: ${job.kind} for workspace ${job.workspace_id}...`);
+  try {
+    const workspace = await workspaceById(job.workspace_id);
+    if (!workspace) throw new Error("The workspace no longer exists.");
+    const tenant = tenantFor(workspace, { id: 0, email: job.created_by || "worker", name: "Worker" }, "owner");
+    const result = await runAs(tenant, async () => {
+      await loadSettings();
+      return runHandler(job.kind as JobKind, JSON.parse(job.payload || "{}") as Record<string, unknown>);
+    });
+    await finishJob(job.id, true, result);
+    console.log(`Job ${job.id} done in ${Math.round((Date.now() - started) / 1000)} s.`);
+  } catch (error) {
+    await finishJob(job.id, false, error).catch(() => undefined);
+    console.error(`Job ${job.id} failed:`, error instanceof Error ? error.message : error);
+  }
+  if (once) break;
+}
+process.exit(0);

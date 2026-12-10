@@ -1,1 +1,3 @@
 requests
+# Only needed when the dashboard is hosted on Supabase (the worker passes DATABASE_URL).
+psycopg[binary]>=3.2

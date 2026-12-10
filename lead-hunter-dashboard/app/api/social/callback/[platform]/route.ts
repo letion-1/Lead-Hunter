@@ -4,7 +4,7 @@ import { isPlatform } from "../../../../lib/social-copy";
 import { finishSignIn } from "../../../../lib/social-publish";
 
 export async function GET(request: Request, context: { params: Promise<{ platform: string }> }) {
-  if (!isLocalRequest(request)) return localOnly();
+  if (!(await isLocalRequest(request))) return localOnly();
   const { platform } = await context.params;
   const url = new URL(request.url);
   const back = (message: string) => Response.redirect(`${url.origin}/social?connected=${encodeURIComponent(message)}`, 303);

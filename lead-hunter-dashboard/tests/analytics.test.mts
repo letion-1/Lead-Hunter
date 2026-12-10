@@ -16,7 +16,7 @@ let n = 0;
 /** One prospect, scored, emailed (optionally) and answered (optionally). */
 function lead(o: { category?: string; city?: string; service?: string; score?: number; mode?: "live" | "test";
   sent?: boolean; reply?: "reply" | "opt_out" | "bounce" | "auto_reply"; interested?: boolean; followUp?: boolean } = {}) {
-  const conn = db.getDb();
+  const conn = db.openSqlite();
   const id = `imp-${String(++n).padStart(24, "0")}`;
   const t = db.now();
   conn.prepare(`INSERT INTO prospects (lead_number, company, category, address, email, origin, created_at, updated_at)
@@ -37,43 +37,43 @@ function lead(o: { category?: string; city?: string; service?: string; score?: n
   return id;
 }
 
-beforeEach(() => {
-  db.getDb().exec("DELETE FROM replies; DELETE FROM send_log; DELETE FROM proposals; DELETE FROM opportunities; DELETE FROM prospect_scores; DELETE FROM do_not_contact; DELETE FROM reviews; DELETE FROM prospects;");
+beforeEach(async () => {
+  db.openSqlite().exec("DELETE FROM replies; DELETE FROM send_log; DELETE FROM proposals; DELETE FROM opportunities; DELETE FROM prospect_scores; DELETE FROM do_not_contact; DELETE FROM reviews; DELETE FROM prospects;");
 });
-after(() => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
+after(async () => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
 
 describe("analytics", () => {
-  test("place names come from the postcode part of the address", () => {
+  test("place names come from the postcode part of the address", async () => {
     assert.equal(a.placeOf("Oberbilker Allee 280, 40227 Düsseldorf-Stadtbezirk 3"), "Düsseldorf");
     assert.equal(a.placeOf("Ludenberger Str. 2, 40699 Erkrath"), "Erkrath");
     assert.equal(a.placeOf("Hauptstr. 5, 50667 Köln, Deutschland"), "Köln");
     assert.equal(a.placeOf(""), "unknown");
   });
 
-  test("funnel and totals count live sends, and fall back to test sends", () => {
+  test("funnel and totals count live sends, and fall back to test sends", async () => {
     lead({ mode: "test", reply: "reply", interested: true });
-    assert.equal(a.activeMode(), "test");
+    assert.equal((await a.activeMode()), "test");
     lead({ reply: "reply" }); lead({ reply: "opt_out" }); lead({ reply: "bounce" }); lead({ reply: "auto_reply" }); lead({ sent: false });
-    assert.equal(a.activeMode(), "live");
-    const r = a.report();
+    assert.equal((await a.activeMode()), "live");
+    const r = await a.report();
     assert.equal(r.totals.contacted, 4);
     assert.equal(r.totals.replied, 1);    // an opt-out, bounce or auto-reply is not a reply
     assert.equal(r.totals.opted_out, 1);
     assert.equal(r.totals.bounced, 1);
     assert.equal(r.totals.interested, 0); // the interested reply was a test send
     assert.equal(r.funnel.find(f => f.stage === "Found")!.count, 6);
-    assert.equal(a.report("test").totals.interested, 1);
+    assert.equal((await a.report("test")).totals.interested, 1);
   });
 
-  test("replies are credited to the email they answered", () => {
+  test("replies are credited to the email they answered", async () => {
     lead({ reply: "reply" }); lead({ reply: "reply", followUp: true }); lead({ followUp: true });
-    assert.deepEqual(a.report().by_step.map(s => s.replies), [1, 1, 0]);
+    assert.deepEqual((await a.report()).by_step.map(s => s.replies), [1, 1, 0]);
   });
 
-  test("small groups are shrunk and produce no lessons", () => {
+  test("small groups are shrunk and produce no lessons", async () => {
     lead({ category: "Friseur", reply: "reply" }); lead({ category: "Friseur", reply: "reply" });
     for (let i = 0; i < 6; i++) lead({ category: "Autowerkstatt" });
-    const r = a.report();
+    const r = await a.report();
     const friseur = r.segments.category.find((s: { value: string }) => s.value === "Friseur");
     assert.equal(friseur.rate, 1);
     assert.ok(friseur.smoothed < 0.5, "two of two must not read as 100%");
@@ -81,29 +81,29 @@ describe("analytics", () => {
     assert.deepEqual(r.lessons, []);
   });
 
-  test("a clear difference in a big enough group becomes a lesson and moves suggestions", () => {
+  test("a clear difference in a big enough group becomes a lesson and moves suggestions", async () => {
     for (let i = 0; i < 20; i++) lead({ category: "Friseur", reply: i < 12 ? "reply" : undefined });
     for (let i = 0; i < 20; i++) lead({ category: "Autowerkstatt", reply: i < 1 ? "reply" : undefined });
     const fresh = [lead({ category: "Autowerkstatt", sent: false, score: 80 }), lead({ category: "Friseur", sent: false, score: 50 })];
-    const r = a.report();
+    const r = await a.report();
     assert.ok(r.lessons.some((l: { kind: string; text: string }) => l.kind === "better" && l.text.includes("Friseur")), JSON.stringify(r.lessons));
     assert.ok(r.lessons.some((l: { kind: string; text: string }) => l.kind === "worse" && l.text.includes("Autowerkstatt")));
     assert.deepEqual(r.suggestions.map((s: { lead_number: string }) => s.lead_number), [fresh[1], fresh[0]]);
     assert.match(r.suggestions[0].reasons.join(" "), /Friseur replies more often/);
   });
 
-  test("suggestions skip contacted, rejected and do-not-contact leads", () => {
+  test("suggestions skip contacted, rejected and do-not-contact leads", async () => {
     lead({ reply: "reply" });
     const blocked = lead({ sent: false });
     const rejected = lead({ sent: false });
     const ok = lead({ sent: false });
-    db.getDb().prepare("INSERT INTO do_not_contact (value, kind, reason, added_at) VALUES (?, 'email', 'test', ?)").run(`info${n - 2}@x${n - 2}.de`, db.now());
-    db.saveReview(rejected, "REJECTED", "", "me");
-    assert.deepEqual(a.report().suggestions.map((s: { lead_number: string }) => s.lead_number), [ok]);
+    db.openSqlite().prepare("INSERT INTO do_not_contact (value, kind, reason, added_at) VALUES (?, 'email', 'test', ?)").run(`info${n - 2}@x${n - 2}.de`, db.now());
+    await db.saveReview(rejected, "REJECTED", "", "me");
+    assert.deepEqual((await a.report()).suggestions.map((s: { lead_number: string }) => s.lead_number), [ok]);
     assert.ok(blocked);
   });
 
-  test("wilson interval is sane", () => {
+  test("wilson interval is sane", async () => {
     const [low, high] = a.wilson(5, 10);
     assert.ok(low > 0.2 && low < 0.5 && high > 0.5 && high < 0.8);
     assert.deepEqual(a.wilson(0, 0), [0, 1]);

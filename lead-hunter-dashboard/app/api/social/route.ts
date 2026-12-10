@@ -10,13 +10,16 @@ import {
 } from "../../social-store";
 import { setting } from "../../lib/settings";
 
+// Publishing uploads videos, which can take a few minutes.
+export const maxDuration = 300;
+
 const HASH = /^[a-f0-9]{64}$/;
 
-function view(id: number) {
-  const post = readPost(id);
+async function view(id: number) {
+  const post = await readPost(id);
   if (!post) return null;
-  return { ...post, content_hash: postHash(post), media: mediaState(post), approval_blocker: approvalBlocker(post),
-    publish_blocker: publishBlocker(post), events: events(post.id).slice(0, 6) };
+  return { ...post, content_hash: await postHash(post), media: await mediaState(post), approval_blocker: (await approvalBlocker(post)),
+    publish_blocker: await publishBlocker(post), events: (await events(post.id)).slice(0, 6) };
 }
 
 function status() {
@@ -25,13 +28,13 @@ function status() {
 }
 
 export async function GET(request: Request) {
-  if (!isLocalRequest(request)) return localOnly();
-  return Response.json({ posts: listPosts().map(post => view(post.id)), platforms: status(),
+  if (!(await isLocalRequest(request))) return localOnly();
+  return Response.json({ posts: await Promise.all((await listPosts()).map(post => view(post.id))), platforms: status(),
     aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) return localOnly();
+  if (!(await isLocalWrite(request))) return localOnly();
   const body = await readJsonObject(request, 80000);
   if (!body) return Response.json({ error: "Invalid JSON" }, { status: 400 });
   try {
@@ -43,7 +46,7 @@ export async function POST(request: Request) {
       if (!isServiceId(body.service)) return Response.json({ error: "Pick a service." }, { status: 400 });
       const created = await createPosts({ topic, service: body.service, language: body.language === "en" ? "en" : "de",
         platforms, media, ai: body.ai === true });
-      return Response.json({ created: created.map(post => view(post.id)) });
+      return Response.json({ created: await Promise.all(created.map(post => view(post.id))) });
     }
     const id = Number(body.id);
     if (!Number.isInteger(id) || id < 1) return Response.json({ error: "Invalid post" }, { status: 400 });
@@ -51,22 +54,22 @@ export async function POST(request: Request) {
     switch (body.action) {
       case "save":
         if (typeof body.text !== "string") return Response.json({ error: "Invalid text" }, { status: 400 });
-        outcome = savePost(id, typeof body.title === "string" ? body.title : "", body.text); break;
-      case "rerender": outcome = rerender(id); break;
-      case "revoke": outcome = revokePost(id); break;
-      case "delete": outcome = deletePost(id); break;
+        outcome = await savePost(id, typeof body.title === "string" ? body.title : "", body.text); break;
+      case "rerender": outcome = await rerender(id); break;
+      case "revoke": outcome = await revokePost(id); break;
+      case "delete": outcome = await deletePost(id); break;
       case "approve":
       case "publish": {
         if (body.confirm !== true || typeof body.content_hash !== "string" || !HASH.test(body.content_hash)) {
           return Response.json({ error: "Confirm the exact post." }, { status: 400 });
         }
-        outcome = body.action === "approve" ? approvePost(id, body.content_hash) : await publishPost(id, body.content_hash);
+        outcome = body.action === "approve" ? (await approvePost(id, body.content_hash)) : await publishPost(id, body.content_hash);
         break;
       }
       default: return Response.json({ error: "Unknown action" }, { status: 400 });
     }
-    if ("error" in outcome) return Response.json({ error: outcome.error, post: view(id) }, { status: outcome.code });
-    return Response.json({ post: view(id), note: (outcome as { note?: string }).note || "" });
+    if ("error" in outcome) return Response.json({ error: outcome.error, post: await view(id) }, { status: outcome.code });
+    return Response.json({ post: await view(id), note: (outcome as { note?: string }).note || "" });
   } catch (error) {
     console.error("Social request failed", error);
     return Response.json({ error: error instanceof Error ? error.message : "Request failed" }, { status: 500 });

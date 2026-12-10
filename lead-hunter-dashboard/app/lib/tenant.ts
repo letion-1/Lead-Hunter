@@ -10,23 +10,37 @@ export const ROLES: Role[] = ["owner", "admin", "member", "viewer"];
 export type TenantUser = { id: number; email: string; name: string };
 export type Tenant = { workspaceId: number; slug: string; name: string; dbFile: string; user: TenantUser | null; role: Role };
 
-const store = ((globalThis as { __leadHunterTenant?: AsyncLocalStorage<Tenant> }).__leadHunterTenant ??= new AsyncLocalStorage<Tenant>());
+// The store holds a mutable slot: the guard creates it synchronously (so the caller's
+// async context sees it) and fills in the tenant once the session has been checked.
+type Slot = { tenant: Tenant | null; settings?: Map<string, string>; connections?: Map<string, string> };
+const store = ((globalThis as { __leadHunterTenantSlot?: AsyncLocalStorage<Slot> }).__leadHunterTenantSlot ??= new AsyncLocalStorage<Slot>());
 
-export const currentTenant = (): Tenant | null => store.getStore() || null;
+export const currentTenant = (): Tenant | null => store.getStore()?.tenant || null;
+/** The current workspace's saved settings, once loaded for this request (Postgres mode). */
+export const currentSlot = (): Slot | undefined => store.getStore();
 
 /** Run `work` as this tenant (tests, background jobs). */
 export function runAs<T>(tenant: Tenant, work: () => T): T {
-  return store.run(tenant, work);
+  return store.run({ tenant }, work);
+}
+
+/** Start a fresh, empty slot for this request. Call synchronously, before any await. */
+export function beginRequest(): Slot {
+  const slot: Slot = { tenant: null };
+  store.enterWith(slot);
+  return slot;
 }
 
 /** Make this tenant current for the rest of the request. */
 export function enterTenant(tenant: Tenant): void {
-  store.enterWith(tenant);
+  const slot = store.getStore();
+  if (slot) { slot.tenant = tenant; slot.settings = undefined; slot.connections = undefined; } else store.enterWith({ tenant });
 }
 
 /** Forget any tenant for the rest of the request (a failed check must not keep an earlier one). */
 export function leaveTenant(): void {
-  store.enterWith(undefined as unknown as Tenant);
+  const slot = store.getStore();
+  if (slot) { slot.tenant = null; slot.settings = undefined; slot.connections = undefined; } else store.enterWith({ tenant: null });
 }
 
 const RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };

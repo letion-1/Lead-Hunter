@@ -1,0 +1,139 @@
+// Hosted mode (Supabase): the same code against a real Postgres, run in-process with PGlite.
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+
+const folder = mkdtempSync(path.join(tmpdir(), "lead-hunter-pg-"));
+process.env.DATABASE_URL = "postgres://pglite.invalid/test";
+process.env.LEAD_HUNTER_WORK_DIR = folder;
+process.env.LEAD_HUNTER_SETUP_TOKEN = "setup-token-0123456789";
+process.env.LEAD_HUNTER_SECRET_KEY = "test secret key for sealing";
+delete process.env.SUPABASE_URL;
+
+const sql = await import("../app/lib/sql.ts");
+const db = await import("../app/lib/db.ts");
+const control = await import("../app/lib/control.ts");
+const tenant = await import("../app/lib/tenant.ts");
+const settings = await import("../app/lib/settings.ts");
+const files = await import("../app/lib/files.ts");
+const jobs = await import("../app/lib/jobs.ts");
+const connections = await import("../app/lib/connections.ts");
+const proposals = await import("../app/proposal-store.ts");
+const dnc = await import("../app/lib/do-not-contact.ts");
+
+// PGlite is one connection; hand it out like a pool, one borrower at a time.
+const pg = new PGlite();
+let queue: Promise<void> = Promise.resolve();
+const run = async (text: string, params: unknown[] = []) => {
+  if (params.length) {
+    const result = await pg.query(text, params);
+    return { rows: result.rows as Record<string, unknown>[], rowCount: result.affectedRows ?? result.rows.length };
+  }
+  const results = await pg.exec(text);
+  const last = results[results.length - 1];
+  return { rows: (last?.rows || []) as Record<string, unknown>[], rowCount: last?.affectedRows ?? last?.rows.length ?? 0 };
+};
+sql.setPostgresPool({
+  query: async (text, params) => { await queue; return run(text, params); },
+  connect: async () => {
+    const previous = queue;
+    let release = () => {};
+    queue = previous.then(() => new Promise<void>(resolve => { release = resolve; }));
+    await previous;
+    return { query: run, release: () => release() };
+  },
+});
+
+const QUOTE = "Senden Sie uns Schadensbilder und wir ermitteln die anfallenden Kosten.";
+const LEAD = "imp-" + "p".repeat(24);
+
+before(async () => { await pg.waitReady; });
+after(async () => { sql.setPostgresPool(null); await pg.close(); rmSync(folder, { recursive: true, force: true }); });
+
+describe("postgres", () => {
+  test("prospects, review and the approval flow work unchanged", async () => {
+    await db.insertImportedProspects([{ lead_number: LEAD, company: "Beispiel Karosserie", website: "https://www.beispiel.de/", phone: "0211 1234567" }]);
+    const lead = await db.getProspect(LEAD);
+    assert.equal(lead?.domain, "beispiel.de");
+    assert.equal(lead?.human_decision, "PENDING");
+    await assert.rejects(() => db.insertImportedProspects([{ lead_number: LEAD, company: "Duplicate" }]));
+
+    await db.database().run("INSERT INTO research_results (lead_number, data, ai_status, updated_at) VALUES (?, ?, 'evidence_only', ?)",
+      [LEAD, JSON.stringify({ evidence_status: "read", pages: [{ url: "https://beispiel.de/s", excerpt: `Intro. ${QUOTE}` }] }), db.now()]);
+    await db.database().run(`INSERT INTO opportunities (lead_number, service, fit, confidence, title, hypothesis, insight_question, reasons, evidence, source, created_at)
+      VALUES (?, 'ai_automation', 60, 'medium', 't', 'h', 'q', '[]', ?, 'rules', ?)`,
+      [LEAD, JSON.stringify([{ signal: "quote_request", label: "Quotes", url: "https://beispiel.de/s", quote: QUOTE }]), db.now()]);
+    await db.saveReview(LEAD, "SHORTLIST", "Good fit", "tester");
+    await db.saveReview(LEAD, "SHORTLIST", "Good fit", "tester");
+    assert.deepEqual((await db.reviewHistory(LEAD)).map(e => e.decision), ["SHORTLIST"]);
+    await assert.rejects(() => db.saveReview(LEAD, "APPROVED" as never, "", "tester"), "the CHECK constraint holds");
+
+    assert.equal((await proposals.createDraft(LEAD)).code, 200);
+    const draft = (await proposals.readDraft(LEAD))!;
+    assert.equal((await proposals.approveDraft(LEAD, proposals.contentHash(draft), "tester", "")).code, 200);
+    assert.equal((await proposals.readDraft(LEAD))?.status, "APPROVED");
+    assert.deepEqual((await db.approvalHistory(LEAD)).map(e => e.action), ["APPROVED"]);
+    await db.database().run(`INSERT INTO prospect_scores (lead_number, score, breakdown, reasons, top_service, research_status, scored_at)
+      VALUES (?, 72, '{}', '[]', 'ai_automation', 'read', ?)`, [LEAD, db.now()]);
+    const ranked = await db.rankedProspects();
+    assert.equal(ranked.length, 1);
+    assert.equal(ranked[0].has_proposal, true);
+    assert.equal(ranked[0].opportunities.length, 1);
+
+    await dnc.addDoNotContact("info@beispiel.de", "asked", LEAD, "tester");
+    assert.ok(await dnc.blockedBy("Info@Beispiel.de"));
+  });
+
+  test("workspaces are separate schemas; settings are sealed and cached per request", async () => {
+    await control.createFirstOwner("setup-token-0123456789", "o@x.de", "Olga", "a long enough password");
+    assert.ok("user" in await control.signIn("o@x.de", "a long enough password"));
+    const b = await control.createWorkspace("Client B GmbH", null);
+    const asB = control.tenantFor(b, null, "owner");
+    await tenant.runAs(asB, async () => {
+      assert.equal((await db.listProspects()).length, 0, "workspace B starts empty");
+      await settings.saveSetting("OPENROUTER_API_KEY", "client-b-key");
+      assert.equal(settings.setting("OPENROUTER_API_KEY"), "client-b-key");
+      assert.equal(settings.workerEnv().LEAD_HUNTER_PG_SCHEMA, sql.schemaFor(b.slug));
+    });
+    await tenant.runAs(asB, async () => {
+      assert.equal(settings.setting("OPENROUTER_API_KEY"), undefined, "nothing is read until the request loads settings");
+      await settings.loadSettings();
+      assert.equal(settings.setting("OPENROUTER_API_KEY"), "client-b-key");
+    });
+    const raw = await pg.query<{ value: string }>(`SELECT value FROM "${sql.schemaFor(b.slug)}".workspace_settings WHERE key = 'OPENROUTER_API_KEY'`);
+    assert.match(raw.rows[0].value, /^enc:v1:/);
+    assert.equal((await db.listProspects()).length, 1, "the default workspace still has its prospect");
+  });
+
+  test("files and connected accounts live in the database, sealed", async () => {
+    await files.writeStored("research_jobs/latest.json", JSON.stringify({ status: "running" }));
+    assert.equal(JSON.parse(String(await files.readStored("research_jobs/latest.json"))).status, "running");
+    const asDefault = control.tenantFor({ id: 1, slug: "default", name: "D", created_at: "" }, null, "owner");
+    await tenant.runAs(asDefault, async () => {
+      await settings.loadSettings();
+      await connections.writeConnection("microsoft.json", JSON.stringify({ access_token: "secret-token" }));
+      assert.match(String(connections.readConnection("microsoft.json")), /secret-token/);
+    });
+    await tenant.runAs(asDefault, async () => {
+      await settings.loadSettings();
+      assert.match(String(connections.readConnection("microsoft.json")), /secret-token/, "a later request sees it");
+    });
+    const stored = await pg.query<{ content: string }>(`SELECT content FROM ws_default.workspace_files WHERE path = 'connections/microsoft.json'`);
+    assert.ok(!stored.rows[0].content.includes("secret-token"));
+  });
+
+  test("jobs are queued for the worker, claimed once and finished", async () => {
+    assert.equal(jobs.usesWorker(), true);
+    const id = await jobs.startJob("research_batch", { limit: 3, ai: false });
+    assert.equal((await jobs.openJobs("research_batch")).length, 1);
+    const claimed = await jobs.claimJob("test-worker");
+    assert.equal(claimed?.id, id);
+    assert.equal(await jobs.claimJob("other-worker"), null, "a job is handed out once");
+    await jobs.finishJob(id, true, { code: 0 });
+    assert.equal((await jobs.readJob(id))?.status, "done");
+    assert.equal((await jobs.openJobs()).length, 0);
+  });
+});

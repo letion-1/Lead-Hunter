@@ -10,15 +10,15 @@ const str = (value: unknown, max = 300) => typeof value === "string" ? value.sli
 
 export async function GET(request: Request) {
   const hosted = hostedMode();
-  const tenant = sameOrigin(request) ? resolveTenant(request) : null;
+  const tenant = sameOrigin(request) ? (await resolveTenant(request)) : null;
   const invite = new URL(request.url).searchParams.get("invite");
-  const inviteInfo = invite ? readInvite(invite) : null;
+  const inviteInfo = invite ? (await readInvite(invite)) : null;
   return Response.json({
     mode: hosted ? "hosted" : "local",
-    needs_setup: hosted && userCount() === 0 && Boolean(process.env.LEAD_HUNTER_SETUP_TOKEN),
+    needs_setup: hosted && (await userCount()) === 0 && Boolean(process.env.LEAD_HUNTER_SETUP_TOKEN),
     user: tenant?.user || null,
     workspace: tenant ? { id: tenant.workspaceId, slug: tenant.slug, name: tenant.name, role: tenant.role } : null,
-    workspaces: tenant ? (tenant.user ? workspacesOf(tenant.user.id) : listWorkspaces().map(w => ({ ...w, role: "owner" }))) : [],
+    workspaces: tenant ? (tenant.user ? (await workspacesOf(tenant.user.id)) : (await listWorkspaces()).map(w => ({ ...w, role: "owner" }))) : [],
     invite: inviteInfo ? { email: inviteInfo.email, workspace: inviteInfo.workspace, role: inviteInfo.role, has_account: inviteInfo.has_account } : null,
   }, { headers: { "Cache-Control": "no-store" } });
 }
@@ -37,49 +37,49 @@ export async function POST(request: Request) {
     switch (body.action) {
       case "login": {
         if (!hosted) return Response.json({ error: "Local mode has no sign-in." }, { status: 400 });
-        const result = signIn(str(body.email), str(body.password, 200));
+        const result = await signIn(str(body.email), str(body.password, 200));
         if ("error" in result) return Response.json({ error: result.error }, { status: 401 });
-        const token = createSession(result.user.id);
-        audit(workspacesOf(result.user.id)[0]?.id || 0, result.user.email, "sign_in");
+        const token = await createSession(result.user.id);
+        await audit((await workspacesOf(result.user.id))[0]?.id || 0, result.user.email, "sign_in");
         return withSession({ ok: true }, token);
       }
       case "setup": {
         if (!hosted) return Response.json({ error: "Setup is only for hosted mode." }, { status: 400 });
-        const user = createFirstOwner(str(body.setup_token, 200), str(body.email), str(body.name, 80), str(body.password, 200));
-        return withSession({ ok: true }, createSession(user.id, 1));
+        const user = await createFirstOwner(str(body.setup_token, 200), str(body.email), str(body.name, 80), str(body.password, 200));
+        return withSession({ ok: true }, (await createSession(user.id, 1)));
       }
       case "accept_invite": {
         if (!hosted) return Response.json({ error: "Invites are for hosted mode." }, { status: 400 });
-        const invite = readInvite(str(body.invite, 100));
-        const user = acceptInvite(str(body.invite, 100), str(body.name, 80), str(body.password, 200));
-        return withSession({ ok: true }, createSession(user.id, invite?.workspace_id));
+        const invite = await readInvite(str(body.invite, 100));
+        const user = await acceptInvite(str(body.invite, 100), str(body.name, 80), str(body.password, 200));
+        return withSession({ ok: true }, (await createSession(user.id, invite?.workspace_id)));
       }
       case "logout": {
         const token = readCookie(request.headers.get("cookie"), SESSION_COOKIE);
-        if (token) endSession(token);
+        if (token) await endSession(token);
         return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json", "Set-Cookie": cookieHeader(SESSION_COOKIE, "", 0) } });
       }
       case "switch": {
-        if (!isLocalRequest(request)) return Response.json({ error: "Sign in first." }, { status: 401 });
+        if (!(await isLocalRequest(request))) return Response.json({ error: "Sign in first." }, { status: 401 });
         const id = Number(body.workspace_id);
         if (hosted) {
-          if (!switchSession(readCookie(request.headers.get("cookie"), SESSION_COOKIE), id)) return Response.json({ error: "Not a member of that workspace." }, { status: 403 });
+          if (!(await switchSession(readCookie(request.headers.get("cookie"), SESSION_COOKIE), id))) return Response.json({ error: "Not a member of that workspace." }, { status: 403 });
           return Response.json({ ok: true });
         }
-        const workspace = workspaceById(id);
+        const workspace = await workspaceById(id);
         if (!workspace) return Response.json({ error: "Unknown workspace." }, { status: 404 });
         return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json",
           "Set-Cookie": cookieHeader(WORKSPACE_COOKIE, workspace.slug, 365 * 86400) } });
       }
       case "create_workspace": {
-        if (!isLocalRequest(request)) return Response.json({ error: "Sign in first." }, { status: 401 });
-        const tenant = resolveTenant(request);
+        if (!(await isLocalRequest(request))) return Response.json({ error: "Sign in first." }, { status: 401 });
+        const tenant = await resolveTenant(request);
         if (hosted && process.env.LEAD_HUNTER_ALLOW_NEW_WORKSPACES !== "1" && tenant?.role !== "owner") {
           return Response.json({ error: "Only owners can create workspaces." }, { status: 403 });
         }
-        const workspace = createWorkspace(str(body.name, 80), tenant?.user?.id || null);
-        audit(workspace.id, tenant?.user?.email || "local", "workspace_created", workspace.name);
-        if (hosted) switchSession(readCookie(request.headers.get("cookie"), SESSION_COOKIE), workspace.id);
+        const workspace = await createWorkspace(str(body.name, 80), tenant?.user?.id || null);
+        await audit(workspace.id, tenant?.user?.email || "local", "workspace_created", workspace.name);
+        if (hosted) await switchSession(readCookie(request.headers.get("cookie"), SESSION_COOKIE), workspace.id);
         return new Response(JSON.stringify({ ok: true, workspace }), { headers: { "Content-Type": "application/json",
           ...(hosted ? {} : { "Set-Cookie": cookieHeader(WORKSPACE_COOKIE, workspace.slug, 365 * 86400) }) } });
       }

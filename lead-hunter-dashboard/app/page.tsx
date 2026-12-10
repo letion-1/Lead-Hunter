@@ -16,7 +16,7 @@ async function HomeContent() {
   let leads: Lead[] = [];
   let error = "";
   try {
-    leads = listProspects() as Lead[];
+    leads = (await listProspects()) as Lead[];
     if (!leads.length && existsSync(path.join(workspaceDir(), "intrigue_review_queue.csv"))) {
       error = "The database is empty but legacy lead files exist. From the repo root run: .venv\\Scripts\\python lead_db_migrate.py";
     }

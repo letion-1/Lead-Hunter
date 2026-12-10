@@ -25,10 +25,10 @@ const opportunity = {
   evidence: [{ signal: "quote_request", label: "Customers request quotes", url: "https://example.de/service", quote: QUOTE }],
 };
 
-function seed() {
-  const conn = db.getDb();
+async function seed() {
+  const conn = db.openSqlite();
   conn.exec("DELETE FROM approval_events; DELETE FROM opportunities; DELETE FROM prospect_scores; DELETE FROM proposals; DELETE FROM research_results; DELETE FROM review_events; DELETE FROM reviews; DELETE FROM prospects;");
-  db.insertImportedProspects([{ lead_number: "imp-" + "a".repeat(24), company: "Example Karosserie", website: "https://www.example.de/", phone: "0211 1234567" }]);
+  await db.insertImportedProspects([{ lead_number: "imp-" + "a".repeat(24), company: "Example Karosserie", website: "https://www.example.de/", phone: "0211 1234567" }]);
   conn.prepare("INSERT INTO research_results (lead_number, data, ai_status, updated_at) VALUES (?, ?, ?, ?)")
     .run("imp-" + "a".repeat(24), JSON.stringify(research), research.ai_status, research.updated_at);
   conn.prepare(`INSERT INTO opportunities (lead_number, service, fit, confidence, title, hypothesis, insight_question,
@@ -39,13 +39,13 @@ function seed() {
 }
 const LEAD = "imp-" + "a".repeat(24);
 
-before(() => db.getDb());
+before(async () => db.openSqlite());
 beforeEach(seed);
-after(() => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
+after(async () => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
 
 describe("prospects", () => {
-  test("imported prospects get dedup keys and default to PENDING", () => {
-    const lead = db.getProspect(LEAD);
+  test("imported prospects get dedup keys and default to PENDING", async () => {
+    const lead = await db.getProspect(LEAD);
     assert.ok(lead);
     assert.equal(lead.domain, "example.de");
     assert.equal(lead.phone_key, "492111234567");
@@ -53,85 +53,85 @@ describe("prospects", () => {
     assert.equal(lead.origin, "imported");
   });
 
-  test("a batch with a duplicate id inserts nothing", () => {
-    assert.throws(() => db.insertImportedProspects([
+  test("a batch with a duplicate id inserts nothing", async () => {
+    await assert.rejects(async () => (await db.insertImportedProspects([
       { lead_number: "imp-" + "b".repeat(24), company: "New One" },
       { lead_number: LEAD, company: "Duplicate" },
-    ]));
-    assert.equal(db.getProspect("imp-" + "b".repeat(24)), null);
+    ])));
+    assert.equal((await db.getProspect("imp-" + "b".repeat(24))), null);
   });
 });
 
 describe("reviews", () => {
-  test("saving a review stores the decision and appends history", () => {
-    db.saveReview(LEAD, "NEEDS_RESEARCH", "Check opening hours", "tester");
-    db.saveReview(LEAD, "SHORTLIST", "Good fit", "tester");
-    db.saveReview(LEAD, "SHORTLIST", "Good fit", "tester"); // unchanged: no new event
-    assert.equal(db.getProspect(LEAD)?.human_decision, "SHORTLIST");
-    const history = db.reviewHistory(LEAD);
+  test("saving a review stores the decision and appends history", async () => {
+    await db.saveReview(LEAD, "NEEDS_RESEARCH", "Check opening hours", "tester");
+    await db.saveReview(LEAD, "SHORTLIST", "Good fit", "tester");
+    await db.saveReview(LEAD, "SHORTLIST", "Good fit", "tester"); // unchanged: no new event
+    assert.equal((await db.getProspect(LEAD))?.human_decision, "SHORTLIST");
+    const history = await db.reviewHistory(LEAD);
     assert.deepEqual(history.map(e => e.decision), ["SHORTLIST", "NEEDS_RESEARCH"]);
   });
 
-  test("the schema rejects unknown decisions", () => {
-    assert.throws(() => db.saveReview(LEAD, "APPROVED" as never, "", "tester"));
+  test("the schema rejects unknown decisions", async () => {
+    await assert.rejects(async () => (await db.saveReview(LEAD, "APPROVED" as never, "", "tester")));
   });
 });
 
 describe("outreach approval", () => {
-  function draft() {
-    const created = store.createDraft(LEAD);
+  async function draft() {
+    const created = await store.createDraft(LEAD);
     assert.equal(created.code, 200);
     return (created as { proposal: { title: string } }).proposal;
   }
 
-  test("cannot approve before the prospect is shortlisted", () => {
-    draft();
-    assert.match(store.approvalBlocker(LEAD) || "", /Shortlist/);
-    const result = store.approveDraft(LEAD, store.contentHash(store.readDraft(LEAD)!), "tester", "");
+  test("cannot approve before the prospect is shortlisted", async () => {
+    await draft();
+    assert.match((await store.approvalBlocker(LEAD)) || "", /Shortlist/);
+    const result = (await store.approveDraft(LEAD, store.contentHash((await store.readDraft(LEAD))!), "tester", ""));
     assert.equal(result.code, 409);
   });
 
-  test("approval pins the exact content; an edit voids it", () => {
-    draft();
-    db.saveReview(LEAD, "SHORTLIST", "", "tester");
-    const proposal = store.readDraft(LEAD)!;
-    assert.equal(store.approveDraft(LEAD, "0".repeat(64), "tester", "").code, 409, "stale hash is refused");
-    assert.equal(store.approveDraft(LEAD, store.contentHash(proposal), "tester", "Looks right").code, 200);
-    assert.equal(store.isApprovedForOutreach(store.readDraft(LEAD)), true);
+  test("approval pins the exact content; an edit voids it", async () => {
+    await draft();
+    await db.saveReview(LEAD, "SHORTLIST", "", "tester");
+    const proposal = (await store.readDraft(LEAD))!;
+    assert.equal((await store.approveDraft(LEAD, "0".repeat(64), "tester", "")).code, 409, "stale hash is refused");
+    assert.equal((await store.approveDraft(LEAD, store.contentHash(proposal), "tester", "Looks right")).code, 200);
+    assert.equal((await store.isApprovedForOutreach((await store.readDraft(LEAD)))), true);
 
     // Saving identical content keeps the approval.
     const same = { title: proposal.title, body: proposal.body, reviewer_notes: "note", price_eur: proposal.price_eur,
       service_id: proposal.service_id, language: proposal.language };
-    store.saveDraftEdits(LEAD, same, "tester");
-    assert.equal(store.readDraft(LEAD)?.status, "APPROVED");
+    await store.saveDraftEdits(LEAD, same, "tester");
+    assert.equal((await store.readDraft(LEAD))?.status, "APPROVED");
 
     // Changing the text voids it.
-    store.saveDraftEdits(LEAD, { ...same, body: proposal.body + "\nExtra line." }, "tester");
-    assert.equal(store.readDraft(LEAD)?.status, "DRAFT");
-    assert.equal(store.isApprovedForOutreach(store.readDraft(LEAD)), false);
-    assert.deepEqual(db.approvalHistory(LEAD).map(e => e.action), ["INVALIDATED", "APPROVED"]);
+    await store.saveDraftEdits(LEAD, { ...same, body: proposal.body + "\nExtra line." }, "tester");
+    assert.equal((await store.readDraft(LEAD))?.status, "DRAFT");
+    assert.equal((await store.isApprovedForOutreach((await store.readDraft(LEAD)))), false);
+    assert.deepEqual((await db.approvalHistory(LEAD)).map(e => e.action), ["INVALIDATED", "APPROVED"]);
   });
 
-  test("a rerun that still finds the quote keeps the draft valid", () => {
-    draft();
-    db.saveReview(LEAD, "SHORTLIST", "", "tester");
-    db.getDb().prepare("UPDATE research_results SET data = ? WHERE lead_number = ?")
+  test("a rerun that still finds the quote keeps the draft valid", async () => {
+    await draft();
+    await db.saveReview(LEAD, "SHORTLIST", "", "tester");
+    db.openSqlite().prepare("UPDATE research_results SET data = ? WHERE lead_number = ?")
       .run(JSON.stringify({ ...research, updated_at: "2026-12-01T00:00:00.000Z" }), LEAD);
-    assert.equal(store.approvalBlocker(LEAD), null);
+    assert.equal((await store.approvalBlocker(LEAD)), null);
   });
 
-  test("evidence that disappears from the website blocks approval", () => {
-    draft();
-    db.saveReview(LEAD, "SHORTLIST", "", "tester");
-    db.getDb().prepare("UPDATE research_results SET data = ? WHERE lead_number = ?")
+  test("evidence that disappears from the website blocks approval", async () => {
+    await draft();
+    await db.saveReview(LEAD, "SHORTLIST", "", "tester");
+    db.openSqlite().prepare("UPDATE research_results SET data = ? WHERE lead_number = ?")
       .run(JSON.stringify({ ...research, pages: [{ url: "https://example.de/service", excerpt: "New text only." }] }), LEAD);
-    assert.match(store.approvalBlocker(LEAD) || "", /evidence/);
-    assert.equal(store.saveDraftEdits(LEAD, { ...store.readDraft(LEAD)!, body: "Changed body text here" }, "t").code, 409);
+    assert.match((await store.approvalBlocker(LEAD)) || "", /evidence/);
+    assert.equal((await store.saveDraftEdits(LEAD, { ...(await store.readDraft(LEAD))!, body: "Changed body text here" }, "t")).code, 409);
   });
 
-  test("the draft opens with the quote, asks one question and names no price", () => {
-    draft();
-    const proposal = store.readDraft(LEAD)!;
+  test("the draft opens with the quote, asks one question and names no price", async () => {
+    await draft();
+    const proposal = (await store.readDraft(LEAD))!;
     assert.equal(proposal.language, "de");
     assert.equal(proposal.service_id, "ai_automation");
     assert.ok(proposal.body.includes(`„${QUOTE}“`));
@@ -140,44 +140,44 @@ describe("outreach approval", () => {
     assert.doesNotMatch(proposal.body, /€|EUR/);
   });
 
-  test("a service without evidence is refused; regenerating replaces an unapproved draft", () => {
-    assert.equal(store.createDraft(LEAD, "ai_video_marketing").code, 409);
-    draft();
-    assert.equal(store.createDraft(LEAD, "ai_automation", "en", true).code, 200);
-    assert.equal(store.readDraft(LEAD)?.language, "en");
-    db.saveReview(LEAD, "SHORTLIST", "", "tester");
-    store.approveDraft(LEAD, store.contentHash(store.readDraft(LEAD)!), "tester", "");
-    assert.equal(store.createDraft(LEAD, "ai_automation", "de", true).code, 409, "approved drafts are never overwritten");
+  test("a service without evidence is refused; regenerating replaces an unapproved draft", async () => {
+    assert.equal((await store.createDraft(LEAD, "ai_video_marketing")).code, 409);
+    await draft();
+    assert.equal((await store.createDraft(LEAD, "ai_automation", "en", true)).code, 200);
+    assert.equal((await store.readDraft(LEAD))?.language, "en");
+    await db.saveReview(LEAD, "SHORTLIST", "", "tester");
+    (await store.approveDraft(LEAD, store.contentHash((await store.readDraft(LEAD))!), "tester", ""));
+    assert.equal((await store.createDraft(LEAD, "ai_automation", "de", true)).code, 409, "approved drafts are never overwritten");
   });
 
-  test("rejected prospects get no draft", () => {
-    db.saveReview(LEAD, "REJECTED", "", "tester");
-    assert.equal(store.createDraft(LEAD).code, 409);
+  test("rejected prospects get no draft", async () => {
+    await db.saveReview(LEAD, "REJECTED", "", "tester");
+    assert.equal((await store.createDraft(LEAD)).code, 409);
   });
 
-  test("revoking, or moving off the shortlist, withdraws approval", () => {
-    draft();
-    db.saveReview(LEAD, "SHORTLIST", "", "tester");
-    store.approveDraft(LEAD, store.contentHash(store.readDraft(LEAD)!), "tester", "");
-    assert.equal(store.revokeApproval(LEAD, "tester", "Changed my mind").code, 200);
-    assert.equal(store.readDraft(LEAD)?.status, "DRAFT");
+  test("revoking, or moving off the shortlist, withdraws approval", async () => {
+    await draft();
+    await db.saveReview(LEAD, "SHORTLIST", "", "tester");
+    (await store.approveDraft(LEAD, store.contentHash((await store.readDraft(LEAD))!), "tester", ""));
+    assert.equal((await store.revokeApproval(LEAD, "tester", "Changed my mind")).code, 200);
+    assert.equal((await store.readDraft(LEAD))?.status, "DRAFT");
 
-    store.approveDraft(LEAD, store.contentHash(store.readDraft(LEAD)!), "tester", "");
-    db.saveReview(LEAD, "REJECTED", "Not a fit", "tester");
-    store.revokeIfRejected(LEAD, "REJECTED", "tester");
-    assert.equal(store.readDraft(LEAD)?.status, "DRAFT");
-    assert.deepEqual(db.approvalHistory(LEAD).map(e => e.action), ["REVOKED", "APPROVED", "REVOKED", "APPROVED"]);
+    (await store.approveDraft(LEAD, store.contentHash((await store.readDraft(LEAD))!), "tester", ""));
+    await db.saveReview(LEAD, "REJECTED", "Not a fit", "tester");
+    await store.revokeIfRejected(LEAD, "REJECTED", "tester");
+    assert.equal((await store.readDraft(LEAD))?.status, "DRAFT");
+    assert.deepEqual((await db.approvalHistory(LEAD)).map(e => e.action), ["REVOKED", "APPROVED", "REVOKED", "APPROVED"]);
   });
 
-  test("a second draft for the same prospect is refused", () => {
-    draft();
-    assert.equal(store.createDraft(LEAD, "ai_automation", "en").code, 409);
+  test("a second draft for the same prospect is refused", async () => {
+    await draft();
+    assert.equal((await store.createDraft(LEAD, "ai_automation", "en")).code, 409);
   });
 });
 
 describe("identity keys", async () => {
   const { domainKey, normalizeName, phoneKey } = await import("../app/lib/identity.ts");
-  test("match lead_db.py", () => {
+  test("match lead_db.py", async () => {
     assert.equal(domainKey("https://WWW.Example.de/path"), "example.de");
     assert.equal(domainKey("https://www.facebook.com/shop"), "");
     assert.equal(phoneKey("+49 (0)211 1234567"), "492111234567");
@@ -187,10 +187,10 @@ describe("identity keys", async () => {
 });
 
 describe("opportunity ranking", () => {
-  test("ranks by score, attaches opportunities and leaves out rejected prospects", () => {
+  test("ranks by score, attaches opportunities and leaves out rejected prospects", async () => {
     const B = "imp-" + "b".repeat(24);
-    db.insertImportedProspects([{ lead_number: B, company: "Second Business" }]);
-    const conn = db.getDb();
+    await db.insertImportedProspects([{ lead_number: B, company: "Second Business" }]);
+    const conn = db.openSqlite();
     const score = conn.prepare(`INSERT INTO prospect_scores (lead_number, score, breakdown, reasons, top_service,
       research_status, scored_at) VALUES (?, ?, '{"fit":1,"evidence":1,"activity":1,"reachability":1}', '["r"]', ?, 'read', ?)`);
     score.run(LEAD, 40, "ai_receptionist", db.now());
@@ -198,13 +198,13 @@ describe("opportunity ranking", () => {
     conn.prepare(`INSERT INTO opportunities (lead_number, service, fit, confidence, title, hypothesis, reasons, evidence,
       source, created_at) VALUES (?, 'ai_automation', 80, 'high', 't', 'h', '["a"]', '[]', 'rules', ?)`).run(B, db.now());
 
-    const ranked = db.rankedProspects(30);
+    const ranked = await db.rankedProspects(30);
     assert.deepEqual(ranked.map(r => [r.rank, r.lead_number]), [[1, B], [2, LEAD]]);
     assert.equal(ranked[0].opportunities[0].reasons[0], "a");
-    assert.deepEqual(db.researchCoverage(), { prospects: 2, researched: 2, unreadable: 0, rejected: 0 });
+    assert.deepEqual((await db.researchCoverage()), { prospects: 2, researched: 2, unreadable: 0, rejected: 0 });
 
-    db.saveReview(B, "REJECTED", "", "tester");
-    assert.deepEqual(db.rankedProspects(30).map(r => r.lead_number), [LEAD]);
+    await db.saveReview(B, "REJECTED", "", "tester");
+    assert.deepEqual((await db.rankedProspects(30)).map(r => r.lead_number), [LEAD]);
     assert.ok(db.serviceCatalogue().some(s => s.id === "ai_receptionist"));
   });
 });

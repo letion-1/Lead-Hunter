@@ -15,12 +15,12 @@ function status() {
 }
 
 export async function GET(request: Request) {
-  if (!isLocalRequest(request)) return localOnly();
+  if (!(await isLocalRequest(request))) return localOnly();
   return Response.json(status(), { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) return localOnly();
+  if (!(await isLocalWrite(request))) return localOnly();
   const body = await readJsonObject(request, 4000);
   if (!body) return Response.json({ error: "Invalid JSON" }, { status: 400 });
   // Connecting or disconnecting accounts is for owners and admins.
@@ -39,10 +39,10 @@ export async function POST(request: Request) {
         return Response.json({ result: await pollSignIn(body.device_code), ...status() });
       }
       case "outlook_disconnect":
-        disconnect();
+        await disconnect();
         return Response.json(status());
       case "sheets_sync":
-        return Response.json({ synced: await syncTables(sheetTables()), ...status() });
+        return Response.json({ synced: await syncTables((await sheetTables())), ...status() });
       default:
         return Response.json({ error: "Unknown action" }, { status: 400 });
     }

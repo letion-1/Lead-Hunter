@@ -11,7 +11,8 @@
 // set it without a CORS preflight) and a same-origin Origin header when one is sent.
 // The function names are kept from Phase 2 so every route keeps the same guard.
 import { auditHere, sessionTenant, tenantFor, workspaceById, workspaceBySlug } from "./control";
-import { currentTenant, enterTenant, hasRole, hostedMode, leaveTenant, type Tenant } from "./tenant";
+import { loadSettings } from "./settings";
+import { beginRequest, currentTenant, enterTenant, hasRole, hostedMode, leaveTenant, type Tenant } from "./tenant";
 
 export const SESSION_COOKIE = "lh_session";
 export const WORKSPACE_COOKIE = "lh_workspace";
@@ -51,27 +52,30 @@ function localHost(request: Request): boolean {
 }
 
 /** The workspace and user this request is for, or null if it is not allowed at all. */
-export function resolveTenant(request: Request): Tenant | null {
+export async function resolveTenant(request: Request): Promise<Tenant | null> {
   const cookies = request.headers.get("cookie");
-  if (hostedMode()) return sessionTenant(readCookie(cookies, SESSION_COOKIE));
+  if (hostedMode()) return await sessionTenant(readCookie(cookies, SESSION_COOKIE));
   if (!localHost(request)) return null;
-  const picked = workspaceBySlug(readCookie(cookies, WORKSPACE_COOKIE)) || workspaceById(1);
+  const picked = await workspaceBySlug(readCookie(cookies, WORKSPACE_COOKIE)) || await workspaceById(1);
   return picked ? tenantFor(picked, null, "owner") : null;
 }
 
 /** May this request read? Also makes its workspace current for the rest of the request. */
-export function isLocalRequest(request: Request): boolean {
-  const tenant = sameOrigin(request) ? resolveTenant(request) : null;
+export async function isLocalRequest(request: Request): Promise<boolean> {
+  // Synchronously, so the caller's async context holds the slot filled in below.
+  beginRequest();
+  const tenant = sameOrigin(request) ? await resolveTenant(request) : null;
   if (!tenant) { leaveTenant(); return false; }
   enterTenant(tenant);
+  await loadSettings();
   return true;
 }
 
 /** May this request change data? Viewers may not. Every allowed write is audited. */
-export function isLocalWrite(request: Request): boolean {
-  if (!isLocalRequest(request) || request.headers.get("x-intrigue-local") !== "1") return false;
+export async function isLocalWrite(request: Request): Promise<boolean> {
+  if (!await isLocalRequest(request) || request.headers.get("x-intrigue-local") !== "1") return false;
   if (!hasRole("member")) return false;
-  try { auditHere(`${request.method} ${new URL(request.url).pathname}`); } catch (error) { console.error("Audit failed", error); }
+  try { await auditHere(`${request.method} ${new URL(request.url).pathname}`); } catch (error) { console.error("Audit failed", error); }
   return true;
 }
 

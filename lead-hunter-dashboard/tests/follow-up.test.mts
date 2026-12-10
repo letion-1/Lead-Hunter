@@ -30,45 +30,45 @@ function writeToken(scope = "Mail.Send Mail.Read User.Read") {
 
 /** A prospect whose first email went out live `daysAgo` days ago. */
 async function emailed(daysAgo: number) {
-  const conn = db.getDb();
+  const conn = db.openSqlite();
   conn.exec("DELETE FROM replies; DELETE FROM follow_ups; DELETE FROM send_log; DELETE FROM do_not_contact; DELETE FROM approval_events; DELETE FROM opportunities; DELETE FROM proposals; DELETE FROM research_results; DELETE FROM review_events; DELETE FROM reviews; DELETE FROM prospects;");
-  db.insertImportedProspects([{ lead_number: LEAD, company: "Beispiel Karosserie GmbH", website: "https://karosserie-beispiel.de/" }]);
+  await db.insertImportedProspects([{ lead_number: LEAD, company: "Beispiel Karosserie GmbH", website: "https://karosserie-beispiel.de/" }]);
   conn.prepare("INSERT INTO research_results (lead_number, data, ai_status, updated_at) VALUES (?, ?, 'evidence_only', ?)")
     .run(LEAD, JSON.stringify({ evidence_status: "read", pages: [{ url: "https://karosserie-beispiel.de/s", excerpt: QUOTE }] }), db.now());
   conn.prepare(`INSERT INTO opportunities (lead_number, service, fit, confidence, title, hypothesis, insight_question, reasons, evidence, source, created_at)
     VALUES (?, 'ai_automation', 60, 'medium', 't', 'h', 'q', '[]', ?, 'rules', ?)`)
     .run(LEAD, JSON.stringify([{ signal: "quote_request", label: "Quotes", url: "https://karosserie-beispiel.de/s", quote: QUOTE }]), db.now());
-  db.saveReview(LEAD, "SHORTLIST", "", "tester");
-  store.createDraft(LEAD);
-  const hash = store.contentHash(store.readDraft(LEAD)!);
-  store.approveDraft(LEAD, hash, "tester", "");
+  await db.saveReview(LEAD, "SHORTLIST", "", "tester");
+  await store.createDraft(LEAD);
+  const hash = store.contentHash((await store.readDraft(LEAD))!);
+  await store.approveDraft(LEAD, hash, "tester", "");
   process.env.OUTREACH_SEND_MODE = "live";
   writeToken();
   assert.equal((await send.sendApproved(LEAD, TO, hash, ok202)).code, 200);
   conn.prepare("UPDATE send_log SET created_at = ?").run(new Date(Date.now() - daysAgo * DAY).toISOString());
 }
 
-beforeEach(() => { delete process.env.FOLLOW_UP_DAYS; delete process.env.OUTREACH_DAILY_LIMIT; });
-after(() => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
+beforeEach(async () => { delete process.env.FOLLOW_UP_DAYS; delete process.env.OUTREACH_DAILY_LIMIT; });
+after(async () => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
 
 describe("follow-ups", () => {
   test("wait, then come due, then go out once each, at most two", async () => {
     await emailed(2);
-    assert.equal(follow.pipeline(LEAD).stage, "waiting");
-    assert.equal(follow.pipeline(LEAD).next_step, 1);
-    assert.equal(follow.createFollowUp(LEAD, 2).code, 409);
-    const created = follow.createFollowUp(LEAD, 1);
+    assert.equal((await follow.pipeline(LEAD)).stage, "waiting");
+    assert.equal((await follow.pipeline(LEAD)).next_step, 1);
+    assert.equal((await follow.createFollowUp(LEAD, 2)).code, 409);
+    const created = await follow.createFollowUp(LEAD, 1);
     assert.equal(created.code, 200);
-    const draft = follow.readFollowUp(LEAD, 1)!;
+    const draft = (await follow.readFollowUp(LEAD, 1))!;
     assert.match(draft.title, /^AW: /);
     assert.match(draft.body, /Meine Frage war: .+\?/);
     assert.match(draft.body, /Abmelden/);
-    assert.equal(follow.approveFollowUp(LEAD, 1, follow.followUpHash(draft)).code, 200);
-    assert.match(String(follow.followUpSendBlocker(LEAD, 1)), /due on/);
+    assert.equal((await follow.approveFollowUp(LEAD, 1, follow.followUpHash(draft))).code, 200);
+    assert.match(String((await follow.followUpSendBlocker(LEAD, 1))), /due on/);
 
-    db.getDb().prepare("UPDATE send_log SET created_at = ?").run(new Date(Date.now() - 5 * DAY).toISOString());
-    assert.equal(follow.pipeline(LEAD).stage, "due");
-    assert.equal(follow.followUpSendBlocker(LEAD, 1), null);
+    db.openSqlite().prepare("UPDATE send_log SET created_at = ?").run(new Date(Date.now() - 5 * DAY).toISOString());
+    assert.equal((await follow.pipeline(LEAD)).stage, "due");
+    assert.equal((await follow.followUpSendBlocker(LEAD, 1)), null);
     const calls: string[] = [];
     const recorder = (async (_url: string, init: RequestInit) => { calls.push(String(init.body)); return new Response(null, { status: 202 }); }) as unknown as typeof fetch;
     assert.equal((await follow.sendFollowUp(LEAD, 1, "0".repeat(64), recorder)).code, 409);
@@ -78,42 +78,42 @@ describe("follow-ups", () => {
     assert.equal(message.subject, draft.title);
     assert.equal((await follow.sendFollowUp(LEAD, 1, follow.followUpHash(draft), recorder)).code, 409);
     assert.equal(calls.length, 1);
-    assert.equal(follow.pipeline(LEAD).stage, "waiting");
-    assert.equal(follow.pipeline(LEAD).next_step, 2);
+    assert.equal((await follow.pipeline(LEAD)).stage, "waiting");
+    assert.equal((await follow.pipeline(LEAD)).next_step, 2);
     // The first-email check still sees only the first email.
-    assert.match(String(send.sendBlocker(LEAD, TO)), /already emailed/);
+    assert.match(String((await send.sendBlocker(LEAD, TO))), /already emailed/);
   });
 
   test("editing an approved follow-up withdraws the approval", async () => {
     await emailed(5);
-    follow.createFollowUp(LEAD, 1);
-    const draft = follow.readFollowUp(LEAD, 1)!;
-    follow.approveFollowUp(LEAD, 1, follow.followUpHash(draft));
-    follow.saveFollowUp(LEAD, 1, draft.title, draft.body + "\nNoch etwas.");
-    assert.equal(follow.readFollowUp(LEAD, 1)!.status, "DRAFT");
-    assert.match(String(follow.followUpSendBlocker(LEAD, 1)), /Approve/);
-    const noOptOut = follow.readFollowUp(LEAD, 1)!;
-    follow.saveFollowUp(LEAD, 1, noOptOut.title, noOptOut.body.replace(/PS:.*$/s, ""));
-    assert.equal(follow.approveFollowUp(LEAD, 1, follow.followUpHash(follow.readFollowUp(LEAD, 1)!)).code, 409);
+    await follow.createFollowUp(LEAD, 1);
+    const draft = (await follow.readFollowUp(LEAD, 1))!;
+    await follow.approveFollowUp(LEAD, 1, follow.followUpHash(draft));
+    await follow.saveFollowUp(LEAD, 1, draft.title, draft.body + "\nNoch etwas.");
+    assert.equal((await follow.readFollowUp(LEAD, 1))!.status, "DRAFT");
+    assert.match(String((await follow.followUpSendBlocker(LEAD, 1))), /Approve/);
+    const noOptOut = (await follow.readFollowUp(LEAD, 1))!;
+    await follow.saveFollowUp(LEAD, 1, noOptOut.title, noOptOut.body.replace(/PS:.*$/s, ""));
+    assert.equal((await follow.approveFollowUp(LEAD, 1, follow.followUpHash((await follow.readFollowUp(LEAD, 1))!))).code, 409);
   });
 
   test("a reply, an opt-out or the do-not-contact list stops follow-ups", async () => {
     await emailed(5);
-    reply.logReply(LEAD, "auto_reply", "", "Out of office", "");
-    assert.equal(follow.pipeline(LEAD).stage, "due");
-    reply.logReply(LEAD, "reply", "interested", "Called back", "");
-    assert.equal(follow.pipeline(LEAD).stage, "replied");
-    assert.equal(follow.pipeline(LEAD).interested, true);
-    assert.equal(follow.createFollowUp(LEAD, 1).code, 409);
+    await reply.logReply(LEAD, "auto_reply", "", "Out of office", "");
+    assert.equal((await follow.pipeline(LEAD)).stage, "due");
+    await reply.logReply(LEAD, "reply", "interested", "Called back", "");
+    assert.equal((await follow.pipeline(LEAD)).stage, "replied");
+    assert.equal((await follow.pipeline(LEAD)).interested, true);
+    assert.equal((await follow.createFollowUp(LEAD, 1)).code, 409);
 
     await emailed(5);
-    dnc.addDoNotContact("karosserie-beispiel.de", "", "", "tester");
-    assert.equal(follow.pipeline(LEAD).stage, "opted_out");
+    await dnc.addDoNotContact("karosserie-beispiel.de", "", "", "tester");
+    assert.equal((await follow.pipeline(LEAD)).stage, "opted_out");
   });
 });
 
 describe("reply tracking", () => {
-  test("classifies replies, opt-outs, auto-replies and bounces", () => {
+  test("classifies replies, opt-outs, auto-replies and bounces", async () => {
     const own = "Danke, klingt interessant. Rufen Sie mich an. Von: Badmuon Gesendet: Montag PS: Wenn Sie keine weiteren E-Mails von uns möchten, antworten Sie einfach mit „Abmelden“.";
     assert.equal(reply.classify({ from: TO, subject: "AW: Kurze Frage", preview: own }), "reply");
     assert.equal(reply.classify({ from: TO, subject: "AW: Kurze Frage", preview: "Bitte abmelden." }), "opt_out");
@@ -125,8 +125,8 @@ describe("reply tracking", () => {
   test("check replies reads the inbox, matches prospects and blocks opt-outs and bounces", async () => {
     await emailed(3);
     const other = "imp-" + "e".repeat(24);
-    db.insertImportedProspects([{ lead_number: other, company: "Zweite Firma", website: "https://zweite.de/" }]);
-    db.getDb().prepare(`INSERT INTO send_log (lead_number, to_email, subject, content_hash, mode, status, detail, actor, created_at, step)
+    await db.insertImportedProspects([{ lead_number: other, company: "Zweite Firma", website: "https://zweite.de/" }]);
+    db.openSqlite().prepare(`INSERT INTO send_log (lead_number, to_email, subject, content_hash, mode, status, detail, actor, created_at, step)
       VALUES (?, 'kontakt@zweite.de', 's', 'h', 'live', 'sent', '', 't', ?, 0)`).run(other, new Date(Date.now() - DAY).toISOString());
     const messages = [
       { id: "m1", subject: "AW: Frage", bodyPreview: "Klingt gut, melden Sie sich.", receivedDateTime: new Date().toISOString(), from: { emailAddress: { address: "Chef@Karosserie-Beispiel.de" } } },
@@ -140,8 +140,8 @@ describe("reply tracking", () => {
     assert.equal(result.checked, 4);
     assert.deepEqual(result.found.map(r => [r.lead_number, r.kind]), [[LEAD, "reply"], [other, "bounce"]]);
     assert.match(decodeURIComponent(urls[0]), /receivedDateTime ge /);
-    assert.equal(follow.pipeline(LEAD).stage, "replied");
-    assert.equal(dnc.blockedBy("kontakt@zweite.de")?.reason, "Email bounced");
+    assert.equal((await follow.pipeline(LEAD)).stage, "replied");
+    assert.equal((await dnc.blockedBy("kontakt@zweite.de"))?.reason, "Email bounced");
     // Running it again records nothing twice.
     assert.equal((await reply.checkReplies(inbox)).found.length, 0);
   });
@@ -152,7 +152,7 @@ describe("reply tracking", () => {
       { id: "x1", subject: "AW: Frage", bodyPreview: "Abmelden", receivedDateTime: new Date().toISOString(), from: { emailAddress: { address: TO } } },
     ] }))) as unknown as typeof fetch;
     await reply.checkReplies(inbox);
-    assert.equal(dnc.blockedBy(TO)?.reason, "Replied to opt out");
-    assert.equal(follow.pipeline(LEAD).stage, "opted_out");
+    assert.equal((await dnc.blockedBy(TO))?.reason, "Replied to opt out");
+    assert.equal((await follow.pipeline(LEAD)).stage, "opted_out");
   });
 });

@@ -67,7 +67,7 @@ async function aiInterpret(industry: string, city: string, country: string) {
   } catch { return null; } finally { clearTimeout(timeout); }
 }
 export async function POST(request: NextRequest) {
-  if (!permitted(request)) return localOnly();
+  if (!(await permitted(request))) return localOnly();
   try {
     const body = await request.text();
     if (body.length > 600) return Response.json({ error: "Query too long" }, { status: 400 });

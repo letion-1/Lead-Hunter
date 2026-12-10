@@ -78,6 +78,8 @@ cd lead-hunter-dashboard; npm test
 
 ## Outreach drafts
 
+**My business** (Settings): enter your website and click **Analyze my website**. The AI reads the site (home page plus up to five service, work or team pages) and suggests your services, ideal clients, tone and proof points. Check them, pick the service to **lead with**, write your own offer sentence for each service, and click Save. Prospects that fit the lead service are then ranked first, first drafts pitch that service when the evidence supports it, and your offer sentence replaces the default one. Each workspace has its own profile. Nothing is saved until you click Save, and the AI never adds facts to an email.
+
 The Outreach page (and **Write drafts** on Top opportunities) writes a short first email for a researched prospect:
 
 - It opens with one piece of verified evidence: a sentence from their website or X post that describes how they work (quoted word for word), or a checkable fact (no website on Google Maps, no https, their Google rating).

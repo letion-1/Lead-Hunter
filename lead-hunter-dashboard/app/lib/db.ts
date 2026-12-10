@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { domainKey, phoneKey } from "./identity";
 import { ddlText, inTx, postgresDb, schemaFor, sqliteDb, usePostgres, WORKSPACE_TABLES, type Db } from "./sql";
+import { SERVICES } from "./schema-sql";
 import { currentTenant } from "./tenant";
 
 export const rootDir = process.env.LEAD_HUNTER_ROOT || path.resolve(process.cwd(), "..");
@@ -289,7 +290,8 @@ export async function opportunitiesFor(leadNumber: string): Promise<Opportunity[
 }
 
 /** Researched prospects ranked by score. Rejected prospects are left out. */
-export async function rankedProspects(limit = 30): Promise<RankedProspect[]> {
+/** Ranked by score; with `focus`, prospects that have an opportunity for that service come first. */
+export async function rankedProspects(limit = 30, focus = ""): Promise<RankedProspect[]> {
   const db = database();
   const rows = await db.all(`
     SELECT p.lead_number, p.company, p.website, p.category, p.address, p.phone, p.review_count, p.review_rating,
@@ -300,8 +302,8 @@ export async function rankedProspects(limit = 30): Promise<RankedProspect[]> {
     JOIN prospects p ON p.lead_number = s.lead_number
     LEFT JOIN reviews r ON r.lead_number = p.lead_number
     WHERE COALESCE(r.decision, 'PENDING') <> 'REJECTED'
-    ORDER BY s.score DESC, p.company
-    LIMIT ?`, [limit]);
+    ORDER BY EXISTS (SELECT 1 FROM opportunities o WHERE o.lead_number = p.lead_number AND o.service = ?) DESC, s.score DESC, p.company
+    LIMIT ?`, [focus, limit]);
   const all = await allOpportunities();
   return rows.map((row, index) => ({
     rank: index + 1,
@@ -332,5 +334,5 @@ export async function researchCoverage(): Promise<Coverage> {
 
 export type Service = { id: string; en: string; de: string; summary: string };
 export function serviceCatalogue(): Service[] {
-  return (JSON.parse(readFileSync(path.join(rootDir, "db", "services.json"), "utf8")) as { services: Service[] }).services;
+  return (SERVICES as { services: Service[] }).services;
 }

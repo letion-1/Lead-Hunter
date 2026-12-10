@@ -2,6 +2,7 @@
 // and each draft still needs a shortlist decision and a human approval.
 import { rankedProspects } from "../../lib/db";
 import { isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
+import { focusService } from "../../lib/business-profile";
 import { polishOutreach } from "../../lib/outreach";
 import { prepareDraft, readDraft, saveNewDraft } from "../../proposal-store";
 import { setting } from "../../lib/settings";
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
   const created: { lead_number: string; company: string; service: string; polished: boolean }[] = [];
   const skipped: { lead_number: string; company: string; reason: string }[] = [];
   try {
-    for (const prospect of (await rankedProspects(100))) {
+    for (const prospect of (await rankedProspects(100, (await focusService()) || ""))) {
       if (created.length >= limit) break;
       if ((await readDraft(prospect.lead_number))) continue;
       const prepared = await prepareDraft(prospect.lead_number);

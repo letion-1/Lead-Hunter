@@ -1,5 +1,5 @@
-// One-way sync to a Google Sheet: Lead Hunter overwrites three tabs (Prospects,
-// Send log, Do not contact) with its current data. Nothing is read back.
+// One-way sync to a Google Sheet: Lead Hunter overwrites its tabs (Prospects, Send log,
+// Replies, Do not contact) with its current data. Nothing is read back.
 //
 // Uses a Google Cloud service account (GOOGLE_SERVICE_ACCOUNT_FILE, the downloaded JSON
 // key) and the spreadsheet id (GOOGLE_SHEET_ID). Share the sheet with the service

@@ -1,0 +1,202 @@
+// Follow-ups after a first email: at most two, a few days apart (FOLLOW_UP_DAYS, default
+// "4,9" days after the first email). Each is a short draft that a person approves and
+// sends with a click, exactly like a first email. A reply, an opt-out, a bounce or the
+// do-not-contact list stops them.
+//
+// In test mode, test sends count as "contacted", so the whole flow can be tried safely.
+import { createHash } from "node:crypto";
+import { getDb, getProspect, getReview, now, reviewerName } from "./lib/db";
+import { blockedBy } from "./lib/do-not-contact";
+import { displayName, hasOptOut, OPT_OUT, signatureLines } from "./lib/outreach";
+import { readDraft, senderName, type Language } from "./proposal-store";
+import { replies, type ReplyRow } from "./reply-store";
+import { dailyLimit, deliver, inFlight, sendMode, sentToday, type SendLogRow, type SendOutcome } from "./send-store";
+
+type Fetch = typeof fetch;
+export type Step = 1 | 2;
+export type FollowUp = {
+  lead_number: string; step: Step; language: Language; title: string; body: string; status: "DRAFT" | "APPROVED";
+  approved_hash: string; approved_by: string; approved_at: string; created_at: string; updated_at: string;
+};
+export type Stage = "not_contacted" | "waiting" | "due" | "finished" | "replied" | "opted_out" | "bounced";
+export type Pipeline = {
+  stage: Stage; first: SendLogRow | null; sent_steps: number; next_step: Step | null; due_at: string;
+  replies: ReplyRow[]; interested: boolean;
+};
+
+export function followUpDays(): number[] {
+  const days = (process.env.FOLLOW_UP_DAYS || "4,9").split(",").map(Number).filter(n => Number.isFinite(n) && n >= 1 && n <= 60);
+  return days.length === 2 && days[1] > days[0] ? days : [4, 9];
+}
+
+/** The successful send of a step: live sends in live mode; test or live sends in test mode. */
+function sendOf(leadNumber: string, step: number): SendLogRow | null {
+  const modes = sendMode() === "live" ? "('live')" : "('live', 'test')";
+  const row = getDb().prepare(`SELECT * FROM send_log WHERE lead_number = ? AND step = ? AND status = 'sent' AND mode IN ${modes} ORDER BY id LIMIT 1`)
+    .get(leadNumber, step);
+  return row ? { ...(row as object) } as SendLogRow : null;
+}
+
+export function pipeline(leadNumber: string, at = new Date()): Pipeline {
+  const first = sendOf(leadNumber, 0);
+  const received = replies(leadNumber);
+  const interested = received.some(row => row.outcome === "interested");
+  const base = { first, replies: received, interested, sent_steps: 0, next_step: null, due_at: "" };
+  if (!first) return { ...base, stage: "not_contacted" };
+  const sent_steps = sendOf(leadNumber, 2) ? 2 : sendOf(leadNumber, 1) ? 1 : 0;
+  const stopped = received.filter(row => row.kind !== "auto_reply");
+  const stage: Stage | null = stopped.some(row => row.kind === "bounce") ? "bounced"
+    : stopped.some(row => row.kind === "opt_out") || blockedBy(first.to_email) ? "opted_out"
+      : stopped.length ? "replied" : null;
+  if (stage) return { ...base, sent_steps, stage };
+  if (sent_steps >= 2) return { ...base, sent_steps, stage: "finished" };
+  const next_step = (sent_steps + 1) as Step;
+  const due = new Date(new Date(first.created_at).getTime() + followUpDays()[next_step - 1] * 86_400_000);
+  return { ...base, sent_steps, next_step, due_at: due.toISOString(), stage: at >= due ? "due" : "waiting" };
+}
+
+export function followUpHash(f: Pick<FollowUp, "step" | "language" | "title" | "body">): string {
+  return createHash("sha256").update(JSON.stringify(["follow-up-v1", f.step, f.language, f.title, f.body])).digest("hex");
+}
+export function isApproved(f: FollowUp | null): boolean {
+  return Boolean(f && f.status === "APPROVED" && f.approved_hash && f.approved_hash === followUpHash(f));
+}
+
+export function readFollowUp(leadNumber: string, step: number): FollowUp | null {
+  const row = getDb().prepare("SELECT * FROM follow_ups WHERE lead_number = ? AND step = ?").get(leadNumber, step);
+  return row ? { ...(row as object) } as FollowUp : null;
+}
+export function followUps(leadNumber: string): FollowUp[] {
+  return getDb().prepare("SELECT * FROM follow_ups WHERE lead_number = ? ORDER BY step").all(leadNumber)
+    .map(row => ({ ...(row as object) }) as FollowUp);
+}
+
+function write(f: FollowUp): void {
+  getDb().prepare(`INSERT INTO follow_ups (lead_number, step, language, title, body, status, approved_hash, approved_by, approved_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(lead_number, step) DO UPDATE SET language = excluded.language, title = excluded.title, body = excluded.body,
+      status = excluded.status, approved_hash = excluded.approved_hash, approved_by = excluded.approved_by,
+      approved_at = excluded.approved_at, updated_at = excluded.updated_at`)
+    .run(f.lead_number, f.step, f.language, f.title, f.body, f.status, f.approved_hash, f.approved_by, f.approved_at, f.created_at, f.updated_at);
+}
+
+/** The question the first email asked, so the follow-up can repeat it. */
+export function firstQuestion(body: string): string {
+  return body.split("\n").map(line => line.trim()).find(line => line.endsWith("?") && line.split(/\s+/).length >= 4) || "";
+}
+
+export function composeFollowUp(company: string, step: Step, language: Language, firstSubject: string, firstBody: string,
+  sender: string): Pick<FollowUp, "title" | "body"> {
+  const name = displayName(company) || (language === "de" ? "Ihr Unternehmen" : "your business");
+  const question = firstQuestion(firstBody);
+  const signature = signatureLines(sender);
+  const title = /^(re|aw):/i.test(firstSubject) ? firstSubject : `${language === "de" ? "AW" : "Re"}: ${firstSubject}`;
+  const body = language === "de"
+    ? step === 1
+      ? ["Guten Tag,", "", "ich wollte kurz an meine E-Mail von letzter Woche erinnern.",
+        ...(question ? ["", `Meine Frage war: ${question}`] : []), "",
+        "Eine kurze Antwort genügt, auch wenn es gerade kein Thema ist.", "", "Viele Grüße", ...signature, "", OPT_OUT.de]
+      : ["Guten Tag,", "", `ich melde mich ein letztes Mal zu meiner Nachricht. Falls ${name} sich das später einmal ansehen möchte, antworten Sie einfach auf diese E-Mail.`,
+        "", "Viele Grüße", ...signature, "", OPT_OUT.de]
+    : step === 1
+      ? ["Hello,", "", "I wanted to follow up briefly on my email from last week.",
+        ...(question ? ["", `My question was: ${question}`] : []), "",
+        "A short reply is enough, even if it isn't a priority right now.", "", "Best regards", ...signature, "", OPT_OUT.en]
+      : ["Hello,", "", `This is my last note on this. If ${name} would like to look at it later, just reply to this email.`,
+        "", "Best regards", ...signature, "", OPT_OUT.en];
+  return { title: title.slice(0, 200), body: body.join("\n") };
+}
+
+type Outcome = { code: 200; followUp: FollowUp } | { code: number; error: string };
+const fail = (code: number, error: string): Outcome => ({ code, error });
+
+function draftBlocker(leadNumber: string, step: Step): string | null {
+  const state = pipeline(leadNumber);
+  if (state.stage === "not_contacted") return "Send the first email before writing a follow-up.";
+  if (["replied", "opted_out", "bounced"].includes(state.stage)) return "This prospect replied, opted out or bounced, so follow-ups have stopped.";
+  if (state.stage === "finished" || state.next_step !== step) return `Follow-up ${step} is not the next one.`;
+  return null;
+}
+
+/** Write (or, if not yet approved, rewrite) the next follow-up draft. */
+export function createFollowUp(leadNumber: string, step: Step): Outcome {
+  const blocker = draftBlocker(leadNumber, step);
+  if (blocker) return fail(409, blocker);
+  const prior = readFollowUp(leadNumber, step);
+  if (prior?.status === "APPROVED") return fail(409, "This follow-up is approved. Withdraw the approval to rewrite it.");
+  const lead = getProspect(leadNumber);
+  const first = pipeline(leadNumber).first as SendLogRow;
+  const proposal = readDraft(leadNumber);
+  const language: Language = proposal?.language || "de";
+  const text = composeFollowUp(lead?.company || "", step, language, first.subject, proposal?.body || "", senderName());
+  const stamp = now();
+  const next: FollowUp = { lead_number: leadNumber, step, language, ...text, status: "DRAFT", approved_hash: "", approved_by: "",
+    approved_at: "", created_at: prior?.created_at || stamp, updated_at: stamp };
+  write(next);
+  return { code: 200, followUp: next };
+}
+
+export function saveFollowUp(leadNumber: string, step: Step, title: string, body: string): Outcome {
+  const prior = readFollowUp(leadNumber, step);
+  if (!prior) return fail(404, "No follow-up draft yet.");
+  if (pipeline(leadNumber).sent_steps >= step) return fail(409, "This follow-up was already sent.");
+  const next: FollowUp = { ...prior, title: title.trim().slice(0, 200), body: body.trim().slice(0, 8000), updated_at: now() };
+  // Any change withdraws the approval.
+  if (followUpHash(next) !== prior.approved_hash) Object.assign(next, { status: "DRAFT", approved_hash: "", approved_by: "", approved_at: "" });
+  write(next);
+  return { code: 200, followUp: next };
+}
+
+export function approveFollowUp(leadNumber: string, step: Step, expectedHash: string): Outcome {
+  const prior = readFollowUp(leadNumber, step);
+  if (!prior) return fail(404, "No follow-up draft yet.");
+  const blocker = draftBlocker(leadNumber, step);
+  if (blocker) return fail(409, blocker);
+  if (followUpHash(prior) !== expectedHash) return fail(409, "The follow-up changed since you opened it. Reload and review it again.");
+  if (!hasOptOut(prior.body)) return fail(409, "Add the opt-out line back before approving.");
+  const next: FollowUp = { ...prior, status: "APPROVED", approved_hash: expectedHash, approved_by: reviewerName(), approved_at: now(), updated_at: now() };
+  write(next);
+  return { code: 200, followUp: next };
+}
+
+export function revokeFollowUp(leadNumber: string, step: Step): Outcome {
+  const prior = readFollowUp(leadNumber, step);
+  if (!prior) return fail(404, "No follow-up draft yet.");
+  const next: FollowUp = { ...prior, status: "DRAFT", approved_hash: "", approved_by: "", approved_at: "", updated_at: now() };
+  write(next);
+  return { code: 200, followUp: next };
+}
+
+/** Why this follow-up cannot be sent right now, or null. */
+export function followUpSendBlocker(leadNumber: string, step: Step): string | null {
+  const state = pipeline(leadNumber);
+  const blocker = draftBlocker(leadNumber, step);
+  if (blocker) return blocker;
+  if (state.stage !== "due") return `Follow-up ${step} is due on ${new Date(state.due_at).toLocaleDateString()}.`;
+  const f = readFollowUp(leadNumber, step);
+  if (!isApproved(f)) return "Approve the follow-up before sending.";
+  if (!hasOptOut((f as FollowUp).body)) return "The opt-out line is missing.";
+  if (getReview(leadNumber)?.decision === "REJECTED") return "The prospect was rejected.";
+  const to = (state.first as SendLogRow).to_email;
+  const blocked = blockedBy(to);
+  if (blocked) return `${blocked.value} is on the do-not-contact list.`;
+  if (sendMode() === "live" && sentToday() >= dailyLimit()) return `The daily limit of ${dailyLimit()} emails is reached.`;
+  return null;
+}
+
+export async function sendFollowUp(leadNumber: string, step: Step, expectedHash: string, post: Fetch = fetch): Promise<SendOutcome> {
+  const key = `${leadNumber}:follow-up`;
+  if (inFlight.has(key)) return { code: 409, error: "This follow-up is already being sent." };
+  inFlight.add(key);
+  try {
+    const f = readFollowUp(leadNumber, step);
+    const blocker = followUpSendBlocker(leadNumber, step)
+      || (f && followUpHash(f) !== expectedHash ? "The follow-up changed since you opened it. Reload and review it again." : null);
+    if (blocker || !f) return { code: 409, error: blocker || "No follow-up draft." };
+    const first = pipeline(leadNumber).first as SendLogRow;
+    return await deliver({ lead_number: leadNumber, to_email: first.to_email, subject: f.title, content_hash: expectedHash,
+      mode: sendMode(), actor: reviewerName(), step }, f.body, post);
+  } finally {
+    inFlight.delete(key);
+  }
+}

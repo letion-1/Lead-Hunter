@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { statusLabel, statusTone } from "../components/status-labels";
 import SendPanel from "../components/send-panel";
+import FollowUpPanel, { STAGE_LABELS } from "../components/follow-up-panel";
 
 type ServiceId = "ai_receptionist" | "ai_automation" | "ai_video_marketing" | "web_development" | "custom_app";
 type OfferId = ServiceId | "receptionist" | "quotation" | "crm" | "platform" | "custom";
@@ -21,6 +22,7 @@ type RecordView = {
   services: ServiceId[]; evidence: EvidenceView | null;
   eligible: boolean; stale: boolean; draft: Proposal | null;
   content_hash: string; approved: boolean; approval_blocker: string | null;
+  stage: keyof typeof STAGE_LABELS; due_at: string; interested: boolean;
 };
 type ApprovalEvent = { id: number; action: "APPROVED" | "REVOKED" | "INVALIDATED"; actor: string; reason: string; created_at: string };
 type Payload = { records: RecordView[]; aiConfigured: boolean };
@@ -138,6 +140,9 @@ export default function ProposalPage() {
     if (filter === "DRAFT") return matches && Boolean(row.draft);
     if (filter === "APPROVED") return matches && row.approved;
     if (filter === "RESEARCH") return matches && !row.eligible;
+    if (filter === "CONTACTED") return matches && row.stage !== "not_contacted";
+    if (filter === "DUE") return matches && row.stage === "due";
+    if (filter === "REPLIED") return matches && ["replied", "opted_out", "bounced"].includes(row.stage);
     return matches;
   }), [payload, search, filter]);
   const stats = useMemo(() => {
@@ -147,6 +152,10 @@ export default function ProposalPage() {
       eligible: all.filter(item => item.eligible).length,
       draft: all.filter(item => item.draft).length,
       needs: all.filter(item => !item.eligible).length,
+      contacted: all.filter(item => item.stage !== "not_contacted").length,
+      due: all.filter(item => item.stage === "due").length,
+      replied: all.filter(item => item.stage === "replied").length,
+      interested: all.filter(item => item.interested).length,
     };
   }, [payload]);
 
@@ -175,6 +184,20 @@ export default function ProposalPage() {
         : `Draft written${json.polished ? " and reworded by AI (evidence kept word for word)" : ""}. Read and edit it before approving. Nothing was sent.`);
     } catch (e) { setError(e instanceof Error ? e.message : "Proposal request failed"); }
     finally { setBusy(false); }
+  }
+
+  async function checkReplies() {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch("/api/follow-ups", { method: "POST", headers: { "Content-Type": "application/json", "x-intrigue-local": "1" },
+        body: JSON.stringify({ action: "check_replies" }) });
+      const json = await response.json();
+      if (!response.ok) { setError(json.error || "Could not check replies."); return; }
+      setMessage(`Checked ${json.checked} inbox messages: ${json.found} new from prospects (${json.opt_outs} opt-outs, ${json.bounces} bounces).`);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function changeApproval(action: "approve" | "revoke") {
@@ -240,6 +263,16 @@ export default function ProposalPage() {
         <div><strong>{stats.draft}</strong><span>Saved drafts</span></div>
         <div><strong>{stats.needs}</strong><span>Need research</span></div>
       </section>
+      <section className="compact-metrics proposal-metrics">
+        <div><strong>{stats.contacted}</strong><span>Emailed</span></div>
+        <div><strong>{stats.due}</strong><span>Follow-ups due</span></div>
+        <div><strong>{stats.replied}</strong><span>Replied</span></div>
+        <div><strong>{stats.interested}</strong><span>Interested</span></div>
+      </section>
+      {stats.contacted > 0 && <p className="proposal-hint">
+        <button type="button" className="proposal-secondary" disabled={busy} onClick={() => void checkReplies()}>Check replies</button>{" "}
+        Reads new replies, opt-outs and bounces from Outlook. Opt-outs and bounces go on the do-not-contact list.
+      </p>}
       {error && <div role="alert" className="error">{error}</div>}
       {message && <div role="status" className="proposal-success">{message}</div>}
       <div className="work-area proposal-work-area">
@@ -253,13 +286,16 @@ export default function ProposalPage() {
               <option value="DRAFT">Saved drafts</option>
               <option value="APPROVED">Approved for outreach</option>
               <option value="RESEARCH">Needs research</option>
+              <option value="CONTACTED">Emailed</option>
+              <option value="DUE">Follow-up due</option>
+              <option value="REPLIED">Replied, opted out or bounced</option>
             </select>
           </div>
           <div className="lead-list">{filtered.map(row => <button
             key={row.lead_number} type="button" onClick={() => selectBusiness(row.lead_number)}
             className={"lead-item " + (row.lead_number === selectedId ? "selected" : "")}>
             <span className="lead-name">{row.company}</span>
-            <span className="lead-meta">{row.approved ? "Approved for outreach" : row.draft ? "Saved draft" : row.eligible ? "Evidence ready" : "Research needed"}</span>
+            <span className="lead-meta">{row.stage !== "not_contacted" ? STAGE_LABELS[row.stage] + (row.interested ? " · interested" : "") : row.approved ? "Approved for outreach" : row.draft ? "Saved draft" : row.eligible ? "Evidence ready" : "Research needed"}</span>
             <span className={`status-pill status-${statusTone(row.stale ? "source_quote_unverified" : row.approved ? "APPROVED" : row.draft ? "DRAFT" : row.eligible ? "evidence_only" : "not_analyzed")}`}>{row.stale ? "Evidence changed" : row.approved ? "Approved" : row.draft ? "Draft" : row.eligible ? "Ready to draft" : statusLabel("not_analyzed")}</span>
           </button>)}{filtered.length === 0 && <p className="empty">No matching businesses.</p>}</div>
         </section>
@@ -363,6 +399,7 @@ export default function ProposalPage() {
               </section>
               <SendPanel key={`${selected.lead_number}:${selected.content_hash}:${selected.approved}`} leadNumber={selected.lead_number} company={selected.company} subject={selected.draft.title}
                 approved={selected.approved} dirty={isDirty} contentHash={selected.content_hash} />
+              <FollowUpPanel key={`${selected.lead_number}:${selected.stage}`} leadNumber={selected.lead_number} company={selected.company} />
               <p className="proposal-hint">Last saved: {selected.draft.updated_at}. {isDirty ? "You have changes that have not been saved." : "All edits are saved."} Export uses the editor text, including unsaved edits.</p>
             </div>}
             <p className="disclaimer">Drafts stay internal until you approve them. Each email is sent only when you click Send and confirm it.</p>

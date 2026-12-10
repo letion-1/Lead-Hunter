@@ -23,6 +23,7 @@ export type SendMode = "live" | "test";
 export type SendLogRow = {
   id: number; lead_number: string; to_email: string; subject: string; content_hash: string;
   mode: SendMode; status: "sent" | "failed" | "blocked"; detail: string; actor: string; created_at: string;
+  step: number; // 0 = first email, 1 and 2 = follow-ups
 };
 
 export function sendMode(): SendMode {
@@ -46,9 +47,14 @@ export function sendLog(leadNumber?: string, limit = 200): SendLogRow[] {
 
 /** When this prospect was really emailed (live mode), or "". */
 export function sentAt(leadNumber: string): string {
-  const row = getDb().prepare("SELECT created_at FROM send_log WHERE lead_number = ? AND mode = 'live' AND status = 'sent' ORDER BY id LIMIT 1")
-    .get(leadNumber) as { created_at: string } | undefined;
-  return row?.created_at || "";
+  return liveSend(leadNumber, 0)?.created_at || "";
+}
+
+/** The successful live send of this step (0 = first email), if any. */
+export function liveSend(leadNumber: string, step: number): SendLogRow | null {
+  const row = getDb().prepare("SELECT * FROM send_log WHERE lead_number = ? AND step = ? AND mode = 'live' AND status = 'sent' ORDER BY id LIMIT 1")
+    .get(leadNumber, step);
+  return row ? { ...(row as object) } as SendLogRow : null;
 }
 
 export function sentToday(): number {
@@ -79,15 +85,38 @@ export function sendBlocker(leadNumber: string, to: string, mode: SendMode = sen
   return null;
 }
 
-function log(row: Omit<SendLogRow, "id" | "created_at">): SendLogRow {
+export function logAttempt(row: Omit<SendLogRow, "id" | "created_at" | "step"> & { step?: number }): SendLogRow {
   const created_at = now();
-  const result = getDb().prepare(`INSERT INTO send_log (lead_number, to_email, subject, content_hash, mode, status, detail, actor, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.lead_number, row.to_email, row.subject, row.content_hash, row.mode,
-    row.status, row.detail.slice(0, 500), row.actor, created_at);
-  return { ...row, id: Number(result.lastInsertRowid), created_at };
+  const step = row.step || 0;
+  const result = getDb().prepare(`INSERT INTO send_log (lead_number, to_email, subject, content_hash, mode, status, detail, actor, created_at, step)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.lead_number, row.to_email, row.subject, row.content_hash, row.mode,
+    row.status, row.detail.slice(0, 500), row.actor, created_at, step);
+  return { ...row, step, id: Number(result.lastInsertRowid), created_at };
+}
+const log = logAttempt;
+
+/**
+ * Deliver an already-checked email: in test mode only log it (or send it to the test
+ * recipient); in live mode send it from Outlook. Logs the outcome either way.
+ */
+export async function deliver(base: Omit<SendLogRow, "id" | "created_at" | "status" | "detail" | "step"> & { step: number },
+  body: string, post: Fetch): Promise<SendOutcome> {
+  if (base.mode === "test" && !testRecipient()) {
+    return { code: 200, entry: log({ ...base, status: "sent", detail: "Test mode: nothing was sent." }) };
+  }
+  const recipient = base.mode === "live" ? base.to_email : testRecipient();
+  const subject = base.mode === "live" ? base.subject : `[TEST for ${base.to_email}] ${base.subject}`;
+  try {
+    await sendMail(recipient, subject, body, post);
+    return { code: 200, entry: log({ ...base, status: "sent",
+      detail: base.mode === "live" ? "Sent from Outlook." : `Test mode: sent to your test address ${recipient} only.` }) };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Sending failed.";
+    return { code: 502, error: detail, entry: log({ ...base, status: "failed", detail }) };
+  }
 }
 
-const inFlight = new Set<string>();
+export const inFlight = new Set<string>();
 
 export type SendOutcome = { code: 200; entry: SendLogRow } | { code: number; error: string; entry?: SendLogRow };
 
@@ -103,7 +132,7 @@ export async function sendApproved(leadNumber: string, to: string, expectedHash:
     const address = normalEmail(to);
     const draft = readDraft(leadNumber);
     const base = { lead_number: leadNumber, to_email: address, subject: draft?.title || "", content_hash: draft ? contentHash(draft) : "",
-      mode, actor: reviewerName() };
+      mode, actor: reviewerName(), step: 0 };
     const blocker = sendBlocker(leadNumber, address, mode)
       || (base.content_hash !== expectedHash ? "The draft changed since you opened it. Reload and review it again." : null);
     if (blocker || !draft) {
@@ -111,19 +140,7 @@ export async function sendApproved(leadNumber: string, to: string, expectedHash:
     }
     // Remember the address on the prospect, so the sheet and later follow-ups use it.
     getDb().prepare("UPDATE prospects SET email = ? WHERE lead_number = ? AND (email IS NULL OR email = '')").run(address, leadNumber);
-    if (mode === "test" && !testRecipient()) {
-      return { code: 200, entry: log({ ...base, status: "sent", detail: "Test mode: nothing was sent." }) };
-    }
-    const recipient = mode === "live" ? address : testRecipient();
-    const subject = mode === "live" ? draft.title : `[TEST for ${address}] ${draft.title}`;
-    try {
-      await sendMail(recipient, subject, draft.body, post);
-      return { code: 200, entry: log({ ...base, status: "sent",
-        detail: mode === "live" ? "Sent from Outlook." : `Test mode: sent to your test address ${recipient} only.` }) };
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : "Sending failed.";
-      return { code: 502, error: detail, entry: log({ ...base, status: "failed", detail }) };
-    }
+    return await deliver(base, draft.body, post);
   } finally {
     inFlight.delete(leadNumber);
   }

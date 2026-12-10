@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '3');
-UPDATE schema_meta SET value = '3' WHERE key = 'schema_version' AND value < '3';
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '4');
+UPDATE schema_meta SET value = '4' WHERE key = 'schema_version' AND value < '4';
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -182,6 +182,40 @@ CREATE TABLE IF NOT EXISTS send_log (
   status        TEXT NOT NULL CHECK (status IN ('sent', 'failed', 'blocked')),
   detail        TEXT NOT NULL DEFAULT '',
   actor         TEXT NOT NULL DEFAULT '',
-  created_at    TEXT NOT NULL
+  created_at    TEXT NOT NULL,
+  step          INTEGER NOT NULL DEFAULT 0    -- 0 = first email, 1 and 2 = follow-ups (added in schema 4)
 );
 CREATE INDEX IF NOT EXISTS send_log_lead ON send_log (lead_number, created_at);
+
+-- Phase 6: follow-up drafts (step 1 and 2), approved and sent like first emails.
+CREATE TABLE IF NOT EXISTS follow_ups (
+  lead_number   TEXT NOT NULL REFERENCES prospects (lead_number) ON DELETE CASCADE,
+  step          INTEGER NOT NULL CHECK (step IN (1, 2)),
+  language      TEXT NOT NULL CHECK (language IN ('en', 'de')),
+  title         TEXT NOT NULL,
+  body          TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED')),
+  approved_hash TEXT NOT NULL DEFAULT '',
+  approved_by   TEXT NOT NULL DEFAULT '',
+  approved_at   TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (lead_number, step)
+);
+
+-- Phase 6: replies, opt-outs and bounces, read from Outlook or logged by hand.
+CREATE TABLE IF NOT EXISTS replies (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_number  TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK (kind IN ('reply', 'opt_out', 'bounce', 'auto_reply')),
+  outcome      TEXT NOT NULL DEFAULT '' CHECK (outcome IN ('', 'interested', 'not_interested', 'other')),
+  from_email   TEXT NOT NULL DEFAULT '',
+  subject      TEXT NOT NULL DEFAULT '',
+  snippet      TEXT NOT NULL DEFAULT '',
+  received_at  TEXT NOT NULL,
+  source       TEXT NOT NULL CHECK (source IN ('outlook', 'manual')),
+  message_id   TEXT UNIQUE,                 -- Outlook message id; NULL for manual entries
+  actor        TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS replies_lead ON replies (lead_number, received_at);

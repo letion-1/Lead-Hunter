@@ -5,6 +5,8 @@ import { listDoNotContact } from "./lib/do-not-contact";
 import type { Table } from "./lib/sheets";
 import { isApprovedForOutreach, type Proposal } from "./proposal-store";
 import { sendLog } from "./send-store";
+import { pipeline, type Stage } from "./follow-up-store";
+import { replies } from "./reply-store";
 
 export function sheetTables(): Table[] {
   const scores = new Map((getDb().prepare("SELECT lead_number, score, top_service FROM prospect_scores").all() as
@@ -12,22 +14,32 @@ export function sheetTables(): Table[] {
   const drafts = allProposals() as Record<string, Proposal>;
   const lastSend = new Map<string, string>();
   for (const row of sendLog(undefined, 100000).reverse()) {
-    if (row.mode === "live" && row.status === "sent" && !lastSend.has(row.lead_number)) lastSend.set(row.lead_number, row.created_at);
+    if (row.mode === "live" && row.status === "sent" && row.step === 0 && !lastSend.has(row.lead_number)) lastSend.set(row.lead_number, row.created_at);
   }
   const prospects = listProspects().map(lead => {
     const draft = drafts[lead.lead_number];
     const score = scores.get(lead.lead_number);
+    const state = lastSend.has(lead.lead_number) ? pipeline(lead.lead_number) : null;
     return [lead.lead_number, lead.company || "", lead.website || "", lead.email || "", lead.phone || "", lead.address || "",
       lead.category || "", lead.human_decision || "PENDING", score ? score.score : "", score?.top_service || "",
-      draft ? (isApprovedForOutreach(draft) ? "approved" : "draft") : "", draft?.title || "", lastSend.get(lead.lead_number) || ""];
+      draft ? (isApprovedForOutreach(draft) ? "approved" : "draft") : "", draft?.title || "", lastSend.get(lead.lead_number) || "",
+      state ? STAGES[state.stage] : "", state?.sent_steps || "", state?.interested ? "yes" : "", state?.due_at || ""];
   });
   prospects.sort((a, b) => Number(b[8] || -1) - Number(a[8] || -1));
   return [
     { tab: "Prospects", rows: [["Lead", "Company", "Website", "Email", "Phone", "Address", "Category", "Review decision",
-      "Score", "Best service", "Draft", "Email subject", "Emailed at"], ...prospects] },
-    { tab: "Send log", rows: [["When", "Lead", "To", "Subject", "Mode", "Status", "Detail", "By"],
-      ...sendLog(undefined, 100000).map(r => [r.created_at, r.lead_number, r.to_email, r.subject, r.mode, r.status, r.detail, r.actor])] },
+      "Score", "Best service", "Draft", "Email subject", "Emailed at", "Stage", "Follow-ups sent", "Interested", "Next follow-up due"], ...prospects] },
+    { tab: "Send log", rows: [["When", "Lead", "Email", "To", "Subject", "Mode", "Status", "Detail", "By"],
+      ...sendLog(undefined, 100000).map(r => [r.created_at, r.lead_number, r.step ? `Follow-up ${r.step}` : "First email", r.to_email, r.subject,
+        r.mode, r.status, r.detail, r.actor])] },
+    { tab: "Replies", rows: [["Received", "Lead", "Kind", "Outcome", "From", "Subject", "Text", "Source"],
+      ...replies().map(r => [r.received_at, r.lead_number, r.kind, r.outcome, r.from_email, r.subject, r.snippet, r.source])] },
     { tab: "Do not contact", rows: [["Address or domain", "Kind", "Reason", "Lead", "Added by", "Added at"],
       ...listDoNotContact().map(r => [r.value, r.kind, r.reason, r.lead_number, r.added_by, r.added_at])] },
   ];
 }
+
+const STAGES: Record<Stage, string> = {
+  not_contacted: "", waiting: "Waiting", due: "Follow-up due", finished: "Follow-ups done",
+  replied: "Replied", opted_out: "Opted out", bounced: "Bounced",
+};

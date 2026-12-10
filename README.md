@@ -99,18 +99,26 @@ Every attempt, including test sends and refused ones, is written to the send log
 
 **Test mode is the default.** Send only writes to the log. Set `OUTREACH_TEST_RECIPIENT` to your own address to receive the emails yourself (subject starts with `[TEST for …]`), and `OUTREACH_SEND_MODE=live` when you are ready to send to prospects.
 
+### Follow-ups and replies
+
+After a first email, the Outreach page shows each prospect's stage: waiting, follow-up due, replied, opted out or bounced.
+
+- **Follow-ups:** at most two, due 4 and 9 days after the first email (`FOLLOW_UP_DAYS`). **Write follow-up** drafts a short note in the same language. The first repeats the question from the first email; the second is a polite last note. Both keep the opt-out line. Each one is approved and sent with a click, like a first email, to the same address, and counts toward the daily limit.
+- **Replies:** **Check replies** reads your Outlook inbox since the first email and matches messages to prospects by address (or company domain, except free-mail providers). Opt-out replies and bounces put the address on the do-not-contact list at once. Out-of-office replies are recorded but don't stop follow-ups. Any other reply stops them; mark it Interested or Not interested. Replies that came in elsewhere can be logged by hand.
+- In test mode, test sends count as contacted, so you can try the whole flow without emailing anyone.
+
 ### Connect Outlook (one time)
 
 1. In the Microsoft Entra admin center (entra.microsoft.com), go to **App registrations > New registration**. Name it "Lead Hunter" and choose **Accounts in any organizational directory and personal Microsoft accounts**. No redirect URI is needed.
 2. Under **Authentication**, set **Allow public client flows** to **Yes**.
-3. Under **API permissions**, add Microsoft Graph delegated permissions **Mail.Send** and **User.Read**.
+3. Under **API permissions**, add Microsoft Graph delegated permissions **Mail.Send**, **Mail.Read** (to find replies) and **User.Read**.
 4. Copy the **Application (client) ID** into `.env.local` as `MS_CLIENT_ID`, restart the dashboard, and click **Connect Outlook** on the Connections page. You sign in on Microsoft's own page with a short code; Lead Hunter never sees your password. The sign-in is kept in `lead_data/connections/` (git-ignored).
 
 ### Connect Google Sheets (one time)
 
 1. In Google Cloud Console, create a project, enable the **Google Sheets API**, and create a **service account**. Under its **Keys**, add a JSON key and save the file outside the repo.
 2. Share your Google Sheet with the service account's email address as an **Editor**.
-3. Set `GOOGLE_SERVICE_ACCOUNT_FILE` (path to the JSON key) and `GOOGLE_SHEET_ID` (the sheet's link or id) in `.env.local`, restart, and click **Sync now** on the Connections page. Each sync replaces the Prospects, Send log and Do not contact tabs; edits in the sheet are not read back.
+3. Set `GOOGLE_SERVICE_ACCOUNT_FILE` (path to the JSON key) and `GOOGLE_SHEET_ID` (the sheet's link or id) in `.env.local`, restart, and click **Sync now** on the Connections page. Each sync replaces the Prospects, Send log, Replies and Do not contact tabs; edits in the sheet are not read back.
 
 ## Review and approval
 
@@ -129,7 +137,7 @@ Each phase ships as its own pull request. Nothing is ever sent or posted without
 3. Website research, opportunity detection and ranking; Google Maps discovery for any location; read-only X leads (done)
 4. Personalised insight-question outreach drafts matched to the five services (done)
 5. Outlook sending (approved drafts only) and Google Sheets sync (done)
-6. Follow-ups and response tracking
+6. Follow-ups and response tracking (done)
 7. Social media content and publishing for INTRIGUE Studios: create the content (post copy and images per platform, and short videos built with MoneyPrinterV2's Shorts pipeline: script, voice-over, stock footage, subtitles), then schedule it on YouTube, X, LinkedIn, Instagram, Facebook and TikTok through each platform's official API, with approval before every post
 8. Analytics and conversion learning
 9. SaaS-ready (accounts, hosting, billing)
@@ -145,6 +153,7 @@ Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.
 | `OUTREACH_SEND_MODE` | Sending | `live` to send to prospects. Anything else is test mode |
 | `OUTREACH_TEST_RECIPIENT` | Sending | Optional. In test mode, emails go only to this address |
 | `OUTREACH_DAILY_LIMIT` | Sending | Optional. First emails per day in live mode. Defaults to 20 |
+| `FOLLOW_UP_DAYS` | Follow-ups | Optional. Days after the first email when follow-ups 1 and 2 are due. Defaults to `4,9` |
 | `MS_CLIENT_ID` | Outlook | Application (client) ID of your app registration |
 | `MS_TENANT` | Outlook | Optional. Your tenant id or domain to allow only work accounts. Defaults to `common` |
 | `GOOGLE_SERVICE_ACCOUNT_FILE` | Google Sheets | Path to the service account's JSON key |

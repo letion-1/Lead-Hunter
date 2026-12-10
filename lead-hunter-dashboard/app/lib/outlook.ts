@@ -1,6 +1,6 @@
 // Outlook sending through Microsoft Graph, signed in with Microsoft's device-code flow:
 // Lead Hunter shows a short code, you enter it at microsoft.com/devicelogin and sign in
-// there. Lead Hunter never sees your password. Only Mail.Send (and the profile name) are requested.
+// there. Lead Hunter never sees your password. Only Mail.Send, Mail.Read and the profile name are requested.
 //
 // Needs an app registration (MS_CLIENT_ID) with "Allow public client flows" turned on.
 // The sign-in token is kept in lead_data/connections/microsoft.json (git-ignored).
@@ -9,10 +9,11 @@ import path from "node:path";
 import { databaseFile } from "./db";
 
 type Fetch = typeof fetch;
-const SCOPES = "offline_access User.Read Mail.Send";
+// Mail.Read lets Lead Hunter find replies, opt-outs and bounces from people it emailed.
+const SCOPES = "offline_access User.Read Mail.Send Mail.Read";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 
-export type Token = { access_token: string; refresh_token: string; expires_at: number; account: string };
+export type Token = { access_token: string; refresh_token: string; expires_at: number; account: string; scope?: string };
 export type DeviceCode = { device_code: string; user_code: string; verification_uri: string; expires_in: number; interval: number; message: string };
 
 // Kept next to the database (lead_data/connections/ by default), never in the repo.
@@ -63,7 +64,7 @@ async function accountName(accessToken: string, get: Fetch): Promise<string> {
 function toToken(json: Record<string, unknown>, account: string): Token {
   return {
     access_token: String(json.access_token), refresh_token: String(json.refresh_token || ""),
-    expires_at: Date.now() + (Number(json.expires_in) || 3600) * 1000 - 60_000, account,
+    expires_at: Date.now() + (Number(json.expires_in) || 3600) * 1000 - 60_000, account, scope: String(json.scope || ""),
   };
 }
 
@@ -114,4 +115,41 @@ export async function sendMail(to: string, subject: string, body: string, post: 
     const json = await response.json().catch(() => ({})) as { error?: { message?: string } };
     throw new Error(`Outlook refused the email (${response.status}): ${json.error?.message || "no detail"}`);
   }
+}
+
+export type InboxMessage = { id: string; from: string; subject: string; preview: string; received: string };
+
+/** True when the sign-in includes reading mail (sign-ins from before Phase 6 do not). */
+export function canReadMail(): boolean {
+  return /\bMail\.Read\b/i.test(readToken()?.scope || "");
+}
+
+/** Inbox messages received since a time, newest first, at most `limit`. */
+export async function inboxSince(since: string, limit = 500, post: Fetch = fetch): Promise<InboxMessage[]> {
+  const token = await accessToken(post);
+  if (!token) throw new Error("Outlook is not connected, or the sign-in expired. Connect it again on the Connections page.");
+  // Spaces as %20, not "+": OData query options are not form-encoded.
+  const query = Object.entries({
+    $filter: `receivedDateTime ge ${new Date(since).toISOString()}`, $orderby: "receivedDateTime desc",
+    $select: "id,from,subject,bodyPreview,receivedDateTime", $top: "50",
+  }).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&");
+  let url: string | undefined = `${GRAPH}/me/mailFolders/inbox/messages?${query}`;
+  const found: InboxMessage[] = [];
+  while (url && found.length < limit) {
+    const response: Response = await post(url, { headers: { Authorization: `Bearer ${token.access_token}` }, signal: AbortSignal.timeout(30000) });
+    const json = await response.json().catch(() => ({})) as {
+      value?: { id: string; subject?: string; bodyPreview?: string; receivedDateTime: string; from?: { emailAddress?: { address?: string } } }[];
+      "@odata.nextLink"?: string; error?: { message?: string };
+    };
+    if (response.status === 403) throw new Error("Outlook does not allow reading mail yet. Disconnect and connect Outlook again to grant it.");
+    if (!response.ok) throw new Error(`Outlook returned ${response.status}: ${json.error?.message || "no detail"}`);
+    for (const m of json.value || []) {
+      found.push({ id: m.id, from: (m.from?.emailAddress?.address || "").toLowerCase(), subject: m.subject || "",
+        preview: m.bodyPreview || "", received: m.receivedDateTime });
+    }
+    // Only follow Graph's own paging links.
+    const next = json["@odata.nextLink"];
+    url = next && next.startsWith(`${GRAPH}/`) ? next : undefined;
+  }
+  return found.slice(0, limit);
 }

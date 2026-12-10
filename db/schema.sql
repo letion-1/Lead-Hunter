@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '4');
-UPDATE schema_meta SET value = '4' WHERE key = 'schema_version' AND value < '4';
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '5');
+UPDATE schema_meta SET value = '5' WHERE key = 'schema_version' AND value < '5';
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -219,3 +219,40 @@ CREATE TABLE IF NOT EXISTS replies (
   created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS replies_lead ON replies (lead_number, received_at);
+
+-- Phase 7: social media posts. One row per platform; each is approved and published
+-- by a person, once. media_path is relative to lead_data/social/.
+CREATE TABLE IF NOT EXISTS social_posts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch         TEXT NOT NULL,                -- posts created together from one idea share a batch id
+  platform      TEXT NOT NULL CHECK (platform IN ('youtube', 'x', 'linkedin', 'instagram', 'facebook', 'tiktok')),
+  language      TEXT NOT NULL CHECK (language IN ('en', 'de')),
+  topic         TEXT NOT NULL,
+  service       TEXT NOT NULL DEFAULT '',
+  title         TEXT NOT NULL DEFAULT '',     -- YouTube title; unused elsewhere
+  text          TEXT NOT NULL,
+  media_kind    TEXT NOT NULL DEFAULT 'none' CHECK (media_kind IN ('none', 'image', 'video')),
+  media_path    TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED', 'PUBLISHED')),
+  approved_hash TEXT NOT NULL DEFAULT '',
+  approved_by   TEXT NOT NULL DEFAULT '',
+  approved_at   TEXT NOT NULL DEFAULT '',
+  published_at  TEXT NOT NULL DEFAULT '',
+  remote_id     TEXT NOT NULL DEFAULT '',
+  remote_url    TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS social_posts_batch ON social_posts (batch, platform);
+
+-- Phase 7: every approval, publish and failure, append-only.
+CREATE TABLE IF NOT EXISTS social_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id    INTEGER NOT NULL,
+  action     TEXT NOT NULL CHECK (action IN ('APPROVED', 'REVOKED', 'INVALIDATED', 'PUBLISHED', 'FAILED')),
+  actor      TEXT NOT NULL DEFAULT '',
+  detail     TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS social_events_post ON social_events (post_id, id);

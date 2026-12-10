@@ -120,6 +120,29 @@ After a first email, the Outreach page shows each prospect's stage: waiting, fol
 2. Share your Google Sheet with the service account's email address as an **Editor**.
 3. Set `GOOGLE_SERVICE_ACCOUNT_FILE` (path to the JSON key) and `GOOGLE_SHEET_ID` (the sheet's link or id) in `.env.local`, restart, and click **Sync now** on the Connections page. Each sync replaces the Prospects, Send log, Replies and Do not contact tabs; edits in the sheet are not read back.
 
+## Social posts and videos
+
+The **Social** page turns one idea (or a service's standard angle) into a draft for each platform you tick: YouTube Shorts, X, LinkedIn, Instagram, a Facebook Page and TikTok. Each draft has copy written for that platform and its limits, plus an image card or a short video. Nothing is published until you approve the exact text and media and click **Publish** for that post. Editing the text or making the media again withdraws the approval. Each post is published once, and every approval, publish and failure is logged.
+
+- **Image cards** (1080×1080) and **short videos** (1080×1920, about 15 to 40 seconds) are made locally by `social_media.py` with ffmpeg. The video follows the same steps as MoneyPrinterV2's Shorts pipeline (script, voice-over, visuals, captions, one MP4), rebuilt from scratch so none of its AGPL code or Selenium uploads come along.
+- **Voice-over:** Windows' built-in voices, in the post's language. This PC has English voices only. For German, add "Deutsch" under Windows Settings > Time & language > Speech. Without a matching voice the video has captions only, and you can add music in the app when posting.
+- **Stock footage:** set `PEXELS_API_KEY` (free at pexels.com/api) for portrait stock clips behind the captions. Otherwise the video uses branded cards.
+- **AI wording** (with `OPENROUTER_API_KEY`) rewrites the copy but may not add numbers, prices or links.
+- Needs ffmpeg (`winget install Gyan.FFmpeg`).
+
+### Connect the platforms (one time each)
+
+Every platform stays off until its keys are in `.env.local`. You sign in on the platform's own page; tokens are kept in `lead_data/connections/` (git-ignored). Use `http://localhost:3200/api/social/callback/<platform>` as the redirect URL where one is asked for.
+
+| Platform | What to create | Keys |
+|---|---|---|
+| YouTube | Google Cloud project with the YouTube Data API v3, OAuth client of type "TVs and Limited Input devices". Until Google verifies the app, uploads may stay private | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, optional `YOUTUBE_PRIVACY` (public, unlisted, private) |
+| X | Developer app with OAuth 2.0 (read and write), redirect URL as above. Posting uses paid API credits | `X_CLIENT_ID`, `X_CLIENT_SECRET` for a confidential client |
+| LinkedIn | Developer app with "Share on LinkedIn" and "Sign In with LinkedIn using OpenID Connect", redirect URL as above | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, optional `LINKEDIN_VERSION` |
+| Facebook Page | Meta app; a long-lived Page access token with `pages_manage_posts` from the Graph API Explorer | `META_PAGE_TOKEN`, `FACEBOOK_PAGE_ID`, optional `META_GRAPH_VERSION` |
+| Instagram | Instagram professional account linked to that Page; the token also needs `instagram_content_publish`. Videos upload directly. Images must be at a public https address, under `SOCIAL_PUBLIC_BASE_URL` (the files in `lead_data/social/`) | `INSTAGRAM_USER_ID`, optional `SOCIAL_PUBLIC_BASE_URL` |
+| TikTok | Developer app with Login Kit (desktop) and Content Posting API (Direct Post), redirect URL as above. Until TikTok audits the app, posts are private | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` |
+
 ## Review and approval
 
 - **Review decision** (Prospects page): Pending, Shortlist, Needs research or Reject. Every change is kept in `review_events` and shown as a history.
@@ -138,7 +161,7 @@ Each phase ships as its own pull request. Nothing is ever sent or posted without
 4. Personalised insight-question outreach drafts matched to the five services (done)
 5. Outlook sending (approved drafts only) and Google Sheets sync (done)
 6. Follow-ups and response tracking (done)
-7. Social media content and publishing for INTRIGUE Studios: create the content (post copy and images per platform, and short videos built with MoneyPrinterV2's Shorts pipeline: script, voice-over, stock footage, subtitles), then schedule it on YouTube, X, LinkedIn, Instagram, Facebook and TikTok through each platform's official API, with approval before every post
+7. Social media content and publishing for INTRIGUE Studios: create the content (post copy and images per platform, and short videos built with MoneyPrinterV2's Shorts pipeline: script, voice-over, stock footage, subtitles), then schedule it on YouTube, X, LinkedIn, Instagram, Facebook and TikTok through each platform's official API, with approval before every post (done; posts are published when you click Publish, no scheduler yet)
 8. Analytics and conversion learning
 9. SaaS-ready (accounts, hosting, billing)
 

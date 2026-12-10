@@ -33,6 +33,7 @@ const navigation: { section: string; items: { href: string; label: string; icon:
     { href: "/discovery/import", label: "Import leads", icon: "import", hint: "Validate and add" },
     { href: "/research", label: "AI Research", icon: "research", hint: "Gather evidence" },
     { href: "/proposals", label: "Outreach", icon: "proposals", hint: "Write, approve and send first emails" },
+    { href: "/social", label: "Social", icon: "discover", hint: "Posts, videos, publishing" },
     { href: "/connections", label: "Connections", icon: "import", hint: "Outlook, Sheets, do-not-contact" },
   ] },
 ];

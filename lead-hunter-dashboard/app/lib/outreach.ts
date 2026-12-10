@@ -203,7 +203,8 @@ export function signatureLines(sender: string, extra = setting("OUTREACH_SIGNATU
   return [...(sender.trim() ? [sender.trim()] : []), ...company];
 }
 
-export function composeOutreach(lead: Lead, e: Evidence, language: Language, sender: string): Draft {
+/** `ownOffer` is the business's own sentence for this service (My business), used instead of the default. */
+export function composeOutreach(lead: Lead, e: Evidence, language: Language, sender: string, ownOffer = ""): Draft {
   const company = displayName(lead.company || "") || (language === "de" ? "Ihr Unternehmen" : "your business");
   const copy = e.signal === "no_website" ? NO_WEBSITE[language] : SERVICES[e.service][language];
   const signature = signatureLines(sender);
@@ -211,7 +212,7 @@ export function composeOutreach(lead: Lead, e: Evidence, language: Language, sen
     "Guten Tag,", "",
     observation(lead, e, language), "",
     copy.question, "",
-    copy.offer, "",
+    ownOffer || copy.offer, "",
     `Wenn das bei ${company} gerade ein Thema ist, zeige ich Ihnen gern in 15 Minuten, wie das bei Ihnen aussehen könnte.`, "",
     "Viele Grüße", ...signature, "",
     OPT_OUT.de,
@@ -219,7 +220,7 @@ export function composeOutreach(lead: Lead, e: Evidence, language: Language, sen
     "Hello,", "",
     observation(lead, e, language), "",
     copy.question, "",
-    copy.offer, "",
+    ownOffer || copy.offer, "",
     `If this is something ${company} is thinking about, I'd be happy to show you in 15 minutes what it could look like for you.`, "",
     "Best regards", ...signature, "",
     OPT_OUT.en,

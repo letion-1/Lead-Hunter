@@ -1,5 +1,11 @@
 // Ranked opportunities, and batch research runs started from the dashboard.
 import { rankedProspects, researchCoverage, serviceCatalogue } from "../../lib/db";
+import { focusService } from "../../lib/business-profile";
+
+async function focusFirst<T extends { id: string }>(list: T[]): Promise<T[]> {
+  const focus = await focusService();
+  return [...list].sort((a, b) => Number(b.id === focus) - Number(a.id === focus));
+}
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { readResearchJob, startResearch } from "../../lib/research-runner";
 import { setting } from "../../lib/settings";
@@ -9,7 +15,7 @@ export async function GET(request: Request) {
   try {
     const limit = Math.min(100, Math.max(1, Number(new URL(request.url).searchParams.get("limit")) || 30));
     return Response.json({
-      ranked: (await rankedProspects(limit)), coverage: (await researchCoverage()), services: serviceCatalogue(),
+      ranked: (await rankedProspects(limit, (await focusService()) || "")), coverage: (await researchCoverage()), services: await focusFirst(serviceCatalogue()),
       job: await readResearchJob(), aiConfigured: Boolean(setting("OPENROUTER_API_KEY")),
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

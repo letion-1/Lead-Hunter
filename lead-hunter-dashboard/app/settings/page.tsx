@@ -3,6 +3,7 @@
 // own keys and settings, and the audit log.
 import { useCallback, useEffect, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
+import BusinessProfile from "./business-profile";
 
 type Role = "owner" | "admin" | "member" | "viewer";
 type Setting = { key: string; label: string; group: string; secret?: boolean; value: string; set: boolean; inherited: string; updated_by: string; updated_at: string };
@@ -82,6 +83,8 @@ export default function SettingsPage() {
       </div><span className="mode-label">{data?.mode === "hosted" ? "HOSTED" : "LOCAL"}</span></header>
       {error && <div role="alert" className="error">{error}</div>}
       {note && <div role="status" className="proposal-success">{note}</div>}
+
+      <BusinessProfile />
 
       <section className="opp-run" style={{ display: "block" }}>
         <h2>Workspaces</h2>

@@ -7,6 +7,7 @@ import {
   composeOutreach, currentEvidenceKeys, defaultLanguage, draftingEvidence, isServiceId, type Draft,
   type Evidence, type ServiceId,
 } from "./lib/outreach";
+import { focusService, ownPitch } from "./lib/business-profile";
 import { setting } from "./lib/settings";
 
 export type { Lead } from "./lib/db";
@@ -132,14 +133,17 @@ export async function prepareDraft(leadNumber: string, service?: ServiceId, lang
   const lead = await getProspect(leadNumber);
   if (!lead) return { code: 404, error: "Lead not found" };
   if (lead.human_decision === "REJECTED") return { code: 409, error: "This prospect was rejected in review." };
-  const evidence = (await outreachEvidence(leadNumber, service))[0];
+  const found = await outreachEvidence(leadNumber, service);
+  const focus = service ? null : await focusService();
+  const evidence = (focus && found.find(item => item.service === focus)) || found[0];
   if (!evidence) {
     return { code: 409, error: service
       ? "No verified evidence supports this service yet. Pick another service or research the prospect again."
       : "Research this prospect first: a draft needs verified evidence from its website, listing or X post." };
   }
   const lang = language || defaultLanguage(lead);
-  return { code: 200, lead, service: evidence.service, language: lang, draft: composeOutreach(lead, evidence, lang, senderName()) };
+  const offer = evidence.signal === "no_website" ? "" : await ownPitch(evidence.service, lang);
+  return { code: 200, lead, service: evidence.service, language: lang, draft: composeOutreach(lead, evidence, lang, senderName(), offer) };
 }
 
 /** Save a new draft. `replace` overwrites an unapproved draft (for example after choosing another service). */

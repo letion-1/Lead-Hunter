@@ -312,6 +312,9 @@ def score_prospect(lead: dict, signals: dict[str, dict], opps: list[Opportunity]
     if signals.get("hiring", {}).get("present"):
         activity += 4
         reasons.append("Hiring now")
+    if str(lead.get("data_source") or "").startswith("x_"):
+        activity += 2
+        reasons.append("Posted about a need on X")
     if signals.get("multi_location", {}).get("present"):
         activity += 2
     activity = min(20, activity)

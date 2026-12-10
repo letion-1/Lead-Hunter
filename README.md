@@ -13,6 +13,7 @@ Lead Hunter is INTRIGUE's local prospecting tool. It finds businesses (OpenStree
 | `db/services.json` | INTRIGUE service catalogue used for matching |
 | `lead_research_one.py` | Researches and scores one prospect (called by the dashboard's Research page) |
 | `lead_research_batch.py` | Researches many prospects in one run (called by the Top opportunities page) |
+| `x_leads.py` | Read-only X (Twitter) search for businesses posting about a need (called by the dashboard) |
 | `maps_discovery.py` | Google Maps discovery for any industry, city and country (called by the dashboard) |
 | `intrigue_osm_discovery.py` | OpenStreetMap discovery fallback (called by the dashboard) |
 | `intrigue_email_enrichment.py`, `intrigue_discovery_emails.py` | Website-only contact email scanning (called by the dashboard) |
@@ -91,6 +92,7 @@ The batch pipeline can also be run by hand from the repo root, for example `.ven
 | `LEAD_HUNTER_DB` | Dashboard, workers | Optional path to a different database file (useful for testing) |
 | `OPENROUTER_API_KEY` | AI analyst, single-lead research, discovery planner | Required for AI steps |
 | `OPENROUTER_MODEL` | same | Defaults to `openai/gpt-4o-mini` in `lead_research_one.py` |
+| `X_BEARER_TOKEN` | X lead search through the official X API (paid per post read, about $0.005 each; a run reads at most its target) | Optional |
 | `BRAVE_SEARCH_API_KEY` | Keyword discovery for niche searches | Optional |
 | `BRAVE_STORAGE_RIGHTS_CONFIRMED` | Keyword discovery | Set to `1` only if your Brave plan permits storing results |
 

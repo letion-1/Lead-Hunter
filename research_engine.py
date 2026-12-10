@@ -387,7 +387,8 @@ PATTERNS = {
                        r"angebot einholen|anfrage (senden|stellen)|preisanfrage|request a quote|get a quote|"
                        r"(fotos|bilder|schadensbilder)\s+(\w+\s+){0,3}(senden|schicken|zusenden)|senden sie uns (\w+\s+){0,2}(fotos|bilder)"),
     "hiring": R(r"stellenangebot|wir suchen (dich|sie|verstärkung|ab sofort)|(ausbildung|job)s? bei uns|"
-                r"karriere bei|offene stellen|(m/w/d)|we.?re hiring|join our team|aushilfe gesucht"),
+                r"karriere bei|offene stellen|(m/w/d)|we.?re hiring|we are hiring|now hiring|hiring now|join our team|aushilfe gesucht|"
+                r"nous recrutons|on recrute"),
     "multi_location": R(r"\b(unsere|alle) (standorte|filialen|niederlassungen|praxen|studios)\b|weitere[rn]? standort|"
                         r"\b\d+ standorte\b|our locations"),
     "online_shop": R(r"warenkorb|in den warenkorb|zur kasse|onlineshop|online-shop|add to cart|checkout"),

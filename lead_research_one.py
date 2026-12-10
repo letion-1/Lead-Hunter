@@ -1,158 +1,147 @@
-"""INTRIGUE Lead Hunter: one-lead, review-only research worker.
+"""INTRIGUE Lead Hunter: research one prospect.
 
-Reads the prospect from the Lead Hunter database; stores the result in its
-research_results table (and, for reference, research_results/<id>.json).
-Never sends messages and never changes prospects, reviews or proposals.
+Reads the business's public website (up to 6 pages, robots.txt respected), detects
+evidence-backed signals, matches them to INTRIGUE services, optionally asks the AI for
+sharper opportunities (every AI quote is verified on the page), scores the prospect and
+stores it all in the database.
+
+Never sends messages and never changes prospects, reviews, proposals or approvals.
+
+  .venv\\Scripts\\python lead_research_one.py --lead-number 4 [--ai]
 """
+from __future__ import annotations
+
 import argparse
-import hashlib
-import ipaddress
 import json
-import os
 import re
-import socket
 import sys
-import tempfile
 from datetime import datetime, timezone
-from pathlib import Path
-from urllib.parse import urlsplit
+
+import requests
 
 import lead_db
+import opportunity
+import research_engine
 
-ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "lead_data"
-RESULTS = DATA / "research_results"
+LEAD_ID = re.compile(r"(?:[0-9]{1,5}|imp-[a-f0-9]{24})")
 
 
-def get_lead(number):
-    conn = lead_db.connect()
+def legacy_fields(opps: list[opportunity.Opportunity]) -> dict:
+    """Fields the proposal workflow reads (one verified quote of 6-20 words from the AI review)."""
+    for opp in opps:
+        if opp.source == "rules":
+            continue
+        for item in opp.evidence:
+            quote = item.get("quote", "")
+            if item.get("signal") == "ai" and 6 <= len(quote.split()) <= 20:
+                return {
+                    "ai_status": "ai_review_required", "source_url": item["url"], "source_quote": quote,
+                    "fit_hypothesis": {"high": "high", "medium": "medium"}.get(opp.confidence, "low"),
+                    "confidence": opp.confidence, "potential_opportunity": opp.hypothesis,
+                    "discovery_question": opp.insight_question, "suggested_service": opp.service,
+                }
+    return {}
+
+
+CARRIED = ("ai_status", "source_url", "source_quote", "fit_hypothesis", "confidence", "potential_opportunity",
+           "discovery_question", "observed", "ai_summary", "ai_model", "suggested_service")
+
+
+def carry_over(previous: dict | None, pages: list[dict]) -> dict:
+    """An evidence-only re-run keeps an earlier AI finding if its quote is still on the website."""
+    if not previous or previous.get("ai_status") != "ai_review_required":
+        return {}
+    if not opportunity.quote_on_page(previous.get("source_url", ""), previous.get("source_quote", ""), pages, 6, 20):
+        return {}
+    kept = {k: previous[k] for k in CARRIED if previous.get(k)}
+    kept["ai_carried_from"] = previous.get("updated_at", "")
+    return kept
+
+
+def rescore(number: str, conn) -> dict | None:
+    """Recompute opportunities and score from stored research (no website visit, no AI call)."""
+    lead, data = lead_db.get_prospect(conn, number), lead_db.get_research(conn, number)
+    if not lead or not data or "signals" not in data:
+        return None
+    status = str(data.get("evidence_status") or "")
+    if research_engine.retry_after_hours(status) is not None:
+        lead_db.save_research(conn, number, data, [], None)  # unreadable: unscored until retried
+        return None
+    signals = research_engine.signals_by_id(data["signals"])
+    pages = data.get("pages") or []
+    opps = opportunity.match_services(lead, signals, status)
+    verified = 0
+    if isinstance(data.get("ai_review"), dict):
+        opps, verified, _ = opportunity.merge_ai(opps, data["ai_review"], pages)
+    score = opportunity.score_prospect(lead, signals, opps, status, verified)
+    lead_db.save_research(conn, number, data, [o.as_dict() for o in opps], score)
+    return score
+
+
+def research(number: str, use_ai: bool, conn=None, fetcher=None, post=requests.post) -> dict:
+    own = conn is None
+    conn = conn or lead_db.connect()
     try:
-        return lead_db.get_prospect(conn, number)
-    finally:
-        conn.close()
+        lead = lead_db.get_prospect(conn, number)
+        if lead is None:
+            raise ValueError("Prospect not found in the database")
+        key, model = opportunity.openrouter_settings()
+        if use_ai and not key:
+            raise ValueError("OPENROUTER_API_KEY is not configured")
 
+        site = research_engine.crawl(lead.get("website") or "", fetcher)
+        signals = research_engine.signals_by_id(research_engine.detect_signals(site))
+        pages = [p.excerpt() for p in site.pages]
+        opps = opportunity.match_services(lead, signals, site.status)
 
-def validate_website(url):
-    """Deny obvious local/private destinations (not a replacement for an egress firewall)."""
-    try:
-        split = urlsplit(url)
-        host = split.hostname or ""
-        if split.scheme not in ("https", "http") or not host or split.username or split.password:
-            return False
-        if host.lower() in ("localhost",) or host.lower().endswith((".local", ".lan", ".internal")):
-            return False
-        addresses = socket.getaddrinfo(host, split.port or (443 if split.scheme == "https" else 80), type=socket.SOCK_STREAM)
-        if not addresses:
-            return False
-        return all(ipaddress.ip_address(entry[4][0]).is_global for entry in addresses)
-    except (ValueError, OSError, socket.gaierror):
-        return False
-
-
-def save_atomic(target, payload):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Same-directory rename on Windows avoids exposing a partial result.
-    fd, temporary = tempfile.mkstemp(prefix=".intrigue-", suffix=".tmp", dir=target.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as writer:
-            json.dump(payload, writer, ensure_ascii=False, indent=2)
-        os.replace(temporary, target)
-    finally:
-        if os.path.exists(temporary):
-            os.remove(temporary)
-
-
-def quote_in_evidence(result, evidence):
-    source_url = str(result.get("source_url") or "").strip()
-    quote = " ".join(str(result.get("source_quote") or "").split())
-    if not source_url or not 6 <= len(quote.split()) <= 20:
-        return False
-    return any(
-        str(page.get("url") or "") == source_url
-        and quote.casefold() in " ".join(str(page.get("excerpt") or "").split()).casefold()
-        for page in evidence.get("pages", [])
-    )
-
-
-def run(number, use_ai):
-    lead = get_lead(number)
-    if lead is None:
-        raise ValueError("Lead is not present in the existing or imported review queue")
-    # The imported analyst is the previously tested evidence collector.
-    import lead_ai_analyst as analyst
-
-    url = (lead.get("website") or "").strip()
-    if not url:
-        evidence = {"pages": [], "status": "no_website"}
-    elif not validate_website(url) or not analyst.safe_url(url):
-        evidence = {"pages": [], "status": "unsafe_or_unreachable_url"}
-    else:
-        evidence = analyst.gather(url)
-
-    output = {
-        "lead_number": number,
-        "company": lead.get("company", ""),
-        "website": url,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-        "evidence_status": evidence.get("status", "unknown"),
-        "pages_read": len(evidence.get("pages", [])),
-        "pages": evidence.get("pages", []),
-        "ai_status": "evidence_only" if not use_ai else "insufficient_evidence",
-        "fit_hypothesis": "",
-        "confidence": "",
-        "observed": "",
-        "potential_opportunity": "",
-        "discovery_question": "",
-        "draft_for_manual_review": "",
-        "source_url": "",
-        "source_quote": "",
-        "contact_permission": "NOT_ASSESSED_DO_NOT_SEND",
-    }
-    if use_ai and output["pages_read"]:
-        key = os.getenv("OPENROUTER_API_KEY", "").strip()
-        if not key:
-            raise ValueError("OPENROUTER_API_KEY is not configured in the dashboard server process")
-        model = os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
-        result = analyst.ask_ai(lead, evidence, model, key)
-        output["source_url"] = str(result.get("source_url") or "")
-        output["source_quote"] = str(result.get("source_quote") or "")
-        if quote_in_evidence(result, evidence):
-            output.update({
-                "ai_status": "ai_review_required",
-                "fit_hypothesis": str(result.get("fit") or "unknown"),
-                "confidence": str(result.get("confidence") or "low"),
-                "observed": str(result.get("observed") or ""),
-                "potential_opportunity": str(result.get("opportunity") or ""),
-                "discovery_question": str(result.get("question") or ""),
-                "draft_for_manual_review": str(result.get("outreach_draft") or ""),
-            })
+        output = {
+            "lead_number": number, "company": lead.get("company", ""), "website": lead.get("website", ""),
+            "updated_at": datetime.now(timezone.utc).isoformat(), "evidence_status": site.status,
+            "pages_read": len(pages), "pages": pages, "signals": list(signals.values()),
+            "ai_status": "evidence_only", "ai_summary": "", "ai_model": "", "ai_rejected_quotes": 0,
+            "source_url": "", "source_quote": "", "fit_hypothesis": "", "confidence": "",
+            "potential_opportunity": "", "discovery_question": "", "observed": "",
+            "draft_for_manual_review": "", "contact_permission": "NOT_ASSESSED_DO_NOT_SEND",
+        }
+        verified = 0
+        if use_ai:
+            if not pages:
+                output["ai_status"] = "insufficient_evidence"
+            else:
+                review = opportunity.ai_review(lead, pages, signals, key, model, post=post)
+                opps, verified, rejected = opportunity.merge_ai(opps, review, pages)
+                summary = str(review.get("summary") or "")[:600]
+                output.update({"ai_summary": summary, "observed": summary, "ai_model": model, "ai_review": review,
+                               "ai_rejected_quotes": rejected, "ai_status": "source_quote_unverified"})
+                output.update(legacy_fields(opps))
         else:
-            output["ai_status"] = "source_quote_unverified"
-            # Do not publish a draft without validating the citation.
-            output["source_url"] = ""
-            output["source_quote"] = ""
+            output.update(carry_over(lead_db.get_research(conn, number), pages))
 
-    result_id = hashlib.sha256(number.encode("utf-8")).hexdigest()[:24]
-    target = RESULTS / (result_id + ".json")
-    save_atomic(target, output)
-    conn = lead_db.connect()
-    try:
-        lead_db.upsert_research(conn, number, output)
+        # A timeout or a block says nothing about the business: store the attempt, but leave
+        # the prospect unscored so it is retried later instead of ranking low.
+        if research_engine.retry_after_hours(site.status) is not None:
+            opps, score = [], None
+        else:
+            score = opportunity.score_prospect(lead, signals, opps, site.status, verified)
+        lead_db.save_research(conn, number, output, [o.as_dict() for o in opps], score)
+        return {"ok": True, "lead_number": number, "evidence_status": site.status, "pages_read": len(pages),
+                "ai_status": output["ai_status"], "score": score["score"] if score else None,
+                "opportunities": len(opps), "top_service": score["top_service"] if score else ""}
     finally:
-        conn.close()
-    print(json.dumps({"ok": True, "lead_number": number, "ai_status": output["ai_status"], "pages_read": output["pages_read"]}))
+        if own:
+            conn.close()
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Research one prospect")
     parser.add_argument("--lead-number", required=True)
-    parser.add_argument("--ai", action="store_true")
+    parser.add_argument("--ai", action="store_true", help="Also run the AI review (needs OPENROUTER_API_KEY)")
     args = parser.parse_args()
-    if not re.fullmatch(r"(?:[0-9]{1,5}|imp-[a-f0-9]{24})", args.lead_number):
+    if not LEAD_ID.fullmatch(args.lead_number):
         raise SystemExit("Invalid lead number")
     try:
-        run(args.lead_number, args.ai)
+        print(json.dumps(research(args.lead_number, args.ai)))
     except Exception as err:
-        # Avoid printing tokens or URL querystrings in logs.
+        # Avoid printing tokens or URL query strings in logs.
         print(f"Research failed: {type(err).__name__}: {str(err)[:150]}", file=sys.stderr)
         raise SystemExit(1)

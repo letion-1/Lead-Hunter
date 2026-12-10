@@ -4,12 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
-type IconName = "overview" | "prospects" | "discover" | "import" | "research" | "proposals" | "arrow" | "menu" | "close";
+type IconName = "overview" | "opportunities" | "prospects" | "discover" | "import" | "research" | "proposals" | "arrow" | "menu" | "close";
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const base = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true as const };
   switch (name) {
     case "overview": return <svg {...base}><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>;
+    case "opportunities": return <svg {...base}><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>;
     case "prospects": return <svg {...base}><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-2a5.5 5.5 0 0 1 11 0v2M17 5.5a3 3 0 0 1 0 5.7M17 15a4.5 4.5 0 0 1 3.5 4.5V20"/></svg>;
     case "discover": return <svg {...base}><circle cx="11" cy="11" r="7.5"/><path d="m16.5 16.5 5 5M11 7v8M7 11h8"/></svg>;
     case "import": return <svg {...base}><path d="M12 3v12m-4-4 4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>;
@@ -24,6 +25,7 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
 const navigation: { section: string; items: { href: string; label: string; icon: IconName; hint: string }[] }[] = [
   { section: "WORKSPACE", items: [
     { href: "/overview", label: "Overview", icon: "overview", hint: "Your acquisition pulse" },
+    { href: "/opportunities", label: "Top opportunities", icon: "opportunities", hint: "Ranked with reasons" },
     { href: "/", label: "Prospects", icon: "prospects", hint: "Review and qualify" },
   ] },
   { section: "ACQUISITION FLOW", items: [

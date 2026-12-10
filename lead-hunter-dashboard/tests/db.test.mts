@@ -24,7 +24,7 @@ const research = {
 
 function seed() {
   const conn = db.getDb();
-  conn.exec("DELETE FROM approval_events; DELETE FROM proposals; DELETE FROM research_results; DELETE FROM review_events; DELETE FROM reviews; DELETE FROM prospects;");
+  conn.exec("DELETE FROM approval_events; DELETE FROM opportunities; DELETE FROM prospect_scores; DELETE FROM proposals; DELETE FROM research_results; DELETE FROM review_events; DELETE FROM reviews; DELETE FROM prospects;");
   db.insertImportedProspects([{ lead_number: "imp-" + "a".repeat(24), company: "Example Karosserie", website: "https://www.example.de/", phone: "0211 1234567" }]);
   conn.prepare("INSERT INTO research_results (lead_number, data, ai_status, updated_at) VALUES (?, ?, ?, ?)")
     .run("imp-" + "a".repeat(24), JSON.stringify(research), research.ai_status, research.updated_at);
@@ -140,5 +140,28 @@ describe("identity keys", async () => {
     assert.equal(phoneKey("+49 (0)211 1234567"), "492111234567");
     assert.equal(phoneKey("0211 1234567"), "492111234567");
     assert.equal(normalizeName("Müller & Söhne"), "muller sohne");
+  });
+});
+
+describe("opportunity ranking", () => {
+  test("ranks by score, attaches opportunities and leaves out rejected prospects", () => {
+    const B = "imp-" + "b".repeat(24);
+    db.insertImportedProspects([{ lead_number: B, company: "Second Business" }]);
+    const conn = db.getDb();
+    const score = conn.prepare(`INSERT INTO prospect_scores (lead_number, score, breakdown, reasons, top_service,
+      research_status, scored_at) VALUES (?, ?, '{"fit":1,"evidence":1,"activity":1,"reachability":1}', '["r"]', ?, 'read', ?)`);
+    score.run(LEAD, 40, "ai_receptionist", db.now());
+    score.run(B, 70, "ai_automation", db.now());
+    conn.prepare(`INSERT INTO opportunities (lead_number, service, fit, confidence, title, hypothesis, reasons, evidence,
+      source, created_at) VALUES (?, 'ai_automation', 80, 'high', 't', 'h', '["a"]', '[]', 'rules', ?)`).run(B, db.now());
+
+    const ranked = db.rankedProspects(30);
+    assert.deepEqual(ranked.map(r => [r.rank, r.lead_number]), [[1, B], [2, LEAD]]);
+    assert.equal(ranked[0].opportunities[0].reasons[0], "a");
+    assert.deepEqual(db.researchCoverage(), { prospects: 2, researched: 2, unreadable: 0, rejected: 0 });
+
+    db.saveReview(B, "REJECTED", "", "tester");
+    assert.deepEqual(db.rankedProspects(30).map(r => r.lead_number), [LEAD]);
+    assert.ok(db.serviceCatalogue().some(s => s.id === "ai_receptionist"));
   });
 });

@@ -109,3 +109,42 @@ def upsert_research(conn: sqlite3.Connection, lead_number: str, data: dict) -> N
         (lead_number, json.dumps(data, ensure_ascii=False), str(data.get("ai_status") or ""),
          str(data.get("updated_at") or now())),
     )
+
+
+def save_research(conn: sqlite3.Connection, lead_number: str, data: dict, opportunities: list[dict],
+                  score: dict | None) -> None:
+    """Store one research run: the research record, its opportunities and the ranking score."""
+    stamp = now()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        upsert_research(conn, lead_number, data)
+        conn.execute("DELETE FROM opportunities WHERE lead_number = ?", (lead_number,))
+        for opp in opportunities:
+            conn.execute(
+                "INSERT INTO opportunities (lead_number, service, fit, confidence, title, hypothesis, "
+                "insight_question, reasons, evidence, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (lead_number, opp["service"], int(opp["fit"]), opp["confidence"], opp["title"], opp["hypothesis"],
+                 opp.get("insight_question", ""), json.dumps(opp.get("reasons", []), ensure_ascii=False),
+                 json.dumps(opp.get("evidence", []), ensure_ascii=False), opp.get("source", "rules"), stamp),
+            )
+        if score is None:
+            conn.execute("DELETE FROM prospect_scores WHERE lead_number = ?", (lead_number,))
+        else:
+            conn.execute(
+                "INSERT INTO prospect_scores (lead_number, score, breakdown, reasons, top_service, research_status, "
+                "scored_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (lead_number) DO UPDATE SET score = excluded.score, "
+                "breakdown = excluded.breakdown, reasons = excluded.reasons, top_service = excluded.top_service, "
+                "research_status = excluded.research_status, scored_at = excluded.scored_at",
+                (lead_number, int(score["score"]), json.dumps(score["breakdown"]),
+                 json.dumps(score["reasons"], ensure_ascii=False), score.get("top_service", ""),
+                 str(data.get("evidence_status") or ""), stamp),
+            )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def get_research(conn: sqlite3.Connection, lead_number: str) -> dict | None:
+    row = conn.execute("SELECT data FROM research_results WHERE lead_number = ?", (lead_number,)).fetchone()
+    return json.loads(row["data"]) if row else None

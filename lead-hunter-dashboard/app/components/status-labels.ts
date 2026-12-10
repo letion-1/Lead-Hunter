@@ -16,6 +16,9 @@ const labels: Record<string, string> = {
   REJECTED: "Rejected",
   DRAFT: "Internal draft",
   APPROVED: "Approved for outreach",
+  completed: "Completed",
+  failed: "Failed",
+  running: "Running",
   INVALIDATED: "Approval voided by edit",
   REVOKED: "Approval revoked",
 };

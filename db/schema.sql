@@ -1,4 +1,4 @@
--- Lead Hunter SQLite schema (version 1).
+-- Lead Hunter SQLite schema (version 2: adds opportunities and prospect_scores).
 -- Applied on every open by both the dashboard (app/lib/db.ts) and Python (lead_db.py).
 -- Every statement must be idempotent. Future changes go in numbered migrations
 -- keyed on schema_meta.schema_version.
@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '1');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '2');
+UPDATE schema_meta SET value = '2' WHERE key = 'schema_version' AND value < '2';
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -121,6 +122,36 @@ CREATE TABLE IF NOT EXISTS approval_events (
   created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS approval_events_lead ON approval_events (lead_number, id);
+
+-- Phase 3: opportunities found for a prospect by the latest research run
+-- (rules over website signals, optionally sharpened by a verified AI review).
+CREATE TABLE IF NOT EXISTS opportunities (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_number      TEXT NOT NULL REFERENCES prospects (lead_number) ON DELETE CASCADE,
+  service          TEXT NOT NULL,             -- id from db/services.json
+  fit              INTEGER NOT NULL,          -- 0-100
+  confidence       TEXT NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
+  title            TEXT NOT NULL,
+  hypothesis       TEXT NOT NULL,
+  insight_question TEXT NOT NULL DEFAULT '',
+  reasons          TEXT NOT NULL,             -- JSON array of strings
+  evidence         TEXT NOT NULL,             -- JSON array of {signal, label, url, quote?, detail?}
+  source           TEXT NOT NULL CHECK (source IN ('rules', 'ai', 'rules+ai')),
+  created_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS opportunities_lead ON opportunities (lead_number, fit DESC);
+
+-- Phase 3: one ranking score per researched prospect (0-100) with its breakdown.
+CREATE TABLE IF NOT EXISTS prospect_scores (
+  lead_number     TEXT PRIMARY KEY REFERENCES prospects (lead_number) ON DELETE CASCADE,
+  score           INTEGER NOT NULL,
+  breakdown       TEXT NOT NULL,              -- JSON {fit, evidence, activity, reachability}
+  reasons         TEXT NOT NULL,              -- JSON array of strings
+  top_service     TEXT NOT NULL DEFAULT '',
+  research_status TEXT NOT NULL DEFAULT '',
+  scored_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS prospect_scores_rank ON prospect_scores (score DESC);
 
 -- Record of each legacy CSV/JSON import run.
 CREATE TABLE IF NOT EXISTS legacy_imports (

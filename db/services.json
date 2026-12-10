@@ -1,0 +1,35 @@
+{
+  "_comment": "INTRIGUE service catalogue. Shared by opportunity.py and the dashboard. Ids are stored in the database; do not rename them.",
+  "services": [
+    {
+      "id": "ai_receptionist",
+      "en": "AI Receptionist",
+      "de": "KI-Telefonassistenz",
+      "summary": "Answers calls and enquiries around the clock, books appointments and hands over qualified requests."
+    },
+    {
+      "id": "ai_automation",
+      "en": "AI Workflow Automation",
+      "de": "KI-Prozessautomatisierung",
+      "summary": "Automates enquiry intake, quotations, follow-ups and internal hand-offs."
+    },
+    {
+      "id": "ai_video_marketing",
+      "en": "AI Video Marketing",
+      "de": "KI-Videomarketing",
+      "summary": "Short product, service and testimonial videos for the website and social channels."
+    },
+    {
+      "id": "web_development",
+      "en": "Website Development",
+      "de": "Webentwicklung",
+      "summary": "A fast, secure, mobile-friendly website that turns visitors into enquiries."
+    },
+    {
+      "id": "custom_app",
+      "en": "Custom App",
+      "de": "Individuelle Software",
+      "summary": "A tailored app or portal that connects locations, staff, customers and existing tools."
+    }
+  ]
+}

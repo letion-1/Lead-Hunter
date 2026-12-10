@@ -1,0 +1,71 @@
+# Lead Hunter
+
+Lead Hunter is INTRIGUE's local prospecting tool. It finds businesses (OpenStreetMap, Google Maps scraping, or Brave keyword search), researches their websites, has an LLM (via OpenRouter) draft a grounded review note, and puts every lead in a review queue for a person to approve before any contact. It runs on one Windows machine and keeps its data in CSV/JSON files under `lead_data/`.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `lead-hunter-dashboard/` | Next.js 16 / React 19 dashboard and API routes (overview, discovery, research, review, proposals) |
+| `lead_discovery.py`, `lead_research.py`, `lead_qualify.py`, `lead_ai_analyst.py`, `lead_review_queue.py` | Batch pipeline: discover → research → qualify → AI review → review queue |
+| `lead_research_one.py` | Researches a single lead (called by the dashboard's Research page) |
+| `intrigue_osm_discovery.py` | OpenStreetMap discovery fallback (called by the dashboard) |
+| `intrigue_email_enrichment.py`, `intrigue_discovery_emails.py` | Website-only contact email scanning (called by the dashboard) |
+| `lead_data/` | All lead data. **Not in git.** |
+
+The dashboard treats its parent folder as the project root: it reads `../lead_data`, runs `../.venv/Scripts/python.exe`, and runs `../google-maps-scraper-diagnostic.exe`. Keep this layout.
+
+## Setup (Windows)
+
+1. Python 3.12 virtual env in the repo root:
+   ```powershell
+   py -3.12 -m venv .venv
+   .venv\Scripts\pip install -r requirements.txt
+   ```
+2. Dashboard dependencies:
+   ```powershell
+   cd lead-hunter-dashboard
+   npm install
+   ```
+3. Secrets: copy `lead-hunter-dashboard/.env.example` to `lead-hunter-dashboard/.env.local` and fill it in (see below).
+4. Data: restore `lead_data/` into the repo root from your backup. Without it the dashboard shows an empty or failed queue.
+5. Optional, for Google Maps discovery: get the scraper (below).
+
+## Run
+
+```powershell
+cd lead-hunter-dashboard
+npm run dev
+```
+
+Open http://localhost:3000. The discovery and enrichment API routes only accept requests in development mode from localhost.
+
+The batch pipeline can also be run by hand from the repo root, for example `.venv\Scripts\python lead_research.py`. Batch scripts that call OpenRouter need the env vars set in your shell.
+
+## Environment variables
+
+| Name | Used by | Notes |
+| --- | --- | --- |
+| `OPENROUTER_API_KEY` | AI analyst, single-lead research, discovery planner | Required for AI steps |
+| `OPENROUTER_MODEL` | same | Defaults to `openai/gpt-4o-mini` in `lead_research_one.py` |
+| `BRAVE_SEARCH_API_KEY` | Keyword discovery for niche searches | Optional |
+| `BRAVE_STORAGE_RIGHTS_CONFIRMED` | Keyword discovery | Set to `1` only if your Brave plan permits storing results |
+
+Never commit `.env`, `.env.local` or `config.json`. They are in `.gitignore`.
+
+## External dependencies
+
+- **OpenRouter** (https://openrouter.ai) for LLM calls.
+- **Brave Search API** (https://brave.com/search/api/) for keyword discovery (optional).
+- **OpenStreetMap / Overpass** for the default discovery path (no key).
+- **gosom/google-maps-scraper v1.18.1** (third party, MIT): https://github.com/gosom/google-maps-scraper. Not included here. Download the Windows release for v1.18.1 (or build it with Go) and save it in the repo root as `google-maps-scraper-diagnostic.exe`, the name `app/api/discovery/route.ts` expects.
+
+## Known hard-wired assumptions
+
+These are left as they are for now and noted for a later cleanup:
+
+- Windows only: the Python path is `.venv\Scripts\python.exe`.
+- The dashboard must be started from `lead-hunter-dashboard/`, because paths are built from `process.cwd()/..`.
+- The scraper binary name and location are fixed (`google-maps-scraper-diagnostic.exe` in the repo root).
+- Batch scripts read and write fixed file names in `lead_data/`.
+- Review decisions are stored in `lead_data/intrigue_review_decisions.json`; there is no database and no auth.

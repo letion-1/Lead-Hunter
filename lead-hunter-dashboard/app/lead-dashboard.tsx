@@ -1,0 +1,262 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import LeadReviewControls from "./lead-review-controls";
+import WorkspaceSidebar from "./components/workspace-sidebar";
+import { statusLabel, statusTone } from "./components/status-labels";
+
+export type Lead = {
+  lead_number: string;
+  company: string;
+  website: string;
+  phone: string;
+  source_url: string;
+  source_quote: string;
+  fit_hypothesis: string;
+  confidence: string;
+  potential_opportunity: string;
+  discovery_question: string;
+  proposal_draft: string;
+  ai_status: string;
+  review_status: string;
+  possible_duplicate_of: string;
+  human_decision: string;
+  contact_permission: string;
+  reviewer_notes?: string;
+};
+
+type Props = { leads: Lead[]; error: string };
+type SortKey = "company" | "review" | "decision";
+// INTRIGUE_DISCOVERY_EMAIL_V1
+type Contact = { lead_number: string; company: string; email: string; source_url: string; contact_type: string; status: string; checked_at: string; notes: string };
+
+
+function safeUrl(value: string | undefined): string | undefined {
+  try {
+    const url = new URL(value || "");
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+  } catch { return undefined; }
+}
+
+// Match exact business website URLs only. Never auto-merge records or transfer approvals.
+function siteIdentity(value: string | undefined): string | null {
+  const candidate = safeUrl(value);
+  if (!candidate) return null;
+  const url = new URL(candidate);
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  const path = url.pathname.replace(/\/+$/, "").toLowerCase();
+  return `${host}${path}`;
+}
+
+function deriveNextStep(lead: Lead): { label: string; href: string } {
+  const id = encodeURIComponent(lead.lead_number);
+  if (lead.human_decision === "REJECTED") return { label: "Rejected", href: `/research?lead=${id}` };
+  if (lead.review_status === "MANUAL_REVIEW") return { label: "Review assessment", href: `/research?lead=${id}` };
+  if (lead.review_status === "VERIFY_EVIDENCE") return { label: "Verify source", href: `/research?lead=${id}` };
+  return { label: "Collect evidence", href: `/research?lead=${id}` };
+}
+
+export default function Dashboard({ leads, error }: Props) {
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("ALL");
+  const [sort, setSort] = useState<SortKey>("company");
+  const [descending, setDescending] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tab, setTab] = useState<"research" | "review" | "contacts">("research");
+  const [contactRows, setContactRows] = useState<Contact[]>([]);
+  const [contactLoading, setContactLoading] = useState(false);
+  const [contactError, setContactError] = useState("");
+
+  async function refreshContacts() {
+    try {
+      const response = await fetch("/api/contact-enrichment", { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data: { contacts?: Contact[] } = await response.json();
+      setContactRows(data.contacts || []);
+    } catch (error) { setContactError(error instanceof Error ? error.message : String(error)); }
+  }
+  useEffect(() => { void refreshContacts(); }, []);
+  const contactsForSelected = contactRows.filter(contact => contact.lead_number === selectedId);
+  const publishedContacts = contactsForSelected.filter(contact => Boolean(contact.email));
+
+  async function scanSelected() {
+    if (!selectedId || contactLoading) return;
+    setContactLoading(true);
+    setContactError("");
+    try {
+      const response = await fetch("/api/contact-enrichment", {
+        method: "POST", headers: { "Content-Type": "application/json", "x-intrigue-local": "1" },
+        body: JSON.stringify({ lead_number: selectedId }),
+      });
+      const data: { error?: string } = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      await refreshContacts();
+    } catch (error) { setContactError(error instanceof Error ? error.message : String(error)); }
+    finally { setContactLoading(false); }
+  }
+
+  const deepLinkLoaded = useRef(false);
+
+  useEffect(() => {
+    if (deepLinkLoaded.current) return;
+    deepLinkLoaded.current = true;
+    const fromUrl = new URLSearchParams(window.location.search).get("lead");
+    if (fromUrl && leads.some(lead => lead.lead_number === fromUrl)) setSelectedId(fromUrl);
+  }, [leads]);
+  useEffect(() => {
+    if (!selectedId) return;
+    function onKey(e: KeyboardEvent) { if (e.key === "Escape") setSelectedId(null); }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedId]);
+
+  const counts = useMemo(() => ({
+    total: leads.length,
+    review: leads.filter(l => l.review_status === "MANUAL_REVIEW").length,
+    verify: leads.filter(l => l.review_status === "VERIFY_EVIDENCE").length,
+    research: leads.filter(l => l.review_status === "MORE_RESEARCH_NEEDED").length,
+  }), [leads]);
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase();
+    const rows = leads.filter(lead => {
+      const searchable = [lead.company, lead.website, lead.potential_opportunity, lead.phone];
+      const termMatch = searchable.some(value => (value || "").toLocaleLowerCase().includes(term));
+      const filterMatch = filter === "ALL" ||
+        (filter === "SHORTLIST" ? lead.human_decision === "SHORTLIST" : lead.review_status === filter);
+      return termMatch && filterMatch;
+    });
+    rows.sort((a, b) => {
+      const left = sort === "company" ? a.company : sort === "review" ? statusLabel(a.review_status) : statusLabel(a.human_decision || "PENDING");
+      const right = sort === "company" ? b.company : sort === "review" ? statusLabel(b.review_status) : statusLabel(b.human_decision || "PENDING");
+      const cmp = left.localeCompare(right, undefined, { sensitivity: "base" });
+      return descending ? -cmp : cmp;
+    });
+    return rows;
+  }, [leads, search, filter, sort, descending]);
+
+  const selected = leads.find(l => l.lead_number === selectedId);
+  const selectedWebsiteIdentity = siteIdentity(selected?.website);
+  const websiteMatches = selected && selectedWebsiteIdentity
+    ? leads.filter(other => other.lead_number !== selected.lead_number && siteIdentity(other.website) === selectedWebsiteIdentity)
+    : [];
+
+  function changeSort(key: SortKey) {
+    if (sort === key) setDescending(value => !value);
+    else { setSort(key); setDescending(false); }
+  }
+  function selectLead(id: string) { setSelectedId(id); setTab("research"); }
+
+  return <div className="shell">
+    <WorkspaceSidebar />
+    <main className="main prospects-main">
+      <header className="topbar compact-topbar">
+        <div><p className="eyebrow">INTRIGUE / PROSPECT MANAGEMENT</p><h1>Prospects<span className="title-period">.</span></h1><p className="subtitle">Review business evidence, make decisions and move each prospect to its next step.</p></div>
+        <a className="button-primary" href="/discovery">+ Discover businesses</a>
+      </header>
+      {error && <div className="error" role="alert">Prospect data could not be loaded completely: {error}</div>}
+      <section className="compact-metrics" aria-label="Prospect status totals">
+        <div><strong>{counts.total}</strong><span>All prospects</span></div>
+        <div><strong>{counts.review}</strong><span>Assessments to review</span></div>
+        <div><strong>{counts.verify}</strong><span>Quotes to verify</span></div>
+        <div><strong>{counts.research}</strong><span>More research</span></div>
+      </section>
+      <section className="prospects-table-panel" aria-label="Prospect directory">
+        <div className="table-panel-top">
+          <div><h2>Business directory</h2><p>{filtered.length} of {leads.length} companies · Click a company to open its profile</p></div>
+          <div className="table-panel-actions">
+            <input aria-label="Search prospects" placeholder="Search company, website or opportunity" value={search} onChange={e => setSearch(e.target.value)} />
+            <select aria-label="Filter prospects" value={filter} onChange={e => setFilter(e.target.value)}>
+              <option value="ALL">All research stages</option>
+              <option value="MANUAL_REVIEW">Review assessment</option>
+              <option value="VERIFY_EVIDENCE">Verify source</option>
+              <option value="MORE_RESEARCH_NEEDED">Needs research</option>
+              <option value="CHECK_POSSIBLE_DUPLICATE">Potential duplicates</option>
+              <option value="SHORTLIST">Shortlisted</option>
+            </select>
+          </div>
+        </div>
+        <div className="prospect-table-scroll">
+          <table className="prospect-table">
+            <thead><tr>
+              <th><button type="button" onClick={() => changeSort("company")}>Company {sort === "company" ? (descending ? "↓" : "↑") : "↕"}</button></th>
+              <th>Website</th>
+              <th>Published emails</th>
+              <th><button type="button" onClick={() => changeSort("review")}>Research {sort === "review" ? (descending ? "↓" : "↑") : "↕"}</button></th>
+              <th><button type="button" onClick={() => changeSort("decision")}>Human decision {sort === "decision" ? (descending ? "↓" : "↑") : "↕"}</button></th>
+              <th>Next step</th>
+            </tr></thead>
+            <tbody>{filtered.map(lead => {
+              const next = deriveNextStep(lead);
+              const website = safeUrl(lead.website);
+              return <tr key={lead.lead_number} className={selectedId === lead.lead_number ? "table-selected" : ""}>
+                <td><button type="button" className="table-company" onClick={() => selectLead(lead.lead_number)}>{lead.company}</button>{lead.phone && <span className="table-subline">{lead.phone}</span>}</td>
+                <td>{website ? <a className="table-site" href={website} target="_blank" rel="noopener noreferrer" title={lead.website}>{new URL(website).hostname.replace(/^www\./, "")} ↗</a> : <span className="muted">Not listed</span>}</td>
+                <td><button type="button" className="table-company" onClick={() => { selectLead(lead.lead_number); setTab("contacts"); }}>{contactRows.filter(row => row.lead_number === lead.lead_number && row.email).length ? `${contactRows.filter(row => row.lead_number === lead.lead_number && row.email).length} found` : "Find email"}</button></td>
+                <td><span className={`status-pill status-${statusTone(lead.review_status)}`}>
+{statusLabel(lead.review_status)}</span></td>
+                <td><span className="table-decision">{statusLabel(lead.human_decision || "PENDING")}</span></td>
+                <td><a href={next.href} className="table-next" aria-label={`${next.label} for ${lead.company}`}>{next.label} →</a></td>
+              </tr>;
+            })}</tbody>
+          </table>
+          {filtered.length === 0 && <div className="empty">No matching businesses. Clear the search or choose another filter.</div>}
+        </div>
+      </section>
+      <p className="page-safety-line">Internal research only · Shortlisting is not authorization to contact a business.</p>
+    </main>
+    {selected && <>
+      <button className="profile-backdrop" aria-label="Close prospect profile" onClick={() => setSelectedId(null)} type="button" />
+      <aside className="profile-drawer" aria-label={`Profile for ${selected.company}`} role="dialog" aria-modal="true">
+        <div className="drawer-head"><div><p className="eyebrow">PROSPECT PROFILE</p><h2>{selected.company}</h2></div><button className="drawer-close" type="button" onClick={() => setSelectedId(null)} aria-label="Close prospect profile">✕</button></div>
+        <div className="drawer-actions">
+          <a className="button-primary" href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Open AI Research →</a>
+          <a className="button-secondary" href={`/proposals?lead=${encodeURIComponent(selected.lead_number)}`}>Proposal Studio</a>
+        </div>
+        <div className="drawer-summary">
+          <div><span>Research stage</span><strong>{statusLabel(selected.review_status)}</strong></div>
+          <div><span>Decision</span><strong>{statusLabel(selected.human_decision || "PENDING")}</strong></div>
+          <div><span>AI confidence</span><strong>{selected.confidence || "Unknown"}</strong></div>
+        </div>
+        {websiteMatches.length > 0 && <div className="proposal-warning" role="note">
+          <strong>Possible duplicate: same website</strong>
+          <p>Another prospect record uses the same website. Research, review decisions, and saved drafts are attached to individual records; nothing has been merged.</p>
+          {websiteMatches.slice(0, 3).map(other => <div key={other.lead_number}>
+            <p><strong>{other.company}</strong> (record {other.lead_number})</p>
+            <div className="profile-actions">
+              <a className="button-secondary" href={`/?lead=${encodeURIComponent(other.lead_number)}`}>View matching record</a>
+              <a className="button-secondary" href={`/proposals?lead=${encodeURIComponent(other.lead_number)}`}>Check its proposal</a>
+            </div>
+          </div>)}
+        </div>}
+        <div className="drawer-tabs" role="tablist" aria-label="Profile views">
+          <button type="button" role="tab" aria-selected={tab === "research"} className={tab === "research" ? "active" : ""} onClick={() => setTab("research")}>Research & evidence</button>
+          <button type="button" role="tab" aria-selected={tab === "review"} className={tab === "review" ? "active" : ""} onClick={() => setTab("review")}>Review decision</button>
+          <button type="button" role="tab" aria-selected={tab === "contacts"} className={tab === "contacts" ? "active" : ""} onClick={() => setTab("contacts")}>Published contacts</button>
+        </div>
+        <div className="drawer-content">
+          {tab === "contacts" ? <section className="contact-enrich-panel">
+            <h3>Published business email addresses</h3>
+            <p>Scan the business website, Kontakt and Impressum pages. Results are tied to this exact prospect record, with the source page and review status. No mail is sent.</p>
+            <button className="button-secondary" type="button" onClick={() => void scanSelected()} disabled={contactLoading || !safeUrl(selected.website)}>{contactLoading ? "Checking public pages…" : "Find published emails"}</button>
+            {contactError && <p className="contact-enrich-error" role="alert">{contactError}</p>}
+            {publishedContacts.length ? publishedContacts.map((row, index) => <div className="contact-address-row" key={`${row.email}-${index}`}>
+              <strong>{row.email}</strong>
+              <small>{row.contact_type === "generic" ? "General business inbox" : "Named or departmental address"} · {row.status === "external_domain_review" ? "Different email domain; verify association" : row.status === "scraper_discovered" ? "Scraper-discovered email; confirm exact source and delivery" : "Found on public website; not delivery-verified"}</small>
+              {safeUrl(row.source_url) && <a href={safeUrl(row.source_url)} target="_blank" rel="noopener noreferrer">View published source ↗</a>}
+            </div>) : <p className="contact-enrich-summary">{contactsForSelected.length ? (contactsForSelected[0].status === "not_found" ? "No visible email found on scanned pages." : contactsForSelected[0].notes || "No published email found.") : "No email scan saved for this record yet."}</p>}
+            <p><strong>Outreach disabled:</strong> public contact information alone does not provide consent to receive marketing.</p>
+          </section> : tab === "research" ? <>
+            <h3>Verified company quotation</h3>
+            {selected.source_quote ? <blockquote>{selected.source_quote}</blockquote> : <p className="muted">No validated quotation stored in the review record.</p>}
+            {safeUrl(selected.source_url) && <a className="source-link" href={safeUrl(selected.source_url)} rel="noopener noreferrer" target="_blank">Open source ↗</a>}
+            <h3>Potential opportunity · hypothesis</h3><p>{selected.potential_opportunity || "Not yet assessed."}</p>
+            <h3>Discovery question</h3><p>{selected.discovery_question || "Research required."}</p>
+            <h3>AI suggestion · not approved</h3><div className="draft">{selected.review_status === "MANUAL_REVIEW" ? selected.proposal_draft || "No suggestion on record." : "Withheld pending evidence review."}</div>
+            {safeUrl(selected.website) && <a className="website-link" href={safeUrl(selected.website)} rel="noopener noreferrer" target="_blank">Visit company website ↗</a>}
+          </> : <><LeadReviewControls key={selected.lead_number} lead={selected}/><p className="disclaimer">Human review only. No email, call or social outreach is triggered.</p></>}
+        </div>
+      </aside>
+    </>}
+  </div>;
+}

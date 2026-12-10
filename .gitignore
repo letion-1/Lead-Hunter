@@ -1,0 +1,32 @@
+# Lead data (private business records; back up separately)
+lead_data/
+
+# Third-party scraper binaries and source (see README)
+*.exe
+google-maps-scraper*/
+google-maps-scraper*.zip
+
+# Secrets
+.env
+.env.*
+!.env.example
+config.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Backups and editor leftovers
+*.bak
+*_backup*/
+*.before-*
+.DS_Store
+Thumbs.db

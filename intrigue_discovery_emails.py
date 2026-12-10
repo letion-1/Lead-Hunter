@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Safely enrich a Discovery CSV after Google Maps business discovery completes.
+
+Reuses the existing, tested public-website contact scanner. This script only
+changes the one job's leads.csv and creates a job-local email_sources.csv.
+It NEVER modifies original data, imported leads, research, or contact records.
+"""
+from __future__ import annotations
+
+import csv
+import os
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from intrigue_email_enrichment import scan  # existing SSRF-safe scanner; website only
+
+
+def atomic_csv(file: Path, fields: list[str], rows: list[dict[str, str]]) -> None:
+    handle, temporary = tempfile.mkstemp(prefix="intrigue_discovery_", suffix=".tmp", dir=file.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(temporary, file)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("Usage: intrigue_discovery_emails.py <absolute-job-leads.csv>", file=sys.stderr)
+        return 2
+    file = Path(sys.argv[1]).resolve()
+    data_root = (ROOT / "lead_data" / "discovery_jobs").resolve()
+    # The local job folder is the only allowed target for this worker.
+    if not file.is_relative_to(data_root) or file.name != "leads.csv" or not file.is_file():
+        print("Only an existing lead_data/discovery_jobs/<id>/leads.csv can be enriched", file=sys.stderr)
+        return 2
+    with file.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        headings = list(reader.fieldnames or [])
+        leads = list(reader)
+    if not {"company", "website", "email", "emails", "email_status"}.issubset(headings):
+        print("Unexpected Discovery CSV headings; no changes made", file=sys.stderr)
+        return 2
+    if len(leads) > 30:
+        print("Job contains more than 30 selected businesses; no changes made", file=sys.stderr)
+        return 2
+    for col in ["email_source_url"]:
+        if col not in headings:
+            headings.append(col)
+
+    def work(index: int, item: dict[str, str]):
+        row = {"lead_number": f"discovery-{index}", "company": item.get("company", ""),
+               "website": item.get("website", "")}
+        try:
+            results, ok = scan(row)
+            return index, results, ok
+        except Exception as error:
+            return index, [], False
+
+    found = 0
+    detail_rows = []
+    # Low concurrency protects local RAM and keeps requests modest.
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        pending = [executor.submit(work, i, row) for i, row in enumerate(leads)]
+        for future in as_completed(pending):
+            i, results, ok = future.result()
+            lead = leads[i]
+            valid = [r for r in results if r.get("email")]
+            valid.sort(key=lambda r: (r.get("contact_type") != "generic",
+                                      r.get("status") != "published_unverified", r.get("email", "")))
+            if valid:
+                addresses = list(dict.fromkeys(r["email"].lower() for r in valid))
+                lead["email"] = addresses[0]
+                lead["emails"] = "; ".join(addresses)
+                lead["email_status"] = "found"
+                lead["email_source_url"] = valid[0].get("source_url", "")
+                found += 1
+            elif not lead.get("website", ""):
+                lead["email_status"] = "no_website"
+            else:
+                lead["email_status"] = "not_found" if ok else "scan_error"
+            detail_rows += [{"company": lead["company"], "website": lead.get("website", ""),
+                             "email": r.get("email", ""), "source_url": r.get("source_url", ""),
+                             "status": r.get("status", ""), "notes": r.get("notes", "")}
+                            for r in results]
+            print(f"[{i + 1}/{len(leads)}] {lead['company']}: {len(valid)} published email(s), {lead['email_status']}", flush=True)
+
+    atomic_csv(file, headings, leads)
+    atomic_csv(file.with_name("email_sources.csv"),
+               ["company", "website", "email", "source_url", "status", "notes"], detail_rows)
+    print(f"SUCCESS: {found}/{len(leads)} businesses with published emails; saved {file}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

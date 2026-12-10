@@ -15,7 +15,7 @@ type Job = {
   collectEmails?: boolean;
   emailFound?: number;
   // INTRIGUE_DISCOVERY_OSM_FALLBACK_V1
-  providerRequested?: "maps" | "osm" | "keyword";
+  providerRequested?: "maps" | "osm" | "keyword" | "x";
   provider?: "google_maps" | "openstreetmap" | "licensed_keyword";
   startedAt: string;
   found?: number;
@@ -40,6 +40,8 @@ export default function DiscoveryPage() {
   const [target, setTarget] = useState(20);
   // INTRIGUE_DISCOVERY_EMAIL_V1
   const [collectEmails, setCollectEmails] = useState(true);
+  // Where to look: business listings (Google Maps, OpenStreetMap) or public posts on X.
+  const [source, setSource] = useState<"listings" | "x">("listings");
   const [provider, setProvider] = useState<"maps" | "osm" | "keyword">("osm");
   const [job, setJob] = useState<Job | null>(null);
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -72,6 +74,19 @@ export default function DiscoveryPage() {
     setStarting(true);
     setRoutingNotice("Analyzing search and checking discovery provider...");
     try {
+      if (source === "x") {
+        setRoutingNotice("Searching public posts on X (read-only)");
+        const response = await fetch("/api/discovery", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Intrigue-Local": "1" },
+          body: JSON.stringify({ industry, city, country, target, collectEmails, provider: "x" }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not start the X search");
+        setJob(result.job);
+        setLeads([]);
+        return;
+      }
       // INTRIGUE_AUTO_QUERY_ROUTER_V11: AI interpretation (rules fallback when OpenRouter is unavailable).
       // Important: the UI must not bypass the provider planner for manual source choices.
       const planning = await fetch("/api/discovery/plan", {
@@ -131,9 +146,15 @@ export default function DiscoveryPage() {
             <label>City<input value={city} onChange={e => setCity(e.target.value)} required maxLength={70}/></label>
             <label>Country<input value={country} onChange={e => setCountry(e.target.value)} required maxLength={70}/></label>
             <label>Target leads<select value={target} onChange={e => setTarget(Number(e.target.value))}>{[10, 20, 30, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+            <label>Where to look<select value={source} onChange={e => setSource(e.target.value as "listings" | "x")}>
+              <option value="listings">Business listings (Google Maps)</option>
+              <option value="x">Posts on X about a need</option>
+            </select></label>
             <div className="discovery-source-choice">
-              <strong>Discovery source: AI-selected automatically</strong>
-              <small>Start discovery first interprets the industry and chooses a supported source. Broad categories use OSM; specialized niches require a licensed keyword provider. Unsupported searches stop without launching Google Maps or unrelated OSM jobs.</small>
+              <strong>{source === "x" ? "X search: read-only" : "Discovery source: chosen automatically"}</strong>
+              <small>{source === "x"
+                ? "Finds businesses whose public posts on X mention hiring, bookings, calls or a new website. Uses the official X API when X_BEARER_TOKEN is set (paid per post read, about $0.005 each), otherwise Brave search. Nothing is posted or sent."
+                : "Google Maps is searched for any industry in any city or country. Without the Maps scraper, common categories fall back to OpenStreetMap and niches need the licensed keyword provider."}</small>
             </div>
             <label className="discovery-email-choice">
               <input type="checkbox" checked={collectEmails} onChange={event => setCollectEmails(event.target.checked)} disabled={starting || job?.status === "running"} />
@@ -150,7 +171,7 @@ export default function DiscoveryPage() {
             <p><strong>Search:</strong> {job.industry} in {job.city}, {job.country}</p>
             <p><strong>Started:</strong> {new Date(job.startedAt).toLocaleString()}</p>
             <p><strong>Website emails:</strong> {job.collectEmails ? "Included in this search" : "Not scanned in this search"}</p>
-            <p><strong>Source:</strong> {job.provider === "licensed_keyword" ? "Licensed keyword candidates (manual review)" : job.provider === "openstreetmap" ? "OpenStreetMap (broad category match; ODbL)" : job.provider === "google_maps" ? "Google Maps" : job.providerRequested === "osm" ? "OpenStreetMap category search" : "Google Maps / pending"}</p>
+            <p><strong>Source:</strong> {job.provider === "licensed_keyword" ? "Licensed keyword candidates (manual review)" : job.provider === "openstreetmap" ? "OpenStreetMap (broad category match; ODbL)" : job.provider === "google_maps" ? "Google Maps" : job.provider === "x_api" ? "Posts on X (official API)" : job.provider === "x_brave" ? "Posts on X (Brave search; websites need checking)" : job.providerRequested === "osm" ? "OpenStreetMap category search" : "Google Maps / pending"}</p>
             {job.status === "completed" && job.message && <p className="discovery-note">{job.message}</p>}
             {job.status === "running" && <p className="discovery-wait">Scraper running. This can take several minutes. You can leave this page open.</p>}
             {job.status === "failed" && <p className="error">{job.message || "Run failed"}. See the job's scraper.log inside lead_data/discovery_jobs.</p>}

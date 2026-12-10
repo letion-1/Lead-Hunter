@@ -78,6 +78,15 @@ def rescore(number: str, conn) -> dict | None:
     return score
 
 
+def x_post_page(lead: dict) -> research_engine.Page | None:
+    """The public X post that made this business a lead, read as one more evidence page."""
+    text = (lead.get("source_quote") or "").strip()
+    url = (lead.get("discovery_source_url") or "").strip()
+    if not str(lead.get("data_source") or "").startswith("x_") or not text or not url.startswith("https://x.com/"):
+        return None
+    return research_engine.Page(url=url, kind="x_post", title="Post on X", text=text)
+
+
 def research(number: str, use_ai: bool, conn=None, fetcher=None, post=requests.post) -> dict:
     own = conn is None
     conn = conn or lead_db.connect()
@@ -90,6 +99,9 @@ def research(number: str, use_ai: bool, conn=None, fetcher=None, post=requests.p
             raise ValueError("OPENROUTER_API_KEY is not configured")
 
         site = research_engine.crawl(lead.get("website") or "", fetcher)
+        x_post = x_post_page(lead)
+        if x_post and site.pages:  # only alongside a readable website, so the status stays meaningful
+            site.pages.append(x_post)
         signals = research_engine.signals_by_id(research_engine.detect_signals(site))
         pages = [p.excerpt() for p in site.pages]
         opps = opportunity.match_services(lead, signals, site.status)

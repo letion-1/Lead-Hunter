@@ -18,8 +18,8 @@ type DiscoveryJob = {
   collectEmails?: boolean;
   emailFound?: number;
   // INTRIGUE_DISCOVERY_OSM_FALLBACK_V1
-  providerRequested?: "maps" | "osm" | "keyword";
-  provider?: "google_maps" | "openstreetmap" | "licensed_keyword";
+  providerRequested?: "maps" | "osm" | "keyword" | "x";
+  provider?: "google_maps" | "openstreetmap" | "licensed_keyword" | "x_api" | "x_brave";
   startedAt: string;
   finishedAt?: string;
   found?: number;
@@ -108,14 +108,16 @@ async function createExport(id: string, target: number, collectEmails: boolean):
       email_status: emails.length ? "found" : !cleanText(item.website) ? "no_website" : collectEmails ? "not_found" : "not_scanned",
       review_rating: cleanText(item.review_rating),
       review_count: cleanText(item.review_count),
-      google_maps: cleanText(item.link),
+      google_maps: String(item.data_source || "").startsWith("x_") ? "" : cleanText(item.link),
       source_id: cleanText(item.cid),
       data_source: cleanText(item.data_source) || "google_maps",
       source_url: cleanText(item.source_url) || cleanText(item.link),
-      status: item.data_source === "brave_keyword_licensed" ? "needs_manual_verification" : "discovered_not_contacted",
+      // X posts that made this business a lead (empty for other sources).
+      signal: cleanText(item.signal),
+      status: item.data_source === "brave_keyword_licensed" || item.data_source === "x_brave" ? "needs_manual_verification" : "discovered_not_contacted",
     });
   }
-  const headings = ["company", "category", "address", "website", "phone", "email", "emails", "email_status", "review_rating", "review_count", "google_maps", "source_id", "data_source", "source_url", "status"];
+  const headings = ["company", "category", "address", "website", "phone", "email", "emails", "email_status", "review_rating", "review_count", "google_maps", "source_id", "data_source", "source_url", "signal", "status"];
   // Keep the most established businesses (most reviews). Ones without a website stay in: they are web-development leads.
   const worth = (row: Record<string, string>) => (Number(row.review_count) || 0) + (row.website ? 5 : 0);
   const chosen = [...cleaned].sort((a, b) => worth(b) - worth(a)).slice(0, target);
@@ -169,7 +171,14 @@ export async function POST(request: Request) {
     const country = cleanText(input.country);
     const target = Number(input.target);
     const collectEmails = input.collectEmails !== false;
-    const providerRequested: "osm" | "maps" | "keyword" = input.provider === "keyword" ? "keyword" : input.provider === "osm" ? "osm" : "maps";
+    const providerRequested: "osm" | "maps" | "keyword" | "x" = input.provider === "keyword" ? "keyword"
+      : input.provider === "osm" ? "osm" : input.provider === "x" ? "x" : "maps";
+    // X: the paid official API when a bearer token is set, otherwise Brave search of public x.com posts.
+    const braveReady = Boolean(process.env.BRAVE_SEARCH_API_KEY && process.env.BRAVE_STORAGE_RIGHTS_CONFIRMED === "1");
+    const xMode: "api" | "brave" | null = process.env.X_BEARER_TOKEN ? "api" : braveReady ? "brave" : null;
+    if (providerRequested === "x" && !xMode) {
+      return Response.json({ error: "X search needs X_BEARER_TOKEN (official X API, paid per post read) or a Brave Search key with BRAVE_STORAGE_RIGHTS_CONFIRMED=1 in lead-hunter-dashboard/.env.local." }, { status: 400 });
+    }
     if (providerRequested === "keyword" && !(process.env.BRAVE_SEARCH_API_KEY && process.env.BRAVE_STORAGE_RIGHTS_CONFIRMED === "1")) {
       return Response.json({ error: "Licensed keyword provider unavailable. Configure a Brave API plan with storage rights before saving/exporting keyword results." }, { status: 400 });
     }
@@ -205,7 +214,7 @@ export async function POST(request: Request) {
       "--industry", industry, "--city", searchCity, "--country", country,
       "--target", String(target), "--lang", searchLanguage(country), "--output", rawFile];
     let settled = false;
-    let sourceUsed: "google_maps" | "openstreetmap" | "licensed_keyword" = "google_maps";
+    let sourceUsed: "google_maps" | "openstreetmap" | "licensed_keyword" | "x_api" | "x_brave" = "google_maps";
     let fallbackFailure = "";
 
     // Additional enrichment reads ONLY the selected job's exported leads.csv.
@@ -327,6 +336,41 @@ export async function POST(request: Request) {
       });
     };
 
+    // Read-only X search (x_leads.py). It never posts, replies or sends messages.
+    const launchX = (mode: "api" | "brave"): void => {
+      const python = path.join(root, ".venv", "Scripts", "python.exe");
+      const worker = path.join(root, "x_leads.py");
+      if (!existsSync(python) || !existsSync(worker)) {
+        fallbackFailure = "X search worker missing. Check the Python .venv and x_leads.py.";
+        void finish(); return;
+      }
+      const logFd = openSync(path.join(folder, "x.log"), "a");
+      const proc = spawn(python, [worker, "--mode", mode,
+        "--industry", industry, "--city", city, "--country", country,
+        "--target", String(target), "--output", rawFile], {
+        cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd],
+        env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+      });
+      closeSync(logFd);
+      let responded = false;
+      proc.once("error", error => {
+        if (responded) return; responded = true;
+        fallbackFailure = "X search process failed: " + error.message;
+        void finish();
+      });
+      proc.once("close", code => {
+        if (responded) return; responded = true;
+        if (code !== 0) {
+          fallbackFailure = "X search found nothing or failed. See this job's x.log.";
+          void finish(); return;
+        }
+        sourceUsed = mode === "api" ? "x_api" : "x_brave";
+        void finish(mode === "api"
+          ? "Businesses whose recent public posts on X mention a need (last 7 days, official X API)."
+          : "Businesses found through public X posts (Brave search). Their websites were looked up separately: check them before import.");
+      });
+    };
+
     // One bounded retry if Maps returns an empty file. Never delete previous jobs.
     const launch = (attempt: number): void => {
       if (!binary || !existsSync(mapsPython) || !existsSync(mapsWorker)) { launchOsm("maps_missing"); return; }
@@ -363,6 +407,7 @@ export async function POST(request: Request) {
     };
     if (providerRequested === "osm") launchOsm("");
     else if (providerRequested === "keyword") launchKeyword();
+    else if (providerRequested === "x") launchX(xMode!);
     else if (!binary) launchOsm("maps_missing");
     else launch(1);
     return Response.json({ job }, { status: 202 });

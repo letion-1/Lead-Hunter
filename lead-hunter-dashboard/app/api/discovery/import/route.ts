@@ -139,7 +139,7 @@ export async function POST(request: Request) {
         emails: item.emails || "",
         email_status: item.email_status || "not_scanned",
         source_url: "",
-        source_quote: "",
+        source_quote: item.signal || "",
         fit_hypothesis: "",
         confidence: "",
         potential_opportunity: "",

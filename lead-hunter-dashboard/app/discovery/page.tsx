@@ -82,11 +82,11 @@ export default function DiscoveryPage() {
       const planningResult = await planning.json();
       if (!planning.ok) throw new Error(planningResult.error || "Could not route this query.");
       const route = planningResult.plan as {
-        provider: "osm" | "keyword";
+        provider: "maps" | "osm" | "keyword";
         providerReady: boolean;
         source: "ai" | "rules_fallback";
       };
-      if (route.provider !== "osm" && route.provider !== "keyword") {
+      if (!["maps", "osm", "keyword"].includes(route.provider)) {
         throw new Error("The planner returned an unsupported provider. No search was launched.");
       }
       if (!route.providerReady) {
@@ -96,7 +96,7 @@ export default function DiscoveryPage() {
       setProvider(selectedProvider);
       setRoutingNotice(
         (route.source === "ai" ? "AI-routed" : "Rules-routed (AI unavailable)") +
-        ": " + (selectedProvider === "osm" ? "OpenStreetMap broad category" : "Licensed keyword search")
+        ": " + (selectedProvider === "maps" ? "Google Maps search" : selectedProvider === "osm" ? "OpenStreetMap broad category" : "Licensed keyword search")
       );
       const response = await fetch("/api/discovery", {
         method: "POST",
@@ -130,7 +130,7 @@ export default function DiscoveryPage() {
             <label>Industry or service<input value={industry} onChange={e => setIndustry(e.target.value)} required maxLength={70}/></label>
             <label>City<input value={city} onChange={e => setCity(e.target.value)} required maxLength={70}/></label>
             <label>Country<input value={country} onChange={e => setCountry(e.target.value)} required maxLength={70}/></label>
-            <label>Target leads<select value={target} onChange={e => setTarget(Number(e.target.value))}><option value={10}>10</option><option value={20}>20</option><option value={30}>30</option></select></label>
+            <label>Target leads<select value={target} onChange={e => setTarget(Number(e.target.value))}>{[10, 20, 30, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
             <div className="discovery-source-choice">
               <strong>Discovery source: AI-selected automatically</strong>
               <small>Start discovery first interprets the industry and chooses a supported source. Broad categories use OSM; specialized niches require a licensed keyword provider. Unsupported searches stop without launching Google Maps or unrelated OSM jobs.</small>

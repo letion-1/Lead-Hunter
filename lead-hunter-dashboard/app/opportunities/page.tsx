@@ -113,7 +113,7 @@ export default function OpportunitiesPage() {
         </div> : <div className="opp-run-controls">
           <label>Prospects
             <select value={batchSize} onChange={e => setBatchSize(Number(e.target.value))}>
-              {[5, 10, 20, 30].map(n => <option key={n} value={n}>{n}</option>)}
+              {[5, 10, 20, 30, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
           <label className="opp-check"><input type="checkbox" checked={useAi} disabled={!data?.aiConfigured} onChange={e => setUseAi(e.target.checked)}/> AI review</label>

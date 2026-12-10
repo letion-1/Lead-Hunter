@@ -5,6 +5,7 @@ import { parse } from "csv-parse/sync";
 import { getDb, insertImportedProspects } from "../../../lib/db";
 import { domainKey as domain, normalizeName as normalize, phoneKey } from "../../../lib/identity";
 import { isLocalRequest as localRequest } from "../../../lib/local-request";
+import { startResearch } from "../../../lib/research-runner";
 import { reconcileDiscoveryRows } from "../contact-reconcile"; // INTRIGUE_DISCOVERY_CONTACT_RECONCILE_V1
 
 type Row = Record<string, string>;
@@ -108,10 +109,10 @@ export async function POST(request: Request) {
   let input: { job_id?: string; keys?: unknown };
   try {
     const body = await request.text();
-    if (body.length > 5000) return Response.json({ error: "Request too large" }, { status: 413 });
+    if (body.length > 12000) return Response.json({ error: "Request too large" }, { status: 413 });
     input = JSON.parse(body) as typeof input;
     if (typeof input.job_id !== "string" || !Array.isArray(input.keys) ||
-      input.keys.length < 1 || input.keys.length > 30 ||
+      input.keys.length < 1 || input.keys.length > 100 ||
       input.keys.some(k => typeof k !== "string" || !/^[0-9a-f]{24}$/.test(k)) ||
       new Set(input.keys).size !== input.keys.length) {
       return Response.json({ error: "Invalid lead selection" }, { status: 400 });
@@ -161,10 +162,13 @@ export async function POST(request: Request) {
       }));
       // One transaction: either every selected lead is added or none is.
       insertImportedProspects(newRows);
-      return { status: 200, imported: newRows.length, totalImported: importedBefore + newRows.length };
+      // Feed the new businesses straight into website research and ranking (reads public pages only, sends nothing).
+      const research = await startResearch({ limit: newRows.length, ai: Boolean(process.env.OPENROUTER_API_KEY),
+        leads: newRows.map(row => row.lead_number) });
+      return { status: 200, imported: newRows.length, totalImported: importedBefore + newRows.length, research };
     })();
     if ("error" in result) return Response.json({ error: result.error }, { status: result.status });
-    return Response.json({ ok: true, imported: result.imported, totalImported: result.totalImported },
+    return Response.json({ ok: true, imported: result.imported, totalImported: result.totalImported, research: result.research },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Discovery import failed:", error);

@@ -1,7 +1,8 @@
 // INTRIGUE AI Search Router V1: planning only, no discovery or outreach on this endpoint.
 import { NextRequest } from "next/server";
+import { scraperPath } from "../../../lib/maps-scraper";
 
-type Provider = "osm" | "keyword";
+type Provider = "maps" | "osm" | "keyword";
 type Intent = "broad_category" | "specialized_niche";
 type Plan = {
   industry: string; city: string; country: string;
@@ -82,14 +83,19 @@ export async function POST(request: NextRequest) {
     const ai = await aiInterpret(industry, city, country);
     // For safety, category routing is never broadened by the model. AI may require a MORE specific keyword search.
     const specialized = seed.intent === "specialized_niche" || Boolean(ai?.specialized);
-    const provider: Provider = specialized ? "keyword" : "osm";
+    // Google Maps search handles any industry in any city or country at keyword level, so it comes first.
+    // Without the scraper, broad categories use OpenStreetMap and niches need the licensed keyword provider.
+    const mapsReady = Boolean(scraperPath());
+    const provider: Provider = mapsReady ? "maps" : specialized ? "keyword" : "osm";
     const plan: Plan = { ...seed, intent: specialized ? "specialized_niche" : "broad_category",
       provider, niche: specialized ? ai?.niche || industry : null,
-      providerReady: provider === "osm" || Boolean(process.env.BRAVE_SEARCH_API_KEY && process.env.BRAVE_STORAGE_RIGHTS_CONFIRMED === "1"),
+      providerReady: provider !== "keyword" || Boolean(process.env.BRAVE_SEARCH_API_KEY && process.env.BRAVE_STORAGE_RIGHTS_CONFIRMED === "1"),
       source: ai ? "ai" : "rules_fallback",
       searchPhrases: ai?.phrases.length ? ai.phrases : seed.searchPhrases,
-      reason: provider === "keyword" ? "A niche-specific keyword search preserves qualifications that OSM categories cannot check." : seed.reason,
-      warning: provider === "keyword"
+      reason: provider === "maps" ? "Google Maps search matches this exact search in this location, for any industry."
+        : provider === "keyword" ? "A niche-specific keyword search preserves qualifications that OSM categories cannot check." : seed.reason,
+      warning: provider === "maps" ? null
+        : provider === "keyword"
         ? "Keyword discovery requires an approved Brave Search plan with storage rights and BRAVE_STORAGE_RIGHTS_CONFIRMED=1. Candidates still need manual business verification."
         : "OSM category results are broad matches, not proof of niche fit. Public Overpass is for small local tests only.",
     };

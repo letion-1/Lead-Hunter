@@ -1,6 +1,6 @@
 # Lead Hunter
 
-Lead Hunter is INTRIGUE's local prospecting tool. It finds businesses (OpenStreetMap, Google Maps scraping, or Brave keyword search), researches their websites, has an LLM (via OpenRouter) draft a grounded review note, and puts every lead in a review queue for a person to approve before any contact. It runs on one Windows machine and keeps its data in CSV/JSON files under `lead_data/`.
+Lead Hunter is INTRIGUE's local prospecting tool. It finds businesses (OpenStreetMap, Google Maps scraping, or Brave keyword search), researches their websites, has an LLM (via OpenRouter) draft a grounded review note, and puts every lead in a review queue for a person to approve before any contact. It runs on one Windows machine and keeps its data in a SQLite database, `lead_data/lead_hunter.db`.
 
 ## Layout
 
@@ -11,7 +11,10 @@ Lead Hunter is INTRIGUE's local prospecting tool. It finds businesses (OpenStree
 | `lead_research_one.py` | Researches a single lead (called by the dashboard's Research page) |
 | `intrigue_osm_discovery.py` | OpenStreetMap discovery fallback (called by the dashboard) |
 | `intrigue_email_enrichment.py`, `intrigue_discovery_emails.py` | Website-only contact email scanning (called by the dashboard) |
-| `lead_data/` | All lead data. **Not in git.** |
+| `db/schema.sql` | SQLite schema, shared by the dashboard and the Python workers |
+| `lead_db.py` | Python access to the database (used by the workers) |
+| `lead_db_migrate.py` | Imports the legacy CSV/JSON files into the database; safe to re-run |
+| `lead_data/` | All lead data, including `lead_hunter.db`. **Not in git.** |
 
 The dashboard treats its parent folder as the project root: it reads `../lead_data`, runs `../.venv/Scripts/python.exe`, and runs `../google-maps-scraper-diagnostic.exe`. Keep this layout.
 
@@ -28,7 +31,12 @@ The dashboard treats its parent folder as the project root: it reads `../lead_da
    npm install
    ```
 3. Secrets: copy `lead-hunter-dashboard/.env.example` to `lead-hunter-dashboard/.env.local` and fill it in (see below).
-4. Data: restore `lead_data/` into the repo root from your backup. Without it the dashboard shows an empty or failed queue.
+4. Data: restore `lead_data/` into the repo root from your backup, then build the database from it:
+   ```powershell
+   .venv\Scripts\python lead_db_migrate.py --dry-run   # shows what would be imported
+   .venv\Scripts\python lead_db_migrate.py
+   ```
+   Run the import again whenever the batch pipeline rewrites `intrigue_review_queue.csv`. It refreshes pipeline fields but never overwrites reviews, proposals or approvals made in the dashboard, and backs up the existing database to `lead_data/db_backups/` first.
 5. Optional, for Google Maps discovery: get the scraper (below).
 
 ## Run
@@ -38,7 +46,22 @@ cd lead-hunter-dashboard
 npm run dev
 ```
 
-Open http://localhost:3000. The discovery and enrichment API routes only accept requests in development mode from localhost.
+Open http://localhost:3000. All API routes only accept same-origin requests from localhost in development mode, on any port.
+
+Node.js 22.13 or newer is required (the dashboard uses the built-in `node:sqlite`).
+
+## Tests
+
+```powershell
+.venv\Scripts\python -m unittest discover tests
+cd lead-hunter-dashboard; npm test
+```
+
+## Review and approval
+
+- **Review decision** (Prospects page): Pending, Shortlist, Needs research or Reject. Every change is kept in `review_events` and shown as a history.
+- **Outreach approval** (Proposal Studio): a shortlisted prospect's proposal can be approved for outreach. Approval is tied to the exact text: editing the proposal, changing the research evidence, or moving the prospect off the shortlist withdraws it. Every approve, revoke and withdrawal is logged in `approval_events`.
+- Lead Hunter cannot send anything. A future sender must call `isApprovedForOutreach()` immediately before sending.
 
 The batch pipeline can also be run by hand from the repo root, for example `.venv\Scripts\python lead_research.py`. Batch scripts that call OpenRouter need the env vars set in your shell.
 
@@ -46,6 +69,8 @@ The batch pipeline can also be run by hand from the repo root, for example `.ven
 
 | Name | Used by | Notes |
 | --- | --- | --- |
+| `LEAD_HUNTER_REVIEWER` | Review and approval history | Your name, recorded on decisions. Defaults to `local reviewer` |
+| `LEAD_HUNTER_DB` | Dashboard, workers | Optional path to a different database file (useful for testing) |
 | `OPENROUTER_API_KEY` | AI analyst, single-lead research, discovery planner | Required for AI steps |
 | `OPENROUTER_MODEL` | same | Defaults to `openai/gpt-4o-mini` in `lead_research_one.py` |
 | `BRAVE_SEARCH_API_KEY` | Keyword discovery for niche searches | Optional |
@@ -67,5 +92,6 @@ These are left as they are for now and noted for a later cleanup:
 - Windows only: the Python path is `.venv\Scripts\python.exe`.
 - The dashboard must be started from `lead-hunter-dashboard/`, because paths are built from `process.cwd()/..`.
 - The scraper binary name and location are fixed (`google-maps-scraper-diagnostic.exe` in the repo root).
-- Batch scripts read and write fixed file names in `lead_data/`.
-- Review decisions are stored in `lead_data/intrigue_review_decisions.json`; there is no database and no auth.
+- Batch scripts (`lead_discovery.py` … `lead_review_queue.py`) still write CSV files in `lead_data/`; run `lead_db_migrate.py` to load their output.
+- Website email scan results stay in `lead_data/intrigue_email_contacts.csv` for now.
+- There is no authentication. The reviewer name comes from `LEAD_HUNTER_REVIEWER`.

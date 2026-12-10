@@ -1,10 +1,10 @@
 """INTRIGUE Lead Hunter: one-lead, review-only research worker.
 
-Reads the original and imported CSVs; writes only research_results/<id>.json.
-Never sends messages or edits the lead database.
+Reads the prospect from the Lead Hunter database; stores the result in its
+research_results table (and, for reference, research_results/<id>.json).
+Never sends messages and never changes prospects, reviews or proposals.
 """
 import argparse
-import csv
 import hashlib
 import ipaddress
 import json
@@ -17,20 +17,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import lead_db
+
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "lead_data"
 RESULTS = DATA / "research_results"
 
 
 def get_lead(number):
-    for filename in ("intrigue_review_queue.csv", "intrigue_imported_leads.csv"):
-        file = DATA / filename
-        if file.exists():
-            with file.open("r", newline="", encoding="utf-8-sig") as stream:
-                for item in csv.DictReader(stream):
-                    if item.get("lead_number") == number:
-                        return item
-    return None
+    conn = lead_db.connect()
+    try:
+        return lead_db.get_prospect(conn, number)
+    finally:
+        conn.close()
 
 
 def validate_website(url):
@@ -136,6 +135,11 @@ def run(number, use_ai):
     result_id = hashlib.sha256(number.encode("utf-8")).hexdigest()[:24]
     target = RESULTS / (result_id + ".json")
     save_atomic(target, output)
+    conn = lead_db.connect()
+    try:
+        lead_db.upsert_research(conn, number, output)
+    finally:
+        conn.close()
     print(json.dumps({"ok": True, "lead_number": number, "ai_status": output["ai_status"], "pages_read": output["pages_read"]}))
 
 

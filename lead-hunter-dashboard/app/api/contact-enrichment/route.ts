@@ -3,27 +3,21 @@ import { readFile, stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { parse } from "csv-parse/sync";
-import { readLeads } from "../../proposal-store";
+import { getProspect, listProspects, rootDir } from "../../lib/db";
+import { isLocalRequest, isLocalWrite } from "../../lib/local-request";
 
 // This endpoint deliberately only works on the local development server.
 // No contact detail ever authorizes promotional outreach.
 const execFileAsync = promisify(execFile);
-const root = path.resolve(process.cwd(), "..");
+const root = rootDir;
 const csvPath = path.join(root, "lead_data", "intrigue_email_contacts.csv");
 const scriptPath = path.join(root, "intrigue_email_enrichment.py");
 const pythonPath = path.join(root, ".venv", "Scripts", "python.exe");
 let running = false;
 
-function localOnly(request: Request): boolean {
-  if (process.env.NODE_ENV !== "development") return false;
-  const host = request.headers.get("host") || "";
-  if (!/^(127\.0\.0\.1|localhost):3001$/.test(host)) return false;
-  const origin = request.headers.get("origin");
-  try { return !origin || new URL(origin).host === host; } catch { return false; }
-}
 
 export async function GET(request: Request) {
-  if (!localOnly(request)) return Response.json({ error: "Local development only" }, { status: 403 });
+  if (!isLocalRequest(request)) return Response.json({ error: "Local development only" }, { status: 403 });
   try {
     const raw = await readFile(csvPath, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return "";
@@ -32,9 +26,7 @@ export async function GET(request: Request) {
     // INTRIGUE_DISCOVERY_EMAIL_V1: add newly imported, scraper-discovered contacts
     // without overwriting the separate verified website-scan CSV.
     const contacts = (raw.trim() ? parse(raw, { columns: true, bom: true, skip_empty_lines: true }) : []) as Array<Record<string, string>>;
-    const importedText = await readFile(path.join(root, "lead_data", "intrigue_imported_leads.csv"), "utf8")
-      .catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return ""; throw error; });
-    const imported = (importedText.trim() ? parse(importedText, { columns: true, bom: true, skip_empty_lines: true }) : []) as Array<Record<string, string>>;
+    const imported = listProspects().filter(row => row.origin === "imported");
     const known = new Set(contacts.filter(row => row.email).map(row => row.lead_number + "|" + row.email.toLowerCase()));
     for (const row of imported) {
       if (!row.lead_number) continue;
@@ -58,7 +50,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!localOnly(request) || request.headers.get("x-intrigue-local") !== "1") {
+  if (!isLocalWrite(request)) {
     return Response.json({ error: "Local development only" }, { status: 403 });
   }
   let id: unknown;
@@ -71,8 +63,7 @@ export async function POST(request: Request) {
   if (typeof id !== "string" || !/^(?:\d{1,5}|imp-[a-f0-9]{24})$/.test(id)) {
     return Response.json({ error: "Invalid lead ID" }, { status: 400 });
   }
-  const leads = await readLeads();
-  if (!leads.some(lead => lead.lead_number === id)) return Response.json({ error: "Lead not found" }, { status: 404 });
+  if (!getProspect(id)) return Response.json({ error: "Lead not found" }, { status: 404 });
   if (running) return Response.json({ error: "Another email scan is in progress" }, { status: 409 });
   try {
     await stat(pythonPath);

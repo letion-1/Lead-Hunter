@@ -53,7 +53,7 @@ export default function ResearchPage() {
     setBusy(true); setError(""); setMessage("");
     try {
       const response = await fetch("/api/research", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json", "x-intrigue-local": "1" },
         body: JSON.stringify({ lead_number: leadId, ai }),
       });
       const json = await response.json();

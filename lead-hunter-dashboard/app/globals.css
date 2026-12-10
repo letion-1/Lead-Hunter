@@ -268,3 +268,14 @@ blockquote{margin:0;border-left:3px solid var(--gold);padding:17px 18px;backgrou
 .contact-enrich-summary { font-size: 12px; color: #59657a; margin-top: 8px; }
 .contact-enrich-error { color: #9b3333 !important; }
 
+
+/* Phase 2: review history and outreach approval */
+.review-history{margin-top:14px;border-top:1px solid #e6e9ee;padding-top:10px}
+.review-history h4{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#6b7684;margin:0 0 6px}
+.review-history ol,.approval-history{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:12px;color:#4a5563}
+.review-history li p{margin:2px 0 0;color:#6b7684}
+.approval-panel{margin-top:18px;padding:14px 16px;border:1px solid #e3d9bf;border-radius:12px;background:#fffcf4;display:grid;gap:10px}
+.approval-panel h3{margin:0;font-size:14px}
+.approval-panel small{color:#8591a0;font-size:11px}
+.approval-state{margin:0;font-size:13px;color:#5b6573}
+.approval-ok{color:#357453;font-weight:600}

@@ -15,13 +15,16 @@ const labels: Record<string, string> = {
   NEEDS_RESEARCH: "Research requested",
   REJECTED: "Rejected",
   DRAFT: "Internal draft",
+  APPROVED: "Approved for outreach",
+  INVALIDATED: "Approval voided by edit",
+  REVOKED: "Approval revoked",
 };
 export function statusLabel(status: string | null | undefined): string {
   if (!status) return "Not started";
   return labels[status] || status.replace(/[_-]+/g, " ").replace(/^./, s => s.toUpperCase());
 }
 export function statusTone(status: string | null | undefined): "success" | "warning" | "neutral" {
-  if (["DRAFT", "SHORTLIST"].includes(status || "")) return "success";
+  if (["DRAFT", "SHORTLIST", "APPROVED"].includes(status || "")) return "success";
   if (["source_quote_unverified", "CHECK_POSSIBLE_DUPLICATE", "VERIFY_EVIDENCE", "ai_review_required", "MANUAL_REVIEW"].includes(status || "")) return "warning";
   return "neutral";
 }

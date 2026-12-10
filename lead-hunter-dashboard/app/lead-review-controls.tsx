@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Lead } from "./lead-dashboard";
 
@@ -9,6 +9,15 @@ type Decision =
   | "SHORTLIST"
   | "NEEDS_RESEARCH"
   | "REJECTED";
+
+type HistoryEvent = { id: number; decision: Decision; notes: string; reviewer: string; source: string; created_at: string };
+
+const decisionLabels: Record<Decision, string> = {
+  PENDING: "Pending",
+  SHORTLIST: "Shortlisted",
+  NEEDS_RESEARCH: "Needs more research",
+  REJECTED: "Rejected",
+};
 
 const decisions: Decision[] = [
   "PENDING",
@@ -38,6 +47,16 @@ export default function LeadReviewControls({
   );
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [history, setHistory] = useState<HistoryEvent[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/leads/review?lead=${encodeURIComponent(lead.lead_number)}`, { cache: "no-store" })
+      .then(response => response.ok ? response.json() : { history: [] })
+      .then((json: { history?: HistoryEvent[] }) => { if (active) setHistory(json.history || []); })
+      .catch(() => { if (active) setHistory([]); });
+    return () => { active = false; };
+  }, [lead.lead_number]);
 
   async function saveReview(
     event: React.FormEvent<HTMLFormElement>
@@ -49,7 +68,7 @@ export default function LeadReviewControls({
     try {
       const response = await fetch("/api/leads/review", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-intrigue-local": "1" },
         body: JSON.stringify({
           lead_number: lead.lead_number,
           company: lead.company,
@@ -66,7 +85,8 @@ export default function LeadReviewControls({
         );
       }
 
-      setMessage("Saved locally.");
+      setHistory(result.history || []);
+      setMessage("Saved to the Lead Hunter database.");
       router.refresh();
     } catch (error) {
       setMessage(
@@ -136,8 +156,25 @@ export default function LeadReviewControls({
 
       <p className="review-safety">
         Shortlisting does not authorize emails, calls,
-        or automated outreach.
+        or automated outreach. Outreach needs a separate
+        approval of the exact proposal in Proposal Studio.
+        Moving a prospect off the shortlist withdraws that approval.
       </p>
+
+      {history.length > 0 && (
+        <div className="review-history">
+          <h4>Decision history</h4>
+          <ol>
+            {history.slice(0, 10).map(event => (
+              <li key={event.id}>
+                <strong>{decisionLabels[event.decision] || event.decision}</strong>
+                <span> · {new Date(event.created_at).toLocaleString()} · {event.reviewer}{event.source === "legacy_import" ? " (imported)" : ""}</span>
+                {event.notes && <p>{event.notes}</p>}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
     </form>
   );
 }

@@ -1,40 +1,41 @@
-import { allProposals, allResearchData, listProspects, reviewerName } from "../../lib/db";
+// Outreach drafts: list, create from evidence, regenerate, and save edits. Nothing is ever sent here.
+import { allProposals, listProspects, reviewerName } from "../../lib/db";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
+import { isServiceId, polishOutreach } from "../../lib/outreach";
 import {
-  approvalBlocker, contentHash, createDraft, evidenceHash, isApprovedForOutreach, isLanguage, isOfferId,
-  priceString, saveDraftEdits, verifiedEvidence, type Proposal, type Research,
+  approvalBlocker, contentHash, evidenceCurrent, isApprovedForOutreach, isLanguage, isOfferId, outreachEvidence,
+  prepareDraft, priceString, saveDraftEdits, saveNewDraft, type Proposal,
 } from "../../proposal-store";
 
 export async function GET(request: Request) {
   if (!isLocalRequest(request)) return localOnly();
   try {
-    const research = allResearchData<Research>();
     const drafts = allProposals() as Record<string, Proposal>;
-    const records = listProspects().map(lead => {
-      const found = research[lead.lead_number] || null;
+    const records = listProspects().filter(lead => lead.human_decision !== "REJECTED").map(lead => {
+      const evidence = outreachEvidence(lead.lead_number);
       const draft = drafts[lead.lead_number] || null;
-      const eligible = verifiedEvidence(found);
       return {
         lead_number: lead.lead_number,
         company: lead.company,
         website: lead.website || "",
+        email: lead.email || "",
         human_decision: lead.human_decision,
-        ai_status: found?.ai_status || lead.ai_status || "not_analyzed",
-        source_url: eligible ? found?.source_url || "" : "",
-        source_quote: eligible ? found?.source_quote || "" : "",
-        potential_opportunity: eligible ? found?.potential_opportunity || "" : "",
-        eligible,
+        eligible: evidence.length > 0,
+        // Services that verified evidence supports, best first; the first one is the suggestion.
+        services: [...new Set(evidence.map(e => e.service))],
+        evidence: evidence[0] || null,
         draft,
         content_hash: draft ? contentHash(draft) : "",
-        approved: isApprovedForOutreach(draft, found),
+        approved: isApprovedForOutreach(draft),
         approval_blocker: draft ? approvalBlocker(lead.lead_number) : null,
-        stale: Boolean(draft && (!eligible || !found || draft.evidence_hash !== evidenceHash(found))),
+        stale: Boolean(draft && !evidenceCurrent(draft)),
       };
     });
-    return Response.json({ records }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ records, aiConfigured: Boolean(process.env.OPENROUTER_API_KEY) },
+      { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    console.error("Proposal listing failed", error);
-    return Response.json({ error: "Could not load proposal data" }, { status: 500 });
+    console.error("Draft listing failed", error);
+    return Response.json({ error: "Could not load outreach drafts" }, { status: 500 });
   }
 }
 
@@ -50,21 +51,37 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid lead selection" }, { status: 400 });
   }
   const action = body.action;
-  if (action !== "create" && action !== "save") return Response.json({ error: "Invalid action" }, { status: 400 });
+  if (action !== "create" && action !== "regenerate" && action !== "save") {
+    return Response.json({ error: "Invalid action" }, { status: 400 });
+  }
 
   try {
     let outcome;
-    if (action === "create") {
-      if (!isOfferId(body.service_id) || !isLanguage(body.language)) {
+    if (action === "create" || action === "regenerate") {
+      if ((body.service_id !== undefined && !isServiceId(body.service_id)) ||
+        (body.language !== undefined && !isLanguage(body.language))) {
         return Response.json({ error: "Choose a valid service and language" }, { status: 400 });
       }
-      outcome = createDraft(leadNumber, body.service_id, body.language);
+      const prepared = prepareDraft(leadNumber, body.service_id as never, body.language as never);
+      if ("error" in prepared) return Response.json({ error: prepared.error }, { status: prepared.code });
+      let draft = prepared.draft;
+      let polished = false;
+      const key = process.env.OPENROUTER_API_KEY;
+      if (body.ai === true) {
+        if (!key) return Response.json({ error: "AI wording needs OPENROUTER_API_KEY in lead-hunter-dashboard/.env.local." }, { status: 409 });
+        ({ draft, polished } = await polishOutreach(draft, prepared.language, key,
+          process.env.OPENROUTER_MODEL || "openai/gpt-4o-mini"));
+      }
+      outcome = saveNewDraft(leadNumber, prepared.service, prepared.language, draft, action === "regenerate");
+      if (!("error" in outcome)) {
+        return Response.json({ ok: true, proposal: outcome.proposal, polished }, { headers: { "Cache-Control": "no-store" } });
+      }
     } else {
       if (typeof body.title !== "string" || body.title.trim().length < 3 || body.title.length > 200 ||
         typeof body.text !== "string" || body.text.trim().length < 20 || body.text.length > MAX_BODY ||
         typeof body.reviewer_notes !== "string" || body.reviewer_notes.length > 2000 ||
         typeof body.price_eur !== "string" || !isOfferId(body.service_id) || !isLanguage(body.language)) {
-        return Response.json({ error: "Invalid proposal fields or length" }, { status: 400 });
+        return Response.json({ error: "Invalid draft fields or length" }, { status: 400 });
       }
       let amount = "";
       try { amount = priceString(body.price_eur.trim()); }
@@ -77,7 +94,7 @@ export async function POST(request: Request) {
     if ("error" in outcome) return Response.json({ error: outcome.error }, { status: outcome.code });
     return Response.json({ ok: true, proposal: outcome.proposal }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    console.error("Proposal save failed", error);
-    return Response.json({ error: "Could not save proposal" }, { status: 500 });
+    console.error("Draft save failed", error);
+    return Response.json({ error: "Could not save the draft" }, { status: 500 });
   }
 }

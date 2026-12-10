@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
 import {
-  addApprovalEvent, getProposal, getProspect, getResearchData, getReview, tx, now, writeProposal,
+  addApprovalEvent, getProposal, getProspect, getResearchData, getReview, opportunitiesFor, tx, now, writeProposal,
   type Lead, type ProposalRow,
 } from "./lib/db";
+import {
+  composeOutreach, currentEvidenceKeys, defaultLanguage, draftingEvidence, isServiceId, type Draft,
+  type Evidence, type ServiceId,
+} from "./lib/outreach";
 
 export type { Lead } from "./lib/db";
 export type EvidencePage = { url: string; excerpt: string };
@@ -18,15 +22,22 @@ export type Research = {
   discovery_question?: string;
 };
 export type Language = "en" | "de";
-export type OfferId = "receptionist" | "quotation" | "crm" | "platform" | "custom";
+/** Phase 4 outreach drafts use the five services; older internal proposals used the legacy ids. */
+export type LegacyOfferId = "receptionist" | "quotation" | "crm" | "platform" | "custom";
+export type OfferId = ServiceId | LegacyOfferId;
 export type Proposal = ProposalRow & { service_id: OfferId; language: Language };
 
-export const offers: Record<OfferId, { en: string; de: string; suggested: string }> = {
-  receptionist: { en: "AI Receptionist & Appointment Intake", de: "KI-Telefonassistenz und Terminaufnahme", suggested: "1500" },
-  quotation: { en: "Enquiry & Quotation Automation", de: "Automatisierte Anfrage- und Angebotserfassung", suggested: "1500" },
-  crm: { en: "CRM & Customer Follow-up Workflow", de: "CRM- und Nachfassprozess", suggested: "1500" },
-  platform: { en: "Integrated Operations Platform", de: "Integrierte Betriebsplattform", suggested: "4500" },
-  custom: { en: "Custom Multi-system Solution", de: "Individuelle Systemintegration", suggested: "9000" },
+export const offers: Record<OfferId, { en: string; de: string; legacy?: true }> = {
+  ai_receptionist: { en: "AI Receptionist", de: "KI-Telefonassistenz" },
+  ai_automation: { en: "AI Workflow Automation", de: "KI-Prozessautomatisierung" },
+  ai_video_marketing: { en: "AI Video Marketing", de: "KI-Videomarketing" },
+  web_development: { en: "Website Development", de: "Webentwicklung" },
+  custom_app: { en: "Custom App", de: "Individuelle Software" },
+  receptionist: { en: "AI Receptionist & Appointment Intake (older proposal)", de: "KI-Telefonassistenz", legacy: true },
+  quotation: { en: "Enquiry & Quotation Automation (older proposal)", de: "Anfrage- und Angebotserfassung", legacy: true },
+  crm: { en: "CRM & Customer Follow-up Workflow (older proposal)", de: "CRM- und Nachfassprozess", legacy: true },
+  platform: { en: "Integrated Operations Platform (older proposal)", de: "Integrierte Betriebsplattform", legacy: true },
+  custom: { en: "Custom Multi-system Solution (older proposal)", de: "Individuelle Systemintegration", legacy: true },
 };
 
 export function isOfferId(value: unknown): value is OfferId {
@@ -41,7 +52,11 @@ export function readResearch(number: string): Research | null {
 export function readDraft(number: string): Proposal | null {
   return getProposal(number) as Proposal | null;
 }
+
+// ------------------------------------------------------------ evidence
 const compact = (value: string) => value.replace(/\s+/g, " ").trim().toLocaleLowerCase();
+
+/** Older (Phase 2) evidence: one AI quotation, verified on a stored page. */
 export function verifiedEvidence(research: Research | null): boolean {
   if (!research || research.ai_status !== "ai_review_required") return false;
   const url = research.source_url || "";
@@ -56,83 +71,34 @@ export function evidenceHash(research: Research): string {
     research.source_url || "", research.source_quote || "", research.updated_at || "",
   ])).digest("hex");
 }
+
+/** Evidence a new outreach draft can open with, best opportunity first. */
+export function outreachEvidence(leadNumber: string, service?: ServiceId): Evidence[] {
+  const lead = getProspect(leadNumber);
+  return lead ? draftingEvidence(lead, readResearch(leadNumber), opportunitiesFor(leadNumber), service) : [];
+}
+
+/** True while the evidence the draft was written from is still found in the latest research. */
+export function evidenceCurrent(proposal: Proposal | null): boolean {
+  if (!proposal) return false;
+  const research = readResearch(proposal.lead_number);
+  if (!isServiceId(proposal.service_id)) {
+    return Boolean(research && verifiedEvidence(research) && proposal.evidence_hash === evidenceHash(research));
+  }
+  const lead = getProspect(proposal.lead_number);
+  return Boolean(lead && currentEvidenceKeys(lead, research, opportunitiesFor(proposal.lead_number)).has(proposal.evidence_hash));
+}
+
 export function priceString(value: string): string {
   if (value === "") return "";
   if (!/^(0|[1-9]\d{0,6})(?:\.\d{1,2})?$/.test(value)) throw new Error("Enter a valid EUR amount (up to 9999999.99), or leave it blank.");
   return value;
 }
 
-export function createProposal(lead: Lead, research: Research, offerId: OfferId, language: Language): Proposal {
-  if (!verifiedEvidence(research)) throw new Error("A verified research quotation is required before creating a proposal.");
-  const company = (lead.company || "Unnamed business").trim();
-  const quote = research.source_quote || "";
-  const url = research.source_url || "";
-  const opportunity = (research.potential_opportunity || "Potential improvements to customer enquiry handling should be explored.").trim();
-  const question = (research.discovery_question || "How is this process managed today, and what is the largest bottleneck?").trim();
-  const name = offers[offerId][language];
-  const price = offers[offerId].suggested;
-  const title = language === "de" ? `Unverbindlicher Projektentwurf für ${company}` : `Exploratory proposal for ${company}`;
-  const body = language === "de" ? [
-    `INTRIGUE STUDIOS | INTERNE ENTWURFSFASSUNG`,
-    `Für: ${company}`,
-    "",
-    "ÖFFENTLICHER QUELLENBELEG (kein Nachweis für einen internen Engpass)",
-    `Website: ${url}`,
-    `Wörtlicher Auszug: „${quote}“`,
-    "",
-    "ZU PRÜFENDE HYPOTHESE",
-    opportunity,
-    "Diese Möglichkeit ist nicht als bestehendes Problem des Unternehmens bestätigt.",
-    "",
-    "VORGESCHLAGENER LÖSUNGSANSATZ",
-    `${name}. Der konkrete Nutzen und die technische Umsetzbarkeit müssen gemeinsam geprüft werden.`,
-    "",
-    "MÖGLICHER ABLAUF",
-    "1. Bestehende Abläufe, Tools und Zuständigkeiten gemeinsam erfassen.",
-    "2. Umfang, Datenzugriffe, Datenschutz und Erfolgskriterien abstimmen.",
-    "3. Erst nach Freigabe einen begrenzten Prototyp vereinbaren.",
-    "",
-    "OFFENE FRAGE",
-    question,
-    "",
-    "UNVERBINDLICHE BUDGETORIENTIERUNG: Siehe editierbares EUR-Budgetfeld im Proposal Studio (kein verbindliches Angebot; Steuern, laufende Kosten und Umfang noch zu klären).",
-    "Keine Kontaktaufnahme oder Versendung freigegeben.",
-  ].join("\n") : [
-    "INTRIGUE STUDIOS | INTERNAL DRAFT ONLY",
-    `Prepared for: ${company}`,
-    "",
-    "PUBLIC WEBSITE EVIDENCE (not proof of an internal problem)",
-    `Source: ${url}`,
-    `Exact excerpt: “${quote}”`,
-    "",
-    "HYPOTHESIS TO VALIDATE",
-    opportunity,
-    "We have not confirmed this is an actual operational problem or a purchasing priority.",
-    "",
-    "POTENTIAL SERVICE TO DISCUSS",
-    `${name}. We would first confirm whether it adds value to the existing workflow.`,
-    "",
-    "DRAFT SCOPE FOR DISCUSSION",
-    "1. Map the existing enquiry process, systems, and responsibilities.",
-    "2. Agree on scope, data access, privacy and success criteria.",
-    "3. Propose a limited prototype only after requirements are validated.",
-    "",
-    "DISCOVERY QUESTION",
-    question,
-    "",
-    "INDICATIVE BUDGET: See the editable EUR budget field in Proposal Studio (not a binding quote; taxes, ongoing fees and scope to be confirmed).",
-    "Not approved for outreach or delivery.",
-  ].join("\n");
-  const stamp = new Date().toISOString();
-  return {
-    lead_number: lead.lead_number, company, status: "DRAFT", service_id: offerId, language,
-    price_eur: price, title, body, reviewer_notes: "",
-    source_url: url, source_quote: quote, evidence_hash: evidenceHash(research),
-    approved_hash: "", approved_by: "", approved_at: "",
-    created_at: stamp, updated_at: stamp,
-  };
+/** Who signs outreach drafts. */
+export function senderName(): string {
+  return (process.env.OUTREACH_SENDER_NAME || "").trim().slice(0, 80);
 }
-
 
 // ------------------------------------------------------------ draft workflow
 // Every function below re-reads the current state inside one transaction, so a
@@ -148,26 +114,59 @@ export function contentHash(p: Pick<Proposal, "title" | "body" | "price_eur" | "
   ])).digest("hex");
 }
 
-/** True only when a human approved this exact content and nothing has changed since. */
-export function isApprovedForOutreach(proposal: Proposal | null, research: Research | null): boolean {
+/**
+ * True only when a human approved this exact content and its evidence still holds.
+ * A future sender must call this immediately before sending.
+ */
+export function isApprovedForOutreach(proposal: Proposal | null): boolean {
   return Boolean(proposal && proposal.status === "APPROVED" && proposal.approved_hash &&
-    proposal.approved_hash === contentHash(proposal) &&
-    verifiedEvidence(research) && research && proposal.evidence_hash === evidenceHash(research));
+    proposal.approved_hash === contentHash(proposal) && evidenceCurrent(proposal));
 }
 
-export function createDraft(leadNumber: string, offerId: OfferId, language: Language): Outcome {
+export type Prepared = { code: 200; lead: Lead; service: ServiceId; language: Language; draft: Draft } |
+  { code: number; error: string };
+
+/** Compose a rules-based draft from the best verified evidence (nothing is saved yet). */
+export function prepareDraft(leadNumber: string, service?: ServiceId, language?: Language): Prepared {
+  const lead = getProspect(leadNumber);
+  if (!lead) return { code: 404, error: "Lead not found" };
+  if (lead.human_decision === "REJECTED") return { code: 409, error: "This prospect was rejected in review." };
+  const evidence = outreachEvidence(leadNumber, service)[0];
+  if (!evidence) {
+    return { code: 409, error: service
+      ? "No verified evidence supports this service yet. Pick another service or research the prospect again."
+      : "Research this prospect first: a draft needs verified evidence from its website, listing or X post." };
+  }
+  const lang = language || defaultLanguage(lead);
+  return { code: 200, lead, service: evidence.service, language: lang, draft: composeOutreach(lead, evidence, lang, senderName()) };
+}
+
+/** Save a new draft. `replace` overwrites an unapproved draft (for example after choosing another service). */
+export function saveNewDraft(leadNumber: string, service: ServiceId, language: Language, draft: Draft,
+  replace = false): Outcome {
   return tx(db => {
     const lead = getProspect(leadNumber);
     if (!lead) return fail(404, "Lead not found");
-    const research = readResearch(leadNumber);
-    if (!research || !verifiedEvidence(research)) {
-      return fail(409, "Research needs a verified source quotation before a proposal can be drafted.");
-    }
-    if (getProposal(leadNumber)) return fail(409, "A draft already exists for this business. Edit it instead of overwriting it.");
-    const proposal = createProposal(lead, research, offerId, language);
+    const prior = readDraft(leadNumber);
+    if (prior && !replace) return fail(409, "A draft already exists for this business. Edit it instead of overwriting it.");
+    if (prior?.status === "APPROVED") return fail(409, "Withdraw the approval before replacing an approved draft.");
+    const stamp = now();
+    const proposal: Proposal = {
+      lead_number: leadNumber, company: (lead.company || "").trim(), status: "DRAFT", service_id: service, language,
+      price_eur: "", title: draft.title, body: draft.body, reviewer_notes: prior?.reviewer_notes || "",
+      source_url: draft.source_url, source_quote: draft.source_quote, evidence_hash: draft.evidence_hash,
+      approved_hash: "", approved_by: "", approved_at: "", created_at: prior?.created_at || stamp, updated_at: stamp,
+    };
     writeProposal(db, proposal);
     return { code: 200, proposal };
   });
+}
+
+/** Compose and save a rules-based draft in one step. */
+export function createDraft(leadNumber: string, service?: ServiceId, language?: Language, replace = false): Outcome {
+  const prepared = prepareDraft(leadNumber, service, language);
+  if ("error" in prepared) return prepared;
+  return saveNewDraft(leadNumber, prepared.service, prepared.language, prepared.draft, replace);
 }
 
 export type DraftEdits = Pick<Proposal, "title" | "body" | "reviewer_notes" | "price_eur" | "service_id" | "language">;
@@ -176,9 +175,8 @@ export function saveDraftEdits(leadNumber: string, edits: DraftEdits, actor: str
   return tx(db => {
     const prior = readDraft(leadNumber);
     if (!prior) return fail(404, "Create a draft before saving edits.");
-    const research = readResearch(leadNumber);
-    if (!research || !verifiedEvidence(research) || prior.evidence_hash !== evidenceHash(research)) {
-      return fail(409, "Research has changed since this draft was created. Preserve the draft and review the new evidence before updating.");
+    if (!evidenceCurrent(prior)) {
+      return fail(409, "The evidence behind this draft is no longer found in the latest research. Create a new draft from the current evidence.");
     }
     const stamp = now();
     const next: Proposal = { ...prior, ...edits, updated_at: stamp };
@@ -187,7 +185,7 @@ export function saveDraftEdits(leadNumber: string, edits: DraftEdits, actor: str
       next.approved_hash = ""; next.approved_by = ""; next.approved_at = "";
       addApprovalEvent(db, {
         lead_number: leadNumber, action: "INVALIDATED", actor,
-        reason: "Proposal edited after approval", content_hash: contentHash(next), created_at: stamp,
+        reason: "Draft edited after approval", content_hash: contentHash(next), created_at: stamp,
       });
     }
     writeProposal(db, next);
@@ -198,13 +196,10 @@ export function saveDraftEdits(leadNumber: string, edits: DraftEdits, actor: str
 /** Why a draft cannot be approved yet, or null when it can. */
 export function approvalBlocker(leadNumber: string): string | null {
   const proposal = readDraft(leadNumber);
-  if (!proposal) return "Create and review a proposal draft first.";
-  if (proposal.status === "APPROVED") return "This proposal is already approved.";
+  if (!proposal) return "Create and review a draft first.";
+  if (proposal.status === "APPROVED") return "This draft is already approved.";
   if (getReview(leadNumber)?.decision !== "SHORTLIST") return "Shortlist the prospect in the review queue before approving outreach.";
-  const research = readResearch(leadNumber);
-  if (!research || !verifiedEvidence(research) || proposal.evidence_hash !== evidenceHash(research)) {
-    return "The research evidence changed or is unverified. Reconcile it before approving.";
-  }
+  if (!evidenceCurrent(proposal)) return "The evidence behind this draft changed or is no longer found. Create a new draft before approving.";
   return null;
 }
 
@@ -214,7 +209,7 @@ export function approveDraft(leadNumber: string, expectedHash: string, actor: st
     if (blocker) return fail(409, blocker);
     const proposal = readDraft(leadNumber) as Proposal;
     const hash = contentHash(proposal);
-    if (hash !== expectedHash) return fail(409, "The proposal changed since you opened it. Reload and review it again.");
+    if (hash !== expectedHash) return fail(409, "The draft changed since you opened it. Reload and review it again.");
     const stamp = now();
     const next: Proposal = { ...proposal, status: "APPROVED", approved_hash: hash, approved_by: actor, approved_at: stamp };
     writeProposal(db, next);
@@ -226,8 +221,8 @@ export function approveDraft(leadNumber: string, expectedHash: string, actor: st
 export function revokeApproval(leadNumber: string, actor: string, reason: string): Outcome {
   return tx(db => {
     const proposal = readDraft(leadNumber);
-    if (!proposal) return fail(404, "No proposal for this prospect.");
-    if (proposal.status !== "APPROVED") return fail(409, "This proposal is not approved.");
+    if (!proposal) return fail(404, "No draft for this prospect.");
+    if (proposal.status !== "APPROVED") return fail(409, "This draft is not approved.");
     const stamp = now();
     const next: Proposal = { ...proposal, status: "DRAFT", approved_hash: "", approved_by: "", approved_at: "" };
     writeProposal(db, next);

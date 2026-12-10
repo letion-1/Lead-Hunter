@@ -32,7 +32,7 @@ const navigation: { section: string; items: { href: string; label: string; icon:
     { href: "/discovery", label: "Discover", icon: "discover", hint: "Find businesses" },
     { href: "/discovery/import", label: "Import leads", icon: "import", hint: "Validate and add" },
     { href: "/research", label: "AI Research", icon: "research", hint: "Gather evidence" },
-    { href: "/proposals", label: "Proposals", icon: "proposals", hint: "Create internal drafts" },
+    { href: "/proposals", label: "Outreach", icon: "proposals", hint: "Write and approve first emails" },
   ] },
 ];
 

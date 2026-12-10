@@ -143,6 +143,19 @@ Every platform stays off until its keys are in `.env.local`. You sign in on the 
 | Instagram | Instagram professional account linked to that Page; the token also needs `instagram_content_publish`. Videos upload directly. Images must be at a public https address, under `SOCIAL_PUBLIC_BASE_URL` (the files in `lead_data/social/`) | `INSTAGRAM_USER_ID`, optional `SOCIAL_PUBLIC_BASE_URL` |
 | TikTok | Developer app with Login Kit (desktop) and Content Posting API (Direct Post), redirect URL as above. Until TikTok audits the app, posts are private | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` |
 
+## Analytics
+
+The **Analytics** page only reads data; it never sends or changes anything. It shows:
+
+- **Funnel:** found, researched, shortlisted, drafted, approved, emailed, replied, interested.
+- **Reply rates by group:** service offered, type of business, place, lead score, strongest evidence, language and lead source. Small groups are pulled towards the average, so two replies out of two do not read as 100%. The tables download as CSV.
+- **Lessons:** a group becomes a lesson only when it has at least `ANALYTICS_MIN_SAMPLE` emailed leads (default 10) and its 90% range is clearly above or below the average.
+- **Contact next:** researched prospects you have not emailed, ranked by how similar leads have answered. Rejected and do-not-contact leads are left out. With too little data this is the normal score order.
+- **Timing:** which email in the sequence got the reply, the typical time to a reply, sends by weekday and by week.
+- **Social:** drafts, approvals, publishes and failures per platform. Views and likes would need each platform's analytics access, which is not connected.
+
+Numbers use live sends once there is one, and test sends until then. Opt-outs, bounces and auto-replies are not counted as replies.
+
 ## Review and approval
 
 - **Review decision** (Prospects page): Pending, Shortlist, Needs research or Reject. Every change is kept in `review_events` and shown as a history.
@@ -162,7 +175,7 @@ Each phase ships as its own pull request. Nothing is ever sent or posted without
 5. Outlook sending (approved drafts only) and Google Sheets sync (done)
 6. Follow-ups and response tracking (done)
 7. Social media content and publishing for INTRIGUE Studios: create the content (post copy and images per platform, and short videos built with MoneyPrinterV2's Shorts pipeline: script, voice-over, stock footage, subtitles), then schedule it on YouTube, X, LinkedIn, Instagram, Facebook and TikTok through each platform's official API, with approval before every post (done; posts are published when you click Publish, no scheduler yet)
-8. Analytics and conversion learning
+8. Analytics and conversion learning (done)
 9. SaaS-ready (accounts, hosting, billing)
 
 Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.

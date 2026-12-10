@@ -5,7 +5,7 @@
 // language, follow-up step) get replies, and ranks uncontacted prospects by how similar
 // leads have answered. Small samples are shrunk towards the overall rate and labelled,
 // so a lucky reply or two does not turn into a "lesson".
-import { getDb } from "./lib/db";
+import { database } from "./lib/db";
 import { setting } from "./lib/settings";
 
 export type Mode = "live" | "test";
@@ -43,8 +43,8 @@ export function placeOf(address: string): string {
 }
 
 /** Which send mode the numbers describe: live sends once there are any, else test sends. */
-export function activeMode(): Mode {
-  const live = getDb().prepare("SELECT COUNT(*) AS n FROM send_log WHERE mode = 'live' AND status = 'sent'").get() as { n: number };
+export async function activeMode(): Promise<Mode> {
+  const live = (await database().get("SELECT COUNT(*) AS n FROM send_log WHERE mode = 'live' AND status = 'sent'")) as { n: number };
   return live.n > 0 ? "live" : "test";
 }
 
@@ -52,24 +52,25 @@ type Row = Record<string, unknown>;
 const str = (value: unknown) => (value == null ? "" : String(value));
 
 /** One record per contacted lead: what we sent, to whom, and what came back. */
-export function contacts(mode: Mode = activeMode()): Contact[] {
-  const db = getDb();
-  const sends = db.prepare(`SELECT lead_number, MIN(created_at) AS first_sent, COUNT(*) AS steps,
+export async function contacts(chosen?: Mode): Promise<Contact[]> {
+  const mode = chosen || await activeMode();
+  const db = database();
+  const sends = (await db.all(`SELECT lead_number, MIN(created_at) AS first_sent, COUNT(*) AS steps,
       GROUP_CONCAT(step || '@' || created_at) AS sent_steps
-    FROM send_log WHERE status = 'sent' AND mode = ? GROUP BY lead_number`).all(mode) as Row[];
+    FROM send_log WHERE status = 'sent' AND mode = ? GROUP BY lead_number`, [mode])) as Row[];
   if (!sends.length) return [];
-  const prospects = new Map((db.prepare("SELECT lead_number, company, category, address, data_source, discovery_job_id FROM prospects").all() as Row[])
+  const prospects = new Map(((await db.all("SELECT lead_number, company, category, address, data_source, discovery_job_id FROM prospects")) as Row[])
     .map(row => [str(row.lead_number), row]));
-  const proposals = new Map((db.prepare("SELECT lead_number, service_id, language FROM proposals").all() as Row[]).map(row => [str(row.lead_number), row]));
-  const scores = new Map((db.prepare("SELECT lead_number, score FROM prospect_scores").all() as Row[]).map(row => [str(row.lead_number), row.score as number]));
+  const proposals = new Map(((await db.all("SELECT lead_number, service_id, language FROM proposals")) as Row[]).map(row => [str(row.lead_number), row]));
+  const scores = new Map(((await db.all("SELECT lead_number, score FROM prospect_scores")) as Row[]).map(row => [str(row.lead_number), row.score as number]));
   const evidence = new Map<string, string>();
-  for (const row of db.prepare("SELECT lead_number, service, evidence FROM opportunities ORDER BY fit DESC").all() as Row[]) {
+  for (const row of (await db.all("SELECT lead_number, service, evidence FROM opportunities ORDER BY fit DESC")) as Row[]) {
     const key = `${row.lead_number}|${row.service}`;
     if (evidence.has(key)) continue;
     try { evidence.set(key, str((JSON.parse(str(row.evidence)) as { signal?: string }[])[0]?.signal) || "none"); } catch { evidence.set(key, "none"); }
   }
   const replies = new Map<string, Row[]>();
-  for (const row of db.prepare("SELECT lead_number, kind, outcome, received_at FROM replies ORDER BY received_at").all() as Row[]) {
+  for (const row of (await db.all("SELECT lead_number, kind, outcome, received_at FROM replies ORDER BY received_at")) as Row[]) {
     const list = replies.get(str(row.lead_number)) || [];
     list.push(row);
     replies.set(str(row.lead_number), list);
@@ -154,15 +155,15 @@ export function lessons(list: Contact[]): Lesson[] {
 
 export type Funnel = { stage: string; count: number }[];
 
-export function funnel(list: Contact[]): Funnel {
-  const db = getDb();
-  const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
+export async function funnel(list: Contact[]): Promise<Funnel> {
+  const db = database();
+  const count = async (sql: string) => Number(((await db.get(sql)) as { n: number }).n);
   return [
-    { stage: "Found", count: count("SELECT COUNT(*) AS n FROM prospects") },
-    { stage: "Researched", count: count("SELECT COUNT(*) AS n FROM prospect_scores") },
-    { stage: "Shortlisted", count: count("SELECT COUNT(*) AS n FROM reviews WHERE decision = 'SHORTLIST'") },
-    { stage: "Email drafted", count: count("SELECT COUNT(*) AS n FROM proposals") },
-    { stage: "Approved", count: count("SELECT COUNT(DISTINCT lead_number) AS n FROM approval_events WHERE action = 'APPROVED'") },
+    { stage: "Found", count: await count("SELECT COUNT(*) AS n FROM prospects") },
+    { stage: "Researched", count: await count("SELECT COUNT(*) AS n FROM prospect_scores") },
+    { stage: "Shortlisted", count: await count("SELECT COUNT(*) AS n FROM reviews WHERE decision = 'SHORTLIST'") },
+    { stage: "Email drafted", count: await count("SELECT COUNT(*) AS n FROM proposals") },
+    { stage: "Approved", count: await count("SELECT COUNT(DISTINCT lead_number) AS n FROM approval_events WHERE action = 'APPROVED'") },
     { stage: "Emailed", count: list.length },
     { stage: "Replied", count: list.filter(c => c.outcome.replied).length },
     { stage: "Interested", count: list.filter(c => c.outcome.interested).length },
@@ -200,10 +201,10 @@ export function weekly(list: Contact[]) {
   return [...weeks.values()].sort((a, b) => a.week.localeCompare(b.week)).slice(-12);
 }
 
-export function social() {
-  const rows = getDb().prepare(`SELECT platform, status, COUNT(*) AS n FROM social_posts GROUP BY platform, status`).all() as Row[];
-  const failures = getDb().prepare(`SELECT p.platform, COUNT(*) AS n FROM social_events e JOIN social_posts p ON p.id = e.post_id
-    WHERE e.action = 'FAILED' GROUP BY p.platform`).all() as Row[];
+export async function social() {
+  const rows = (await database().all(`SELECT platform, status, COUNT(*) AS n FROM social_posts GROUP BY platform, status`)) as Row[];
+  const failures = (await database().all(`SELECT p.platform, COUNT(*) AS n FROM social_events e JOIN social_posts p ON p.id = e.post_id
+    WHERE e.action = 'FAILED' GROUP BY p.platform`)) as Row[];
   const platforms = [...new Set(rows.map(row => str(row.platform)))].sort();
   return platforms.map(platform => ({
     platform,
@@ -222,19 +223,19 @@ export type Suggestion = { lead_number: string; company: string; chance: number;
  * segments with enough data move a lead at all. With too little data this returns the
  * ranking score order unchanged.
  */
-export function suggestions(list: Contact[], limit = 15): Suggestion[] {
-  const db = getDb();
+export async function suggestions(list: Contact[], limit = 15): Promise<Suggestion[]> {
+  const db = database();
   const overall = list.length ? list.filter(c => c.outcome.replied).length / list.length : 0;
   const tables = new Map<Dimension, Map<string, Segment>>();
   for (const { id } of DIMENSIONS) tables.set(id, new Map(segments(list, id).filter(s => s.enough).map(s => [s.value, s])));
-  const contacted = new Set(db.prepare("SELECT DISTINCT lead_number FROM send_log WHERE status = 'sent'").all().map(r => str((r as Row).lead_number)));
-  const blocked = new Set(db.prepare("SELECT value FROM do_not_contact").all().map(r => str((r as Row).value).toLowerCase()));
-  const rows = db.prepare(`SELECT p.lead_number, p.company, p.category, p.address, p.email, p.domain, p.data_source, p.discovery_job_id,
+  const contacted = new Set((await db.all("SELECT DISTINCT lead_number FROM send_log WHERE status = 'sent'")).map(r => str((r as Row).lead_number)));
+  const blocked = new Set((await db.all("SELECT value FROM do_not_contact")).map(r => str((r as Row).value).toLowerCase()));
+  const rows = (await db.all(`SELECT p.lead_number, p.company, p.category, p.address, p.email, p.domain, p.data_source, p.discovery_job_id,
       s.score, s.top_service, r.decision
     FROM prospect_scores s JOIN prospects p ON p.lead_number = s.lead_number LEFT JOIN reviews r ON r.lead_number = s.lead_number
-    WHERE COALESCE(r.decision, 'PENDING') <> 'REJECTED'`).all() as Row[];
+    WHERE COALESCE(r.decision, 'PENDING') <> 'REJECTED'`)) as Row[];
   const evidence = new Map<string, string>();
-  for (const row of db.prepare("SELECT lead_number, service, evidence FROM opportunities ORDER BY fit DESC").all() as Row[]) {
+  for (const row of (await db.all("SELECT lead_number, service, evidence FROM opportunities ORDER BY fit DESC")) as Row[]) {
     const key = `${row.lead_number}|${row.service}`;
     if (!evidence.has(key)) { try { evidence.set(key, str((JSON.parse(str(row.evidence)) as { signal?: string }[])[0]?.signal) || "none"); } catch { evidence.set(key, "none"); } }
   }
@@ -264,17 +265,18 @@ export function suggestions(list: Contact[], limit = 15): Suggestion[] {
   return out.sort((a, b) => b.chance - a.chance || b.base - a.base).slice(0, limit);
 }
 
-export function report(mode: Mode = activeMode()) {
-  const list = contacts(mode);
+export async function report(chosen?: Mode) {
+  const mode = chosen || await activeMode();
+  const list = await contacts(mode);
   const replied = list.filter(c => c.outcome.replied).length;
   return {
     mode, min_sample: minSample(), learning: list.length >= minSample(),
     totals: { contacted: list.length, replied, interested: list.filter(c => c.outcome.interested).length,
       opted_out: list.filter(c => c.outcome.optedOut).length, bounced: list.filter(c => c.outcome.bounced).length,
       reply_rate: list.length ? replied / list.length : 0 },
-    funnel: funnel(list),
+    funnel: await funnel(list),
     segments: Object.fromEntries(DIMENSIONS.map(({ id }) => [id, segments(list, id)])),
     lessons: lessons(list), by_step: byStep(list), timing: timing(list), weekly: weekly(list),
-    suggestions: suggestions(list), social: social(),
+    suggestions: await suggestions(list), social: (await social()),
   };
 }

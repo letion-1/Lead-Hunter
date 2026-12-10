@@ -1,16 +1,14 @@
-import path from "node:path";
-import { spawn } from "node:child_process";
-import { allOpportunities, allResearchData, getProspect, getResearchData, listProspects, pythonExe, rootDir as root } from "../../lib/db";
+import { allOpportunities, allResearchData, getProspect, getResearchData, listProspects } from "../../lib/db";
+import { runJob } from "../../lib/jobs";
 import { isLocalRequest, isLocalWrite, localOnly } from "../../lib/local-request";
-import { setting, workerEnv } from "../../lib/settings";
+import { setting } from "../../lib/settings";
 
-const python = pythonExe();
-const worker = path.join(root, "lead_research_one.py");
+export const maxDuration = 200;
 
 export async function GET(request: Request) {
-  if (!isLocalRequest(request)) return localOnly();
+  if (!(await isLocalRequest(request))) return localOnly();
   try {
-    return Response.json({ leads: listProspects(), results: allResearchData(), opportunities: allOpportunities(), aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) },
+    return Response.json({ leads: (await listProspects()), results: (await allResearchData()), opportunities: (await allOpportunities()), aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Research listing failed", error);
@@ -20,27 +18,8 @@ export async function GET(request: Request) {
 
 let running = false;
 
-function runWorker(leadNumber: string, ai: boolean): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const args = [worker, "--lead-number", leadNumber];
-    if (ai) args.push("--ai");
-    const child = spawn(python, args, { cwd: root, windowsHide: true, shell: false, env: workerEnv() });
-    let stderr = "";
-    let timeout = false;
-    const timer = setTimeout(() => { timeout = true; child.kill(); }, 180000);
-    child.stderr.on("data", part => { stderr += part.toString().slice(0, 1000); });
-    child.on("error", err => { clearTimeout(timer); reject(err); });
-    child.on("close", code => {
-      clearTimeout(timer);
-      if (timeout) reject(new Error("Research timed out after 180 seconds"));
-      else if (code === 0) resolve();
-      else reject(new Error(stderr.slice(0, 400) || `Worker exited with status ${code}`));
-    });
-  });
-}
-
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) return localOnly();
+  if (!(await isLocalWrite(request))) return localOnly();
   if (running) return Response.json({ error: "Another research run is in progress" }, { status: 409 });
   try {
     const raw = await request.text();
@@ -53,7 +32,7 @@ export async function POST(request: Request) {
     if (typeof input.lead_number !== "string" || typeof input.ai !== "boolean") {
       return Response.json({ error: "Choose a lead and a research mode" }, { status: 400 });
     }
-    if (!getProspect(input.lead_number)) {
+    if (!(await getProspect(input.lead_number))) {
       return Response.json({ error: "Lead not found" }, { status: 404 });
     }
     if (input.ai && !setting("OPENROUTER_API_KEY")) {
@@ -61,8 +40,9 @@ export async function POST(request: Request) {
     }
     running = true;
     try {
-      await runWorker(input.lead_number, input.ai);
-      const result = getResearchData(input.lead_number);
+      const outcome = await runJob("research_one", { lead: input.lead_number, ai: input.ai }, 190_000);
+      if (!outcome.done) return Response.json({ ok: true, queued: true, result: null }, { status: 202 });
+      const result = await getResearchData(input.lead_number);
       return Response.json({ ok: true, result }, { headers: { "Cache-Control": "no-store" } });
     } finally { running = false; }
   } catch (error) {

@@ -9,17 +9,17 @@ import {
 } from "../../proposal-store";
 import { setting } from "../../lib/settings";
 
-function stageOf(leadNumber: string) {
-  const state = pipeline(leadNumber);
+async function stageOf(leadNumber: string) {
+  const state = await pipeline(leadNumber);
   return { stage: state.stage, due_at: state.due_at, interested: state.interested };
 }
 
 export async function GET(request: Request) {
-  if (!isLocalRequest(request)) return localOnly();
+  if (!(await isLocalRequest(request))) return localOnly();
   try {
-    const drafts = allProposals() as Record<string, Proposal>;
-    const records = listProspects().filter(lead => lead.human_decision !== "REJECTED").map(lead => {
-      const evidence = outreachEvidence(lead.lead_number);
+    const drafts = (await allProposals()) as Record<string, Proposal>;
+    const records = await Promise.all((await listProspects()).filter(lead => lead.human_decision !== "REJECTED").map(async lead => {
+      const evidence = await outreachEvidence(lead.lead_number);
       const draft = drafts[lead.lead_number] || null;
       return {
         lead_number: lead.lead_number,
@@ -33,12 +33,12 @@ export async function GET(request: Request) {
         evidence: evidence[0] || null,
         draft,
         content_hash: draft ? contentHash(draft) : "",
-        approved: isApprovedForOutreach(draft),
-        approval_blocker: draft ? approvalBlocker(lead.lead_number) : null,
-        stale: Boolean(draft && !evidenceCurrent(draft)),
-        ...stageOf(lead.lead_number),
+        approved: (await isApprovedForOutreach(draft)),
+        approval_blocker: draft ? (await approvalBlocker(lead.lead_number)) : null,
+        stale: Boolean(draft && !(await evidenceCurrent(draft))),
+        ...await stageOf(lead.lead_number),
       };
-    });
+    }));
     return Response.json({ records, aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
@@ -50,7 +50,7 @@ export async function GET(request: Request) {
 const MAX_BODY = 8500;
 
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) return localOnly();
+  if (!(await isLocalWrite(request))) return localOnly();
   const body = await readJsonObject(request, 15000);
   if (!body) return Response.json({ error: "Invalid JSON" }, { status: 400 });
 
@@ -70,7 +70,7 @@ export async function POST(request: Request) {
         (body.language !== undefined && !isLanguage(body.language))) {
         return Response.json({ error: "Choose a valid service and language" }, { status: 400 });
       }
-      const prepared = prepareDraft(leadNumber, body.service_id as never, body.language as never);
+      const prepared = await prepareDraft(leadNumber, body.service_id as never, body.language as never);
       if ("error" in prepared) return Response.json({ error: prepared.error }, { status: prepared.code });
       let draft = prepared.draft;
       let polished = false;
@@ -80,7 +80,7 @@ export async function POST(request: Request) {
         ({ draft, polished } = await polishOutreach(draft, prepared.language, key,
           setting("OPENROUTER_MODEL") || "openai/gpt-4o-mini"));
       }
-      outcome = saveNewDraft(leadNumber, prepared.service, prepared.language, draft, action === "regenerate");
+      outcome = await saveNewDraft(leadNumber, prepared.service, prepared.language, draft, action === "regenerate");
       if (!("error" in outcome)) {
         return Response.json({ ok: true, proposal: outcome.proposal, polished }, { headers: { "Cache-Control": "no-store" } });
       }
@@ -94,7 +94,7 @@ export async function POST(request: Request) {
       let amount = "";
       try { amount = priceString(body.price_eur.trim()); }
       catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Invalid price" }, { status: 400 }); }
-      outcome = saveDraftEdits(leadNumber, {
+      outcome = await saveDraftEdits(leadNumber, {
         title: body.title.trim(), body: body.text, reviewer_notes: body.reviewer_notes,
         price_eur: amount, service_id: body.service_id, language: body.language,
       }, reviewerName());

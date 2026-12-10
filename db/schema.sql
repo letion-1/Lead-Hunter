@@ -266,3 +266,11 @@ CREATE TABLE IF NOT EXISTS workspace_settings (
   updated_by TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
+
+-- Small files of this workspace when it runs on Postgres (job status, discovery
+-- results, sign-in tokens), so the dashboard can read them without a disk.
+CREATE TABLE IF NOT EXISTS workspace_files (
+  path       TEXT PRIMARY KEY,
+  content    TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

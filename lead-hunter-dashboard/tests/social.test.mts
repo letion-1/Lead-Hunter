@@ -31,16 +31,16 @@ function rendered(post: { media_path: string }) {
   writeFileSync(`${file}.json`, JSON.stringify({ ok: true, voice: true }));
 }
 
-beforeEach(() => {
-  db.getDb().exec("DELETE FROM social_posts; DELETE FROM social_events;");
+beforeEach(async () => {
+  db.openSqlite().exec("DELETE FROM social_posts; DELETE FROM social_events;");
   for (const key of ["X_CLIENT_ID", "META_PAGE_TOKEN", "FACEBOOK_PAGE_ID", "INSTAGRAM_USER_ID", "SOCIAL_PUBLIC_BASE_URL",
     "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"]) delete process.env[key];
-  for (const platform of copy.PLATFORMS) pub.disconnect(platform);
+  for (const platform of copy.PLATFORMS) (await pub.disconnect(platform));
 });
-after(() => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
+after(async () => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
 
 describe("copy", () => {
-  test("every platform gets copy within its limit, in the chosen language", () => {
+  test("every platform gets copy within its limit, in the chosen language", async () => {
     for (const platform of copy.PLATFORMS) {
       for (const language of ["de", "en"] as const) {
         const c = copy.composeCopy("", "ai_receptionist", platform, language);
@@ -52,7 +52,7 @@ describe("copy", () => {
     assert.ok(copy.composeCopy("Eine sehr lange Überschrift ".repeat(12), "custom_app", "x", "de").text.length <= 280);
   });
 
-  test("AI wording may not add numbers, prices or links", () => {
+  test("AI wording may not add numbers, prices or links", async () => {
     const original = copy.composeCopy("", "ai_automation", "linkedin", "en");
     assert.equal(copy.acceptableCopy(original, "linkedin", { title: "", text: "Shorter, friendlier version." }), true);
     assert.equal(copy.acceptableCopy(original, "linkedin", { title: "", text: "Save 40% today!" }), false);
@@ -60,7 +60,7 @@ describe("copy", () => {
     assert.equal(copy.acceptableCopy(original, "x", { title: "", text: "a".repeat(300) }), false);
   });
 
-  test("LinkedIn text escapes reserved characters and keeps hashtags", () => {
+  test("LinkedIn text escapes reserved characters and keeps hashtags", async () => {
     assert.equal(pub.linkedinText("Hi (team) #KI"), "Hi \\(team\\) {hashtag|\\#|KI}");
   });
 });
@@ -73,21 +73,21 @@ describe("approval", () => {
     assert.equal(store.mediaFor("linkedin", "none"), "none");
     assert.equal(store.mediaFor("tiktok", "image"), "video");
     const [linkedin] = posts;
-    assert.match(String(store.approvalBlocker(linkedin)), /could not be made/); // the fake python does not exist
+    assert.match(String((await store.approvalBlocker(linkedin))), /could not be made/); // the fake python does not exist
     rendered(linkedin);
-    assert.equal(store.approvalBlocker(store.readPost(linkedin.id)!), null);
-    const hash = store.postHash(store.readPost(linkedin.id)!);
-    assert.equal(store.approvePost(linkedin.id, "0".repeat(64)).code, 409);
-    assert.equal(store.approvePost(linkedin.id, hash).code, 200);
+    assert.equal((await store.approvalBlocker((await store.readPost(linkedin.id))!)), null);
+    const hash = (await store.postHash((await store.readPost(linkedin.id))!));
+    assert.equal((await store.approvePost(linkedin.id, "0".repeat(64))).code, 409);
+    assert.equal((await store.approvePost(linkedin.id, hash)).code, 200);
     // Editing withdraws the approval.
-    store.savePost(linkedin.id, "", "Neuer Text #KI");
-    assert.equal(store.readPost(linkedin.id)!.status, "DRAFT");
+    await store.savePost(linkedin.id, "", "Neuer Text #KI");
+    assert.equal((await store.readPost(linkedin.id))!.status, "DRAFT");
     // So does a changed image.
-    const again = store.postHash(store.readPost(linkedin.id)!);
-    store.approvePost(linkedin.id, again);
+    const again = (await store.postHash((await store.readPost(linkedin.id))!));
+    await store.approvePost(linkedin.id, again);
     writeFileSync(store.mediaFile(linkedin), Buffer.from("OTHERPNG"));
-    assert.match(String(store.publishBlocker(store.readPost(linkedin.id)!)), /Approve the exact/);
-    assert.deepEqual(store.events(linkedin.id).map(e => e.action), ["APPROVED", "INVALIDATED", "APPROVED"]);
+    assert.match(String((await store.publishBlocker((await store.readPost(linkedin.id))!))), /Approve the exact/);
+    assert.deepEqual((await store.events(linkedin.id)).map(e => e.action), ["APPROVED", "INVALIDATED", "APPROVED"]);
   });
 
   test("publishing needs approval and a connected account, and happens once", async () => {
@@ -95,15 +95,15 @@ describe("approval", () => {
     process.env.FACEBOOK_PAGE_ID = "123";
     const [post] = await store.createPosts({ topic: "Test", service: "web_development", language: "de", platforms: ["facebook"], media: "none", ai: false });
     const http = fake(() => json({ id: "123_456" }));
-    const hash = store.postHash(post);
+    const hash = await store.postHash(post);
     assert.equal((await store.publishPost(post.id, hash, http.fn)).code, 409);
-    store.approvePost(post.id, hash);
+    await store.approvePost(post.id, hash);
     const first = await store.publishPost(post.id, hash, http.fn);
     assert.equal(first.code, 200);
     assert.equal(http.calls.length, 1);
     assert.match(http.calls[0].url, /graph\.facebook\.com\/v26\.0\/123\/feed$/);
     assert.match(String(http.calls[0].init.body), /access_token=page-token/);
-    assert.equal(store.readPost(post.id)!.status, "PUBLISHED");
+    assert.equal((await store.readPost(post.id))!.status, "PUBLISHED");
     assert.equal((await store.publishPost(post.id, hash, http.fn)).code, 409);
     assert.equal(http.calls.length, 1);
   });
@@ -111,22 +111,22 @@ describe("approval", () => {
   test("a failed publish is logged and the post stays approved", async () => {
     process.env.META_PAGE_TOKEN = "t"; process.env.FACEBOOK_PAGE_ID = "1";
     const [post] = await store.createPosts({ topic: "", service: "web_development", language: "en", platforms: ["facebook"], media: "none", ai: false });
-    const hash = store.postHash(post);
-    store.approvePost(post.id, hash);
+    const hash = await store.postHash(post);
+    await store.approvePost(post.id, hash);
     const failed = await store.publishPost(post.id, hash, fake(() => json({ error: { message: "Invalid token" } }, 400)).fn);
     assert.equal(failed.code, 502);
-    assert.equal(store.readPost(post.id)!.status, "APPROVED");
-    assert.equal(store.events(post.id)[0].action, "FAILED");
+    assert.equal((await store.readPost(post.id))!.status, "APPROVED");
+    assert.equal((await store.events(post.id))[0].action, "FAILED");
   });
 });
 
 describe("platforms", () => {
   const image = () => { const f = path.join(folder, "card.png"); writeFileSync(f, "PNG"); return f; };
   const video = () => { const f = path.join(folder, "short.mp4"); writeFileSync(f, "MP4"); return f; };
-  const token = (platform: Parameters<typeof pub.saveToken>[0], extra = {}) => pub.saveToken(platform, { access_token: "tok", expires_at: Date.now() + 3600_000, ...extra });
+  const token = async (platform: Parameters<typeof pub.saveToken>[0], extra = {}) => (await pub.saveToken(platform, { access_token: "tok", expires_at: Date.now() + 3600_000, ...extra }));
 
   test("X: image upload, then the post", async () => {
-    process.env.X_CLIENT_ID = "c"; token("x");
+    process.env.X_CLIENT_ID = "c"; await token("x");
     const http = fake(url => url.endsWith("/2/media/upload") ? json({ data: { id: "m1" } }) : json({ data: { id: "t1" } }));
     const result = await pub.publish("x", { title: "", text: "Hallo" }, { kind: "image", file: image() }, http.fn, noWait);
     assert.equal(result.url, "https://x.com/i/web/status/t1");
@@ -134,7 +134,7 @@ describe("platforms", () => {
   });
 
   test("YouTube: resumable upload", async () => {
-    process.env.GOOGLE_OAUTH_CLIENT_ID = "g"; process.env.GOOGLE_OAUTH_CLIENT_SECRET = "s"; token("youtube");
+    process.env.GOOGLE_OAUTH_CLIENT_ID = "g"; process.env.GOOGLE_OAUTH_CLIENT_SECRET = "s"; await token("youtube");
     const http = fake((url, init) => init.method === "POST"
       ? new Response(null, { status: 200, headers: { location: "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=u" } })
       : json({ id: "vid1" }));
@@ -146,7 +146,7 @@ describe("platforms", () => {
   });
 
   test("LinkedIn: image upload, post with version header", async () => {
-    process.env.LINKEDIN_CLIENT_ID = "l"; process.env.LINKEDIN_CLIENT_SECRET = "s"; token("linkedin", { open_id: "abc" });
+    process.env.LINKEDIN_CLIENT_ID = "l"; process.env.LINKEDIN_CLIENT_SECRET = "s"; await token("linkedin", { open_id: "abc" });
     const http = fake(url => url.includes("initializeUpload") ? json({ value: { uploadUrl: "https://upload.linkedin.example/1", image: "urn:li:image:9" } })
       : url.includes("/rest/posts") ? new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:7" } }) : new Response(null, { status: 201 }));
     const result = await pub.publish("linkedin", { title: "", text: "Hallo #KI" }, { kind: "image", file: image() }, http.fn);
@@ -160,7 +160,7 @@ describe("platforms", () => {
 
   test("Instagram: images need a public address; reels upload directly", async () => {
     process.env.META_PAGE_TOKEN = "t"; process.env.INSTAGRAM_USER_ID = "17";
-    await assert.rejects(pub.publish("instagram", { title: "", text: "x" }, { kind: "image", file: image() }, fake(() => json({})).fn), /public address/);
+    await assert.rejects(async () => (await pub.publish("instagram", { title: "", text: "x" }, { kind: "image", file: image() }, fake(() => json({})).fn)), /public address/);
     const http = fake(url => url.includes("rupload") ? json({ success: true }) : url.includes("status_code") ? json({ status_code: "FINISHED" })
       : url.endsWith("media_publish") ? json({ id: "ig9" }) : json({ id: "c1" }));
     const result = await pub.publish("instagram", { title: "", text: "Reel" }, { kind: "video", file: video() }, http.fn, noWait);
@@ -170,7 +170,7 @@ describe("platforms", () => {
   });
 
   test("TikTok: private until the app is reviewed", async () => {
-    process.env.TIKTOK_CLIENT_KEY = "k"; process.env.TIKTOK_CLIENT_SECRET = "s"; token("tiktok");
+    process.env.TIKTOK_CLIENT_KEY = "k"; process.env.TIKTOK_CLIENT_SECRET = "s"; await token("tiktok");
     const http = fake(url => url.includes("creator_info") ? json({ data: { privacy_level_options: ["SELF_ONLY"] } })
       : url.includes("video/init") ? json({ data: { publish_id: "p1", upload_url: "https://upload.tiktok.example/1" } }) : new Response(null, { status: 201 }));
     const result = await pub.publish("tiktok", { title: "", text: "Clip" }, { kind: "video", file: video() }, http.fn);
@@ -186,7 +186,7 @@ describe("platforms", () => {
     const url = new URL((start as { url: string }).url);
     assert.equal(url.searchParams.get("redirect_uri"), "http://localhost:3200/api/social/callback/x");
     assert.equal(url.searchParams.get("code_challenge_method"), "S256");
-    await assert.rejects(pub.finishSignIn("x", "code", "not-a-state", fake(() => json({})).fn), /expired/);
+    await assert.rejects(async () => (await pub.finishSignIn("x", "code", "not-a-state", fake(() => json({})).fn)), /expired/);
     const http = fake(url2 => url2.endsWith("/users/me") ? json({ data: { username: "intrigue" } }) : json({ access_token: "a", refresh_token: "r", expires_in: 7200 }));
     await pub.finishSignIn("x", "code", String(url.searchParams.get("state")), http.fn);
     assert.equal(pub.readToken("x")?.account, "@intrigue");

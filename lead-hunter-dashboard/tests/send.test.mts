@@ -31,63 +31,63 @@ function fakeFetch(reply: (url: string, init: RequestInit) => Response) {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 /** A shortlisted prospect with an approved draft. Returns the approved content hash. */
-function approvedProspect(): string {
-  const conn = db.getDb();
+async function approvedProspect(): Promise<string> {
+  const conn = db.openSqlite();
   conn.exec("DELETE FROM send_log; DELETE FROM do_not_contact; DELETE FROM approval_events; DELETE FROM opportunities; DELETE FROM proposals; DELETE FROM research_results; DELETE FROM review_events; DELETE FROM reviews; DELETE FROM prospects;");
-  db.insertImportedProspects([{ lead_number: LEAD, company: "Example Karosserie GmbH", website: "https://www.example.de/" }]);
+  await db.insertImportedProspects([{ lead_number: LEAD, company: "Example Karosserie GmbH", website: "https://www.example.de/" }]);
   conn.prepare("INSERT INTO research_results (lead_number, data, ai_status, updated_at) VALUES (?, ?, 'evidence_only', ?)")
     .run(LEAD, JSON.stringify({ evidence_status: "read", pages: [{ url: "https://example.de/service", excerpt: `Intro. ${QUOTE}` }] }), db.now());
   conn.prepare(`INSERT INTO opportunities (lead_number, service, fit, confidence, title, hypothesis, insight_question, reasons, evidence, source, created_at)
     VALUES (?, 'ai_automation', 60, 'medium', 't', 'h', 'q', '[]', ?, 'rules', ?)`)
     .run(LEAD, JSON.stringify([{ signal: "quote_request", label: "Quotes", url: "https://example.de/service", quote: QUOTE }]), db.now());
-  db.saveReview(LEAD, "SHORTLIST", "", "tester");
-  const created = store.createDraft(LEAD);
+  await db.saveReview(LEAD, "SHORTLIST", "", "tester");
+  const created = await store.createDraft(LEAD);
   assert.equal(created.code, 200);
-  const hash = store.contentHash(store.readDraft(LEAD)!);
-  assert.equal(store.approveDraft(LEAD, hash, "tester", "").code, 200);
+  const hash = store.contentHash((await store.readDraft(LEAD))!);
+  assert.equal((await store.approveDraft(LEAD, hash, "tester", "")).code, 200);
   return hash;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   delete process.env.OUTREACH_SEND_MODE;
   delete process.env.OUTREACH_TEST_RECIPIENT;
-  outlook.disconnect();
+  await outlook.disconnect();
 });
-after(() => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
+after(async () => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
 
 describe("drafts", () => {
-  test("every draft carries the opt-out line, and it cannot be edited out and still sent", () => {
-    const hash = approvedProspect();
-    const draft = store.readDraft(LEAD)!;
+  test("every draft carries the opt-out line, and it cannot be edited out and still sent", async () => {
+    const hash = await approvedProspect();
+    const draft = (await store.readDraft(LEAD))!;
     assert.match(draft.body, /Abmelden/);
-    assert.equal(send.sendBlocker(LEAD, "info@example.de"), null);
-    const saved = store.saveDraftEdits(LEAD, { ...draft, body: draft.body.replace(/PS:.*$/s, "") }, "tester");
+    assert.equal((await send.sendBlocker(LEAD, "info@example.de")), null);
+    const saved = await store.saveDraftEdits(LEAD, { ...draft, body: draft.body.replace(/PS:.*$/s, "") }, "tester");
     assert.equal(saved.code, 200);
-    const again = store.contentHash(store.readDraft(LEAD)!);
+    const again = store.contentHash((await store.readDraft(LEAD))!);
     assert.notEqual(again, hash);
-    assert.match(String(send.sendBlocker(LEAD, "info@example.de")), /approve/i);
+    assert.match(String((await send.sendBlocker(LEAD, "info@example.de"))), /approve/i);
   });
 });
 
 describe("test mode", () => {
   test("sends nothing, logs the attempt and remembers the address", async () => {
-    const hash = approvedProspect();
+    const hash = await approvedProspect();
     const { fn, calls } = fakeFetch(() => json({}, 202));
     const outcome = await send.sendApproved(LEAD, "Info@Example.de", hash, fn);
     assert.equal(outcome.code, 200);
     assert.equal(calls.length, 0);
-    const [row] = send.sendLog(LEAD);
+    const [row] = await send.sendLog(LEAD);
     assert.equal(row.mode, "test");
     assert.equal(row.status, "sent");
     assert.equal(row.to_email, "info@example.de");
-    assert.equal(db.getProspect(LEAD)?.email, "info@example.de");
-    assert.equal(send.sentAt(LEAD), "");
+    assert.equal((await db.getProspect(LEAD))?.email, "info@example.de");
+    assert.equal((await send.sentAt(LEAD)), "");
   });
 
   test("with a test recipient, only that address receives it", async () => {
-    const hash = approvedProspect();
+    const hash = await approvedProspect();
     process.env.OUTREACH_TEST_RECIPIENT = "me@intrigue.example";
-    assert.match(String(send.sendBlocker(LEAD, "info@example.de")), /Connect Outlook/);
+    assert.match(String((await send.sendBlocker(LEAD, "info@example.de"))), /Connect Outlook/);
     writeToken();
     const { fn, calls } = fakeFetch(() => new Response(null, { status: 202 }));
     const outcome = await send.sendApproved(LEAD, "info@example.de", hash, fn);
@@ -106,7 +106,7 @@ function writeToken(expiresIn = 3600_000) {
 
 describe("live mode", () => {
   test("sends the approved text once, from Outlook, and logs it", async () => {
-    const hash = approvedProspect();
+    const hash = await approvedProspect();
     process.env.OUTREACH_SEND_MODE = "live";
     writeToken();
     const { fn, calls } = fakeFetch(() => new Response(null, { status: 202 }));
@@ -116,9 +116,9 @@ describe("live mode", () => {
     assert.equal(calls[0].url, "https://graph.microsoft.com/v1.0/me/sendMail");
     assert.equal((calls[0].init.headers as Record<string, string>).Authorization, "Bearer at");
     const message = JSON.parse(String(calls[0].init.body)).message;
-    assert.equal(message.subject, store.readDraft(LEAD)!.title);
-    assert.equal(message.body.content, store.readDraft(LEAD)!.body);
-    assert.ok(send.sentAt(LEAD));
+    assert.equal(message.subject, (await store.readDraft(LEAD))!.title);
+    assert.equal(message.body.content, (await store.readDraft(LEAD))!.body);
+    assert.ok((await send.sentAt(LEAD)));
     // Never a second first email.
     const again = await send.sendApproved(LEAD, "info@example.de", hash, fn);
     assert.equal(again.code, 409);
@@ -127,45 +127,45 @@ describe("live mode", () => {
   });
 
   test("refuses a changed text, the do-not-contact list, an un-shortlisted prospect and a full day", async () => {
-    const hash = approvedProspect();
+    const hash = await approvedProspect();
     process.env.OUTREACH_SEND_MODE = "live";
     writeToken();
     const { fn, calls } = fakeFetch(() => new Response(null, { status: 202 }));
     assert.equal((await send.sendApproved(LEAD, "info@example.de", "0".repeat(64), fn)).code, 409);
-    dnc.addDoNotContact("example.de", "Asked not to be contacted", LEAD, "tester");
-    assert.match(String(send.sendBlocker(LEAD, "info@example.de")), /do-not-contact/);
-    assert.match(String(send.sendBlocker(LEAD, "Someone@EXAMPLE.de")), /do-not-contact/);
-    dnc.removeDoNotContact("example.de");
-    assert.equal(send.sendBlocker(LEAD, "info@example.de"), null);
-    assert.match(String(send.sendBlocker(LEAD, "not an email")), /valid email/);
+    await dnc.addDoNotContact("example.de", "Asked not to be contacted", LEAD, "tester");
+    assert.match(String((await send.sendBlocker(LEAD, "info@example.de"))), /do-not-contact/);
+    assert.match(String((await send.sendBlocker(LEAD, "Someone@EXAMPLE.de"))), /do-not-contact/);
+    await dnc.removeDoNotContact("example.de");
+    assert.equal((await send.sendBlocker(LEAD, "info@example.de")), null);
+    assert.match(String((await send.sendBlocker(LEAD, "not an email"))), /valid email/);
     process.env.OUTREACH_DAILY_LIMIT = "1";
-    db.getDb().prepare(`INSERT INTO send_log (lead_number, to_email, subject, content_hash, mode, status, detail, actor, created_at)
+    db.openSqlite().prepare(`INSERT INTO send_log (lead_number, to_email, subject, content_hash, mode, status, detail, actor, created_at)
       VALUES ('other', 'a@b.de', 's', 'h', 'live', 'sent', '', 't', ?)`).run(db.now());
-    assert.match(String(send.sendBlocker(LEAD, "info@example.de")), /daily limit/);
+    assert.match(String((await send.sendBlocker(LEAD, "info@example.de"))), /daily limit/);
     delete process.env.OUTREACH_DAILY_LIMIT;
-    db.saveReview(LEAD, "NEEDS_RESEARCH", "", "tester");
-    assert.ok(send.sendBlocker(LEAD, "info@example.de"));
+    await db.saveReview(LEAD, "NEEDS_RESEARCH", "", "tester");
+    assert.ok((await send.sendBlocker(LEAD, "info@example.de")));
     assert.equal(calls.length, 0);
-    const statuses = send.sendLog(LEAD).map(row => row.status);
+    const statuses = (await send.sendLog(LEAD)).map(row => row.status);
     assert.deepEqual(statuses, ["blocked"]);
   });
 
   test("a failed send is logged and can be retried", async () => {
-    const hash = approvedProspect();
+    const hash = await approvedProspect();
     process.env.OUTREACH_SEND_MODE = "live";
     writeToken();
     const failing = fakeFetch(() => json({ error: { message: "Mailbox full" } }, 403));
     const outcome = await send.sendApproved(LEAD, "info@example.de", hash, failing.fn);
     assert.equal(outcome.code, 502);
-    assert.equal(send.sendLog(LEAD)[0].status, "failed");
-    assert.equal(send.sentAt(LEAD), "");
+    assert.equal((await send.sendLog(LEAD))[0].status, "failed");
+    assert.equal((await send.sentAt(LEAD)), "");
     const ok = fakeFetch(() => new Response(null, { status: 202 }));
     assert.equal((await send.sendApproved(LEAD, "info@example.de", hash, ok.fn)).code, 200);
   });
 });
 
 describe("do-not-contact entries", () => {
-  test("accept addresses and domains, reject anything else", () => {
+  test("accept addresses and domains, reject anything else", async () => {
     assert.deepEqual(dnc.parseEntry(" Info@Example.DE "), { value: "info@example.de", kind: "email" });
     assert.deepEqual(dnc.parseEntry("https://www.example.de/kontakt"), { value: "example.de", kind: "domain" });
     assert.deepEqual(dnc.parseEntry("@example.de"), { value: "example.de", kind: "domain" });

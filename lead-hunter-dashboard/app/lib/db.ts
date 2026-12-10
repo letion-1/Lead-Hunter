@@ -1,15 +1,16 @@
-// SQLite data layer for the dashboard. One database file shared with the Python
-// workers (lead_db.py); schema in ../db/schema.sql. node:sqlite is synchronous, so
-// each call below runs to completion before another request can touch the database
-// from this process. Multi-statement writes use BEGIN IMMEDIATE so the Python
-// workers cannot interleave.
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+// Data layer for the dashboard. Local mode keeps one SQLite file per workspace (shared
+// with the Python workers through lead_db.py); with DATABASE_URL set (Supabase) each
+// workspace is a Postgres schema. Schema in ../db/schema.sql; see sql.ts for how one
+// query runs on both. Multi-statement writes go through database().tx().
+import type { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { domainKey, phoneKey } from "./identity";
+import { ddlPath, inTx, postgresDb, schemaFor, sqliteDb, usePostgres, WORKSPACE_TABLES, type Db } from "./sql";
 import { currentTenant } from "./tenant";
 
-export const rootDir = path.resolve(process.cwd(), "..");
+export const rootDir = process.env.LEAD_HUNTER_ROOT || path.resolve(process.cwd(), "..");
 /** The default workspace's folder (lead_data/). Use workspaceDir() for the current one. */
 export const dataDir = path.join(rootDir, "lead_data");
 
@@ -31,33 +32,41 @@ export type ApprovalEvent = {
   id: number; lead_number: string; action: ApprovalAction; actor: string; reason: string;
   content_hash: string; created_at: string;
 };
+export type { Db } from "./sql";
 
-type GlobalWithDb = typeof globalThis & { __leadHunterDbs?: Map<string, DatabaseSync> };
+type GlobalWithDb = typeof globalThis & { __leadHunterDbs?: Map<string, DatabaseSync>; __leadHunterPgDbs?: Map<string, Db> };
 
 /** The default workspace's database: LEAD_HUNTER_DB, or lead_data/lead_hunter.db. */
 export function defaultDatabaseFile(): string {
   return process.env.LEAD_HUNTER_DB || path.join(dataDir, "lead_hunter.db");
 }
 
-/** The current workspace's database file. */
+/** The current workspace's database file (SQLite). */
 export function databaseFile(): string {
   return currentTenant()?.dbFile || defaultDatabaseFile();
 }
 
-/** The current workspace's folder: its database, connections, media and job files. */
+/** The current workspace's local folder: job files, media while rendering, tokens (SQLite mode). */
 export function workspaceDir(): string {
+  if (usePostgres()) {
+    // Vercel can only write to the temp folder; the shared copy is in Supabase (files.ts).
+    const base = process.env.LEAD_HUNTER_WORK_DIR || (process.env.VERCEL ? path.join(tmpdir(), "lead-hunter") : path.join(rootDir, "lead_data", "work"));
+    return path.join(base, currentTenant()?.slug || "default");
+  }
   return path.dirname(path.resolve(databaseFile()));
 }
 
-/** Open (once per process and workspace) and bring the schema up to date. */
-export function getDb(): DatabaseSync {
+/** The current workspace's SQLite connection (local mode only), for the few synchronous readers. */
+export function openSqlite(): DatabaseSync {
   const holder = globalThis as GlobalWithDb;
   const open = (holder.__leadHunterDbs ??= new Map());
   const file = databaseFile();
   const cached = open.get(file);
   if (cached) return cached;
   if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
+  // Loaded on demand so a Postgres deployment never needs node:sqlite.
+  const { DatabaseSync: Sqlite } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const db = new Sqlite(file);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;");
   db.exec(readFileSync(path.join(rootDir, "db", "schema.sql"), "utf8"));
   // Columns added after a table first shipped (CREATE TABLE IF NOT EXISTS cannot add them).
@@ -68,24 +77,30 @@ export function getDb(): DatabaseSync {
   return db;
 }
 
+/** The current workspace's database. */
+export function database(): Db {
+  if (usePostgres()) {
+    const holder = globalThis as GlobalWithDb;
+    const cache = (holder.__leadHunterPgDbs ??= new Map());
+    const schema = schemaFor(currentTenant()?.slug || "default");
+    const joined = inTx(`pg:${schema}`);
+    if (joined) return joined;
+    let db = cache.get(schema);
+    if (!db) { db = postgresDb(schema, WORKSPACE_TABLES, ddlPath(rootDir, "schema")); cache.set(schema, db); }
+    return db;
+  }
+  const file = databaseFile();
+  return inTx(`sqlite:${file}`) || sqliteDb(openSqlite, `sqlite:${file}`);
+}
+
 export function closeDb(): void {
   const holder = globalThis as GlobalWithDb;
   for (const db of holder.__leadHunterDbs?.values() || []) db.close();
   holder.__leadHunterDbs = undefined;
+  holder.__leadHunterPgDbs = undefined;
 }
 
-export function tx<T>(work: (db: DatabaseSync) => T): T {
-  const db = getDb();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = work(db);
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
+export const tx = <T>(work: (db: Db) => Promise<T>): Promise<T> => database().tx(work);
 
 export const now = () => new Date().toISOString();
 
@@ -114,12 +129,12 @@ function asLead(row: unknown): Lead {
   return lead;
 }
 
-export function listProspects(): Lead[] {
-  return getDb().prepare(PROSPECT_VIEW + " ORDER BY p.rowid").all().map(asLead);
+export async function listProspects(): Promise<Lead[]> {
+  return (await database().all(PROSPECT_VIEW + " ORDER BY p.created_at, p.lead_number")).map(asLead);
 }
 
-export function getProspect(leadNumber: string): Lead | null {
-  const row = getDb().prepare(PROSPECT_VIEW + " WHERE p.lead_number = ?").get(leadNumber);
+export async function getProspect(leadNumber: string): Promise<Lead | null> {
+  const row = await database().get(PROSPECT_VIEW + " WHERE p.lead_number = ?", [leadNumber]);
   return row ? asLead(row) : null;
 }
 
@@ -132,21 +147,18 @@ const PROSPECT_TEXT_FIELDS = [
 ] as const;
 
 /** Insert new imported prospects. Fails (and inserts nothing) if any id already exists. */
-export function insertImportedProspects(rows: Lead[]): number {
-  return tx(db => {
+export async function insertImportedProspects(rows: Lead[]): Promise<number> {
+  return tx(async db => {
     const stamp = now();
     const columns = ["lead_number", ...PROSPECT_TEXT_FIELDS, "origin", "domain", "phone_key", "created_at", "updated_at"];
-    const insert = db.prepare(
-      `INSERT INTO prospects (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`
-    );
+    const sql = `INSERT INTO prospects (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
     for (const row of rows) {
-      const values: SQLInputValue[] = [
+      await db.run(sql, [
         row.lead_number,
         ...PROSPECT_TEXT_FIELDS.map(field => (row[field] ?? "").trim()),
         "imported", domainKey(row.website || ""), phoneKey(row.phone || ""),
         row.imported_at || stamp, stamp,
-      ];
-      insert.run(...values);
+      ]);
     }
     return rows.length;
   });
@@ -154,48 +166,43 @@ export function insertImportedProspects(rows: Lead[]): number {
 
 // ------------------------------------------------------------------ reviews
 
-export function getReview(leadNumber: string): ReviewRecord | null {
-  const row = getDb().prepare("SELECT * FROM reviews WHERE lead_number = ?").get(leadNumber);
+export async function getReview(leadNumber: string): Promise<ReviewRecord | null> {
+  const row = await database().get("SELECT * FROM reviews WHERE lead_number = ?", [leadNumber]);
   return row ? plain<ReviewRecord>(row) : null;
 }
 
 /** Save the current decision and append it to the history (only when something changed). */
-export function saveReview(leadNumber: string, decision: Decision, notes: string, reviewer: string): ReviewRecord {
-  return tx(db => {
-    const prior = db.prepare("SELECT decision, notes FROM reviews WHERE lead_number = ?").get(leadNumber) as
-      { decision: string; notes: string } | undefined;
+export async function saveReview(leadNumber: string, decision: Decision, notes: string, reviewer: string): Promise<ReviewRecord> {
+  return tx(async db => {
+    const prior = await db.get<{ decision: string; notes: string }>("SELECT decision, notes FROM reviews WHERE lead_number = ?", [leadNumber]);
     const record: ReviewRecord = { lead_number: leadNumber, decision, notes, reviewer, updated_at: now() };
     if (prior && prior.decision === decision && prior.notes === notes) {
-      return plain<ReviewRecord>(db.prepare("SELECT * FROM reviews WHERE lead_number = ?").get(leadNumber));
+      return plain<ReviewRecord>(await db.get("SELECT * FROM reviews WHERE lead_number = ?", [leadNumber]));
     }
     if (!prior && decision === "PENDING" && !notes) return record;
-    db.prepare(`INSERT INTO reviews (lead_number, decision, notes, reviewer, updated_at) VALUES (?, ?, ?, ?, ?)
+    await db.run(`INSERT INTO reviews (lead_number, decision, notes, reviewer, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (lead_number) DO UPDATE SET decision = excluded.decision, notes = excluded.notes,
-      reviewer = excluded.reviewer, updated_at = excluded.updated_at`)
-      .run(leadNumber, decision, notes, reviewer, record.updated_at);
-    db.prepare(`INSERT INTO review_events (lead_number, decision, notes, reviewer, source, created_at)
-      VALUES (?, ?, ?, ?, 'dashboard', ?)`).run(leadNumber, decision, notes, reviewer, record.updated_at);
+      reviewer = excluded.reviewer, updated_at = excluded.updated_at`, [leadNumber, decision, notes, reviewer, record.updated_at]);
+    await db.run(`INSERT INTO review_events (lead_number, decision, notes, reviewer, source, created_at)
+      VALUES (?, ?, ?, ?, 'dashboard', ?)`, [leadNumber, decision, notes, reviewer, record.updated_at]);
     return record;
   });
 }
 
-export function reviewHistory(leadNumber: string): ReviewEvent[] {
-  return getDb().prepare("SELECT * FROM review_events WHERE lead_number = ? ORDER BY id DESC")
-    .all(leadNumber).map(row => plain<ReviewEvent>(row));
+export async function reviewHistory(leadNumber: string): Promise<ReviewEvent[]> {
+  return (await database().all("SELECT * FROM review_events WHERE lead_number = ? ORDER BY id DESC", [leadNumber])).map(row => plain<ReviewEvent>(row));
 }
 
 // ----------------------------------------------------------------- research
 
-export function getResearchData<T>(leadNumber: string): T | null {
-  const row = getDb().prepare("SELECT data FROM research_results WHERE lead_number = ?").get(leadNumber) as
-    { data: string } | undefined;
+export async function getResearchData<T>(leadNumber: string): Promise<T | null> {
+  const row = await database().get<{ data: string }>("SELECT data FROM research_results WHERE lead_number = ?", [leadNumber]);
   return row ? JSON.parse(row.data) as T : null;
 }
 
-export function allResearchData<T>(): Record<string, T> {
+export async function allResearchData<T>(): Promise<Record<string, T>> {
   const result: Record<string, T> = {};
-  for (const row of getDb().prepare("SELECT lead_number, data FROM research_results").all() as
-    { lead_number: string; data: string }[]) {
+  for (const row of await database().all<{ lead_number: string; data: string }>("SELECT lead_number, data FROM research_results")) {
     result[row.lead_number] = JSON.parse(row.data) as T;
   }
   return result;
@@ -203,14 +210,14 @@ export function allResearchData<T>(): Record<string, T> {
 
 // ---------------------------------------------------------------- proposals
 
-export function getProposal(leadNumber: string): ProposalRow | null {
-  const row = getDb().prepare("SELECT * FROM proposals WHERE lead_number = ?").get(leadNumber);
+export async function getProposal(leadNumber: string): Promise<ProposalRow | null> {
+  const row = await database().get("SELECT * FROM proposals WHERE lead_number = ?", [leadNumber]);
   return row ? plain<ProposalRow>(row) : null;
 }
 
-export function allProposals(): Record<string, ProposalRow> {
+export async function allProposals(): Promise<Record<string, ProposalRow>> {
   const result: Record<string, ProposalRow> = {};
-  for (const row of getDb().prepare("SELECT * FROM proposals").all()) {
+  for (const row of await database().all("SELECT * FROM proposals")) {
     const proposal = plain<ProposalRow>(row);
     result[proposal.lead_number] = proposal;
   }
@@ -224,23 +231,21 @@ const PROPOSAL_COLUMNS = [
 ] as const;
 
 /** Insert or replace a proposal row (callers enforce the business rules inside tx()). */
-export function writeProposal(db: DatabaseSync, proposal: ProposalRow): void {
-  db.prepare(`INSERT INTO proposals (${PROPOSAL_COLUMNS.join(", ")})
+export async function writeProposal(db: Db, proposal: ProposalRow): Promise<void> {
+  await db.run(`INSERT INTO proposals (${PROPOSAL_COLUMNS.join(", ")})
     VALUES (${PROPOSAL_COLUMNS.map(() => "?").join(", ")})
     ON CONFLICT (lead_number) DO UPDATE SET
-    ${PROPOSAL_COLUMNS.filter(c => c !== "lead_number").map(c => `${c} = excluded.${c}`).join(", ")}`)
-    .run(...PROPOSAL_COLUMNS.map(column => proposal[column]));
+    ${PROPOSAL_COLUMNS.filter(c => c !== "lead_number").map(c => `${c} = excluded.${c}`).join(", ")}`,
+  PROPOSAL_COLUMNS.map(column => proposal[column]));
 }
 
-export function addApprovalEvent(db: DatabaseSync, event: Omit<ApprovalEvent, "id">): void {
-  db.prepare(`INSERT INTO approval_events (lead_number, action, actor, reason, content_hash, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)`)
-    .run(event.lead_number, event.action, event.actor, event.reason, event.content_hash, event.created_at);
+export async function addApprovalEvent(db: Db, event: Omit<ApprovalEvent, "id">): Promise<void> {
+  await db.run(`INSERT INTO approval_events (lead_number, action, actor, reason, content_hash, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)`, [event.lead_number, event.action, event.actor, event.reason, event.content_hash, event.created_at]);
 }
 
-export function approvalHistory(leadNumber: string): ApprovalEvent[] {
-  return getDb().prepare("SELECT * FROM approval_events WHERE lead_number = ? ORDER BY id DESC")
-    .all(leadNumber).map(row => plain<ApprovalEvent>(row));
+export async function approvalHistory(leadNumber: string): Promise<ApprovalEvent[]> {
+  return (await database().all("SELECT * FROM approval_events WHERE lead_number = ? ORDER BY id DESC", [leadNumber])).map(row => plain<ApprovalEvent>(row));
 }
 
 export function reviewerName(): string {
@@ -267,27 +272,26 @@ export type RankedProspect = {
 
 function asOpportunity(row: unknown): Opportunity {
   const raw = plain<Record<string, unknown>>(row);
-  return { ...raw, reasons: JSON.parse(String(raw.reasons)), evidence: JSON.parse(String(raw.evidence)) } as Opportunity;
+  return { ...raw, id: Number(raw.id), fit: Number(raw.fit), reasons: JSON.parse(String(raw.reasons)), evidence: JSON.parse(String(raw.evidence)) } as Opportunity;
 }
 
-export function allOpportunities(): Record<string, Opportunity[]> {
+export async function allOpportunities(): Promise<Record<string, Opportunity[]>> {
   const result: Record<string, Opportunity[]> = {};
-  for (const row of getDb().prepare("SELECT * FROM opportunities ORDER BY lead_number, fit DESC, id").all()) {
+  for (const row of await database().all("SELECT * FROM opportunities ORDER BY lead_number, fit DESC, id")) {
     const opp = asOpportunity(row);
     (result[opp.lead_number] ||= []).push(opp);
   }
   return result;
 }
 
-export function opportunitiesFor(leadNumber: string): Opportunity[] {
-  return getDb().prepare("SELECT * FROM opportunities WHERE lead_number = ? ORDER BY fit DESC, id")
-    .all(leadNumber).map(asOpportunity);
+export async function opportunitiesFor(leadNumber: string): Promise<Opportunity[]> {
+  return (await database().all("SELECT * FROM opportunities WHERE lead_number = ? ORDER BY fit DESC, id", [leadNumber])).map(asOpportunity);
 }
 
 /** Researched prospects ranked by score. Rejected prospects are left out. */
-export function rankedProspects(limit = 30): RankedProspect[] {
-  const db = getDb();
-  const rows = db.prepare(`
+export async function rankedProspects(limit = 30): Promise<RankedProspect[]> {
+  const db = database();
+  const rows = await db.all(`
     SELECT p.lead_number, p.company, p.website, p.category, p.address, p.phone, p.review_count, p.review_rating,
            COALESCE(r.decision, 'PENDING') AS human_decision,
            EXISTS (SELECT 1 FROM proposals d WHERE d.lead_number = p.lead_number) AS has_proposal,
@@ -297,8 +301,8 @@ export function rankedProspects(limit = 30): RankedProspect[] {
     LEFT JOIN reviews r ON r.lead_number = p.lead_number
     WHERE COALESCE(r.decision, 'PENDING') <> 'REJECTED'
     ORDER BY s.score DESC, p.company
-    LIMIT ?`).all(limit) as Record<string, unknown>[];
-  const opps = db.prepare("SELECT * FROM opportunities WHERE lead_number = ? ORDER BY fit DESC, id");
+    LIMIT ?`, [limit]);
+  const all = await allOpportunities();
   return rows.map((row, index) => ({
     rank: index + 1,
     lead_number: String(row.lead_number), company: String(row.company), website: String(row.website),
@@ -307,21 +311,23 @@ export function rankedProspects(limit = 30): RankedProspect[] {
     human_decision: String(row.human_decision), has_proposal: Boolean(row.has_proposal),
     score: Number(row.score), breakdown: JSON.parse(String(row.breakdown)), reasons: JSON.parse(String(row.reasons)),
     top_service: String(row.top_service), research_status: String(row.research_status), scored_at: String(row.scored_at),
-    opportunities: opps.all(String(row.lead_number)).map(asOpportunity),
+    opportunities: all[String(row.lead_number)] || [],
   }));
 }
 
 export type Coverage = { prospects: number; researched: number; unreadable: number; rejected: number };
 
 /** researched = scored; unreadable = website could not be read yet (timeout or blocked), will be retried. */
-export function researchCoverage(): Coverage {
-  const row = getDb().prepare(`
+export async function researchCoverage(): Promise<Coverage> {
+  const db = database();
+  const counts = await db.get<{ prospects: number; researched: number; rejected: number }>(`
     SELECT (SELECT COUNT(*) FROM prospects) AS prospects,
            (SELECT COUNT(*) FROM prospect_scores) AS researched,
-           (SELECT COUNT(*) FROM research_results r WHERE json_type(r.data, '$.signals') IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM prospect_scores s WHERE s.lead_number = r.lead_number)) AS unreadable,
-           (SELECT COUNT(*) FROM reviews WHERE decision = 'REJECTED') AS rejected`).get() as Coverage;
-  return { ...row };
+           (SELECT COUNT(*) FROM reviews WHERE decision = 'REJECTED') AS rejected`);
+  const unscored = await db.all<{ data: string }>(`SELECT r.data FROM research_results r
+    WHERE NOT EXISTS (SELECT 1 FROM prospect_scores s WHERE s.lead_number = r.lead_number)`);
+  const unreadable = unscored.filter(row => { try { return (JSON.parse(row.data) as { signals?: unknown }).signals != null; } catch { return false; } }).length;
+  return { prospects: Number(counts?.prospects || 0), researched: Number(counts?.researched || 0), unreadable, rejected: Number(counts?.rejected || 0) };
 }
 
 export type Service = { id: string; en: string; de: string; summary: string };

@@ -9,15 +9,15 @@ import { approveDraft, revokeApproval } from "../../proposal-store";
 const LEAD_ID = /^(?:[0-9]{1,5}|imp-[a-f0-9]{24})$/;
 
 export async function GET(request: Request) {
-  if (!isLocalRequest(request)) return localOnly();
+  if (!(await isLocalRequest(request))) return localOnly();
   const lead = new URL(request.url).searchParams.get("lead") || "";
   if (!LEAD_ID.test(lead)) return Response.json({ error: "Invalid lead" }, { status: 400 });
-  if (!getProspect(lead)) return Response.json({ error: "Prospect not found" }, { status: 404 });
-  return Response.json({ history: approvalHistory(lead) }, { headers: { "Cache-Control": "no-store" } });
+  if (!(await getProspect(lead))) return Response.json({ error: "Prospect not found" }, { status: 404 });
+  return Response.json({ history: (await approvalHistory(lead)) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) return localOnly();
+  if (!(await isLocalWrite(request))) return localOnly();
   const body = await readJsonObject(request, 4000);
   if (!body) return Response.json({ error: "Invalid JSON" }, { status: 400 });
   const lead = body.lead_number;
@@ -30,14 +30,14 @@ export async function POST(request: Request) {
       if (body.confirm !== true || typeof body.content_hash !== "string" || !/^[a-f0-9]{64}$/.test(body.content_hash)) {
         return Response.json({ error: "Approval must be confirmed for the version you reviewed." }, { status: 400 });
       }
-      outcome = approveDraft(lead, body.content_hash, reviewerName(), reason);
+      outcome = await approveDraft(lead, body.content_hash, reviewerName(), reason);
     } else if (body.action === "revoke") {
-      outcome = revokeApproval(lead, reviewerName(), reason || "Revoked by reviewer");
+      outcome = await revokeApproval(lead, reviewerName(), reason || "Revoked by reviewer");
     } else {
       return Response.json({ error: "Invalid action" }, { status: 400 });
     }
     if ("error" in outcome) return Response.json({ error: outcome.error }, { status: outcome.code });
-    return Response.json({ ok: true, proposal: outcome.proposal, history: approvalHistory(lead) },
+    return Response.json({ ok: true, proposal: outcome.proposal, history: (await approvalHistory(lead)) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Approval change failed", error);

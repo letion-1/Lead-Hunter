@@ -7,9 +7,9 @@
 // use a Page access token from Meta's tools (META_PAGE_TOKEN). Tokens are kept in
 // lead_data/connections/ (git-ignored), never in the database or the repo.
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { databaseFile } from "./db";
+import { readConnection, writeConnection } from "./connections";
 import type { Platform } from "./social-copy";
 import { setting, settingsEnv } from "./settings";
 import { currentTenant } from "./tenant";
@@ -35,20 +35,18 @@ export function configured(platform: Platform): boolean {
   }
 }
 
-const tokenFile = (platform: Platform) => path.join(path.dirname(path.resolve(databaseFile())), "connections", `${platform}.json`);
 export function readToken(platform: Platform): Token | null {
   if (platform === "facebook" || platform === "instagram") {
     const page = setting("META_PAGE_TOKEN");
     return page ? { access_token: page } : null;
   }
-  try { return JSON.parse(readFileSync(tokenFile(platform), "utf8")) as Token; } catch { return null; }
+  try { return JSON.parse(readConnection(`${platform}.json`) || "null") as Token | null; } catch { return null; }
 }
-export function saveToken(platform: Platform, token: Token): void {
-  mkdirSync(path.dirname(tokenFile(platform)), { recursive: true });
-  writeFileSync(tokenFile(platform), JSON.stringify(token), { encoding: "utf8", mode: 0o600 });
+export async function saveToken(platform: Platform, token: Token): Promise<void> {
+  await writeConnection(`${platform}.json`, JSON.stringify(token));
 }
-export function disconnect(platform: Platform): void {
-  rmSync(tokenFile(platform), { force: true });
+export async function disconnect(platform: Platform): Promise<void> {
+  await writeConnection(`${platform}.json`, null);
 }
 export const connected = (platform: Platform) => configured(platform) && Boolean(readToken(platform));
 
@@ -64,7 +62,9 @@ const expiry = (json: Record<string, unknown>) => Date.now() + (Number(json.expi
 // ------------------------------------------------------------------ sign-in
 // Pending browser sign-ins, keyed by the state parameter (PKCE verifier kept server-side).
 type Pending = { platform: Platform; verifier: string; redirect: string; created: number; workspace: string };
-const pending = ((globalThis as { __socialPending?: Map<string, Pending> }).__socialPending ??= new Map());
+// Pending sign-ins are kept with the workspace's connections, so the callback works on
+// any server instance (several run at once on Vercel).
+const pendingName = (state: string) => `pending/${state.replace(/[^a-z0-9_-]/gi, "").slice(0, 64)}.json`;
 
 const pkce = () => {
   const verifier = randomBytes(48).toString("base64url");
@@ -88,8 +88,7 @@ export async function startSignIn(platform: Platform, origin: string, post: Fetc
   const state = randomBytes(18).toString("base64url");
   const { verifier, challenge } = pkce();
   const redirect = `${origin}/api/social/callback/${platform}`;
-  for (const [key, value] of pending) if (Date.now() - value.created > 15 * 60_000) pending.delete(key);
-  pending.set(state, { platform, verifier, redirect, created: Date.now(), workspace: currentTenant()?.slug || "default" });
+  await writeConnection(pendingName(state), JSON.stringify({ platform, verifier, redirect, created: Date.now(), workspace: currentTenant()?.slug || "default" } satisfies Pending));
   const query = (fields: Record<string, string>) => new URLSearchParams(fields).toString().replace(/\+/g, "%20");
   if (platform === "x") {
     return { kind: "redirect", url: `https://x.com/i/oauth2/authorize?${query({ response_type: "code", client_id: String(env.X_CLIENT_ID),
@@ -107,8 +106,10 @@ export async function startSignIn(platform: Platform, origin: string, post: Fetc
 
 /** Finish a browser sign-in from the callback's code and state. */
 export async function finishSignIn(platform: Platform, code: string, state: string, post: Fetch = fetch): Promise<void> {
-  const entry = pending.get(state);
-  pending.delete(state);
+  let entry: Pending | undefined;
+  try { entry = JSON.parse(readConnection(pendingName(state)) || "null") || undefined; } catch { entry = undefined; }
+  await writeConnection(pendingName(state), null);
+  if (entry && Date.now() - entry.created > 15 * 60_000) entry = undefined;
   if (!entry || entry.platform !== platform || entry.workspace !== (currentTenant()?.slug || "default")) {
     throw new Error("This sign-in link expired or was not started here. Start again.");
   }
@@ -119,7 +120,7 @@ export async function finishSignIn(platform: Platform, code: string, state: stri
       client_id: String(env.X_CLIENT_ID), redirect_uri: entry.redirect, code_verifier: entry.verifier }, post, basic);
     if (status !== 200) throw new Error(`X sign-in failed: ${json.error_description || json.error || status}`);
     const me = await (await post("https://api.x.com/2/users/me", { headers: { Authorization: `Bearer ${json.access_token}` } })).json().catch(() => ({})) as { data?: { username?: string } };
-    saveToken("x", { access_token: String(json.access_token), refresh_token: String(json.refresh_token || ""), expires_at: expiry(json),
+    await saveToken("x", { access_token: String(json.access_token), refresh_token: String(json.refresh_token || ""), expires_at: expiry(json),
       account: me.data?.username ? `@${me.data.username}` : "" });
     return;
   }
@@ -129,7 +130,7 @@ export async function finishSignIn(platform: Platform, code: string, state: stri
     if (status !== 200) throw new Error(`LinkedIn sign-in failed: ${json.error_description || json.error || status}`);
     const me = await (await post("https://api.linkedin.com/v2/userinfo", { headers: { Authorization: `Bearer ${json.access_token}` } })).json().catch(() => ({})) as { sub?: string; name?: string };
     if (!me.sub) throw new Error("LinkedIn did not return your member id.");
-    saveToken("linkedin", { access_token: String(json.access_token), expires_at: expiry(json), account: me.name || "", open_id: me.sub });
+    await saveToken("linkedin", { access_token: String(json.access_token), expires_at: expiry(json), account: me.name || "", open_id: me.sub });
     return;
   }
   if (platform === "tiktok") {
@@ -137,7 +138,7 @@ export async function finishSignIn(platform: Platform, code: string, state: stri
       client_secret: String(env.TIKTOK_CLIENT_SECRET), code, grant_type: "authorization_code", redirect_uri: entry.redirect,
       code_verifier: entry.verifier }, post);
     if (status !== 200 || !json.access_token) throw new Error(`TikTok sign-in failed: ${json.error_description || json.error || status}`);
-    saveToken("tiktok", { access_token: String(json.access_token), refresh_token: String(json.refresh_token || ""), expires_at: expiry(json),
+    await saveToken("tiktok", { access_token: String(json.access_token), refresh_token: String(json.refresh_token || ""), expires_at: expiry(json),
       open_id: String(json.open_id || "") });
     return;
   }
@@ -150,7 +151,7 @@ export async function pollDevice(deviceCode: string, post: Fetch = fetch): Promi
     client_secret: String(setting("GOOGLE_OAUTH_CLIENT_SECRET")), device_code: deviceCode,
     grant_type: "urn:ietf:params:oauth:grant-type:device_code" }, post);
   if (status === 200 && json.access_token) {
-    saveToken("youtube", { access_token: String(json.access_token), refresh_token: String(json.refresh_token || ""), expires_at: expiry(json), account: "YouTube" });
+    await saveToken("youtube", { access_token: String(json.access_token), refresh_token: String(json.refresh_token || ""), expires_at: expiry(json), account: "YouTube" });
     return "connected";
   }
   return json.error === "authorization_pending" || json.error === "slow_down" ? "pending" : "expired";
@@ -177,7 +178,7 @@ export async function accessToken(platform: Platform, post: Fetch = fetch): Prom
   if (!result || result.status !== 200 || !result.json.access_token) throw new Error(`The ${platform} sign-in expired. Connect it again on the Social page.`);
   const next: Token = { ...token, access_token: String(result.json.access_token), expires_at: expiry(result.json),
     refresh_token: String(result.json.refresh_token || token.refresh_token || "") };
-  saveToken(platform, next);
+  await saveToken(platform, next);
   return next;
 }
 

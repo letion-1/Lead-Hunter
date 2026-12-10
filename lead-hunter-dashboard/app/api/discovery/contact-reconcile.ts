@@ -2,10 +2,8 @@
  * Read-only join of saved, publicly published business contacts into Discovery rows.
  * No files are modified here. No outreach is performed.
  */
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { parse } from "csv-parse/sync";
-import { workspaceDir } from "../../lib/db";
+import { readStored } from "../../lib/files";
 
 type CsvRow = Record<string, string>;
 
@@ -43,13 +41,8 @@ function validPublishedMatch(contact: CsvRow, lead: CsvRow): boolean {
  */
 export async function reconcileDiscoveryRows(rows: CsvRow[]): Promise<CsvRow[]> {
   if (!rows.length) return [];
-  let text = "";
-  try {
-    text = await readFile(path.join(workspaceDir(), "intrigue_email_contacts.csv"), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return rows.map(row => ({ ...row }));
-  }
+  const text = await readStored("intrigue_email_contacts.csv");
+  if (text === null) return rows.map(row => ({ ...row }));
   if (!text.trim()) return rows.map(row => ({ ...row }));
   const contacts = parse(text, { columns: true, bom: true, skip_empty_lines: true }) as CsvRow[];
   const index = new Map<string, CsvRow[]>();

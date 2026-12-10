@@ -7,7 +7,7 @@ import { prepareDraft, readDraft, saveNewDraft } from "../../proposal-store";
 import { setting } from "../../lib/settings";
 
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) return localOnly();
+  if (!(await isLocalWrite(request))) return localOnly();
   const body = await readJsonObject(request, 300);
   const limit = Number(body?.limit);
   if (!body || !Number.isInteger(limit) || limit < 1 || limit > 30 || typeof body.ai !== "boolean") {
@@ -20,10 +20,10 @@ export async function POST(request: Request) {
   const created: { lead_number: string; company: string; service: string; polished: boolean }[] = [];
   const skipped: { lead_number: string; company: string; reason: string }[] = [];
   try {
-    for (const prospect of rankedProspects(100)) {
+    for (const prospect of (await rankedProspects(100))) {
       if (created.length >= limit) break;
-      if (readDraft(prospect.lead_number)) continue;
-      const prepared = prepareDraft(prospect.lead_number);
+      if ((await readDraft(prospect.lead_number))) continue;
+      const prepared = await prepareDraft(prospect.lead_number);
       if ("error" in prepared) {
         skipped.push({ lead_number: prospect.lead_number, company: prospect.company, reason: prepared.error });
         continue;
@@ -34,7 +34,7 @@ export async function POST(request: Request) {
         ({ draft, polished } = await polishOutreach(draft, prepared.language, key,
           setting("OPENROUTER_MODEL") || "openai/gpt-4o-mini"));
       }
-      const outcome = saveNewDraft(prospect.lead_number, prepared.service, prepared.language, draft);
+      const outcome = await saveNewDraft(prospect.lead_number, prepared.service, prepared.language, draft);
       if ("error" in outcome) skipped.push({ lead_number: prospect.lead_number, company: prospect.company, reason: outcome.error });
       else created.push({ lead_number: prospect.lead_number, company: prospect.company, service: prepared.service, polished });
     }

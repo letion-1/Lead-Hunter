@@ -5,11 +5,11 @@ import { readResearchJob, startResearch } from "../../lib/research-runner";
 import { setting } from "../../lib/settings";
 
 export async function GET(request: Request) {
-  if (!isLocalRequest(request)) return localOnly();
+  if (!(await isLocalRequest(request))) return localOnly();
   try {
     const limit = Math.min(100, Math.max(1, Number(new URL(request.url).searchParams.get("limit")) || 30));
     return Response.json({
-      ranked: rankedProspects(limit), coverage: researchCoverage(), services: serviceCatalogue(),
+      ranked: (await rankedProspects(limit)), coverage: (await researchCoverage()), services: serviceCatalogue(),
       job: await readResearchJob(), aiConfigured: Boolean(setting("OPENROUTER_API_KEY")),
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
@@ -19,7 +19,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) return localOnly();
+  if (!(await isLocalWrite(request))) return localOnly();
   const body = await readJsonObject(request, 500);
   const limit = Number(body?.limit);
   if (!body || !Number.isInteger(limit) || limit < 1 || limit > 100 || typeof body.ai !== "boolean") {

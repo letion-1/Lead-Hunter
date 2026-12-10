@@ -4,9 +4,7 @@
 //
 // Needs an app registration (MS_CLIENT_ID) with "Allow public client flows" turned on.
 // The sign-in token is kept in lead_data/connections/microsoft.json (git-ignored).
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { databaseFile } from "./db";
+import { readConnection, writeConnection } from "./connections";
 import { setting } from "./settings";
 
 type Fetch = typeof fetch;
@@ -18,7 +16,6 @@ export type Token = { access_token: string; refresh_token: string; expires_at: n
 export type DeviceCode = { device_code: string; user_code: string; verification_uri: string; expires_in: number; interval: number; message: string };
 
 // Kept next to the database (lead_data/connections/ by default), never in the repo.
-const tokenFile = () => path.join(path.dirname(path.resolve(databaseFile())), "connections", "microsoft.json");
 const tenant = () => (setting("MS_TENANT") || "common").replace(/[^a-z0-9.-]/gi, "");
 const authority = () => `https://login.microsoftonline.com/${tenant()}/oauth2/v2.0`;
 
@@ -27,14 +24,13 @@ export function outlookConfigured(): boolean {
 }
 
 export function readToken(): Token | null {
-  try { return JSON.parse(readFileSync(tokenFile(), "utf8")) as Token; } catch { return null; }
+  try { return JSON.parse(readConnection("microsoft.json") || "null") as Token | null; } catch { return null; }
 }
-function saveToken(token: Token): void {
-  mkdirSync(path.dirname(tokenFile()), { recursive: true });
-  writeFileSync(tokenFile(), JSON.stringify(token), { encoding: "utf8", mode: 0o600 });
+async function saveToken(token: Token): Promise<void> {
+  await writeConnection("microsoft.json", JSON.stringify(token));
 }
-export function disconnect(): void {
-  rmSync(tokenFile(), { force: true });
+export async function disconnect(): Promise<void> {
+  await writeConnection("microsoft.json", null);
 }
 
 async function form(url: string, fields: Record<string, string>, post: Fetch): Promise<{ status: number; json: Record<string, unknown> }> {
@@ -77,7 +73,7 @@ export async function pollSignIn(deviceCode: string, post: Fetch = fetch): Promi
     grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: clientId, device_code: deviceCode,
   }, post);
   if (status === 200 && json.access_token) {
-    saveToken(toToken(json, await accountName(String(json.access_token), post)));
+    await saveToken(toToken(json, await accountName(String(json.access_token), post)));
     return "connected";
   }
   if (json.error === "authorization_pending" || json.error === "slow_down") return "pending";
@@ -96,7 +92,7 @@ export async function accessToken(post: Fetch = fetch): Promise<Token | null> {
   }, post);
   if (status !== 200 || !json.access_token) return null;
   const next = toToken({ ...json, refresh_token: json.refresh_token || token.refresh_token }, token.account);
-  saveToken(next);
+  await saveToken(next);
   return next;
 }
 

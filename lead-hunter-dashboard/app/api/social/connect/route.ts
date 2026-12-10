@@ -4,7 +4,7 @@ import { isPlatform } from "../../../lib/social-copy";
 import { disconnect, pollDevice, startSignIn } from "../../../lib/social-publish";
 
 export async function POST(request: Request) {
-  if (!isLocalWrite(request)) return localOnly();
+  if (!(await isLocalWrite(request))) return localOnly();
   if (!isAdmin()) return adminOnly();
   const body = await readJsonObject(request, 4000);
   if (!body || !isPlatform(body.platform)) return Response.json({ error: "Invalid platform" }, { status: 400 });
@@ -13,7 +13,7 @@ export async function POST(request: Request) {
     if (body.action === "poll" && body.platform === "youtube" && typeof body.device_code === "string" && body.device_code.length < 2000) {
       return Response.json({ result: await pollDevice(body.device_code) });
     }
-    if (body.action === "disconnect") { disconnect(body.platform); return Response.json({ ok: true }); }
+    if (body.action === "disconnect") { (await disconnect(body.platform)); return Response.json({ ok: true }); }
     return Response.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Sign-in failed" }, { status: 502 });

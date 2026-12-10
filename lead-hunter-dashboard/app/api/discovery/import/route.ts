@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { parse } from "csv-parse/sync";
-import { getDb, insertImportedProspects } from "../../../lib/db";
+import { database, insertImportedProspects } from "../../../lib/db";
 import { domainKey as domain, normalizeName as normalize, phoneKey } from "../../../lib/identity";
 import { isLocalRequest as localRequest } from "../../../lib/local-request";
 import { startResearch } from "../../../lib/research-runner";
@@ -10,7 +8,8 @@ import { reconcileDiscoveryRows } from "../contact-reconcile"; // INTRIGUE_DISCO
 
 type Row = Record<string, string>;
 import { setting } from "../../../lib/settings";
-import { workspaceDir } from "../../../lib/db";
+import { readStored } from "../../../lib/files";
+import { jobFile } from "../../../lib/discovery-run";
 type ImportStatus = "NEW" | "EXISTING" | "POSSIBLE_DUPLICATE";
 type Candidate = Row & {
   key: string;
@@ -18,39 +17,32 @@ type Candidate = Row & {
   match_reason: string;
 };
 
-const root = path.resolve(process.cwd(), "..");
-const jobs = () => path.join(workspaceDir(), "discovery_jobs");
 
 function keyOf(row: Row): string {
   const identity = [row.source_id || "", normalize(row.company), normalize(row.address || ""), phoneKey(row.phone || "")].join("|");
   return createHash("sha256").update(identity).digest("hex").slice(0, 24);
 }
 
-async function optionalCsv(file: string): Promise<Row[]> {
-  try {
-    const content = await readFile(file, "utf8");
-    return content.trim() ? parse(content, { columns: true, bom: true, skip_empty_lines: true }) as Row[] : [];
-  } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return [];
-    throw error;
-  }
+async function optionalCsv(rel: string): Promise<Row[]> {
+  const content = await readStored(rel);
+  return content?.trim() ? parse(content, { columns: true, bom: true, skip_empty_lines: true }) as Row[] : [];
 }
 
 async function candidateData() {
-  const job = JSON.parse(await readFile(path.join(jobs(), "latest.json"), "utf8")) as {
+  const job = JSON.parse(await readStored("discovery_jobs/latest.json") || "{}") as {
     id?: string; status?: string; city?: string; industry?: string; country?: string;
   };
   if (job.status !== "completed" || !job.id || !/^[a-f0-9-]{36}$/i.test(job.id)) {
     throw new Error("Complete a discovery run before importing.");
   }
-  const source = path.join(jobs(), job.id, "leads.csv");
+  const source = jobFile(job.id, "leads.csv");
   const rawCandidates = await reconcileDiscoveryRows(await optionalCsv(source));
-  const existing = getDb().prepare(
+  const existing = (await database().all(
     "SELECT company, phone, website, source_id FROM prospects"
-  ).all() as Row[];
-  const importedCount = (getDb().prepare(
+  )) as Row[];
+  const importedCount = ((await database().get(
     "SELECT COUNT(*) AS n FROM prospects WHERE origin = 'imported'"
-  ).get() as { n: number }).n;
+  )) as { n: number }).n;
   const seenKeys = new Set<string>();
   const candidates: Candidate[] = [];
 
@@ -162,7 +154,7 @@ export async function POST(request: Request) {
         imported_at: new Date().toISOString(),
       }));
       // One transaction: either every selected lead is added or none is.
-      insertImportedProspects(newRows);
+      await insertImportedProspects(newRows);
       // Feed the new businesses straight into website research and ranking (reads public pages only, sends nothing).
       const research = await startResearch({ limit: newRows.length, ai: Boolean(setting("OPENROUTER_API_KEY")),
         leads: newRows.map(row => row.lead_number) });

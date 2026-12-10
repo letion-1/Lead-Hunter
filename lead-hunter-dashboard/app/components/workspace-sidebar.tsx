@@ -26,6 +26,7 @@ const navigation: { section: string; items: { href: string; label: string; icon:
   { section: "WORKSPACE", items: [
     { href: "/overview", label: "Overview", icon: "overview", hint: "Your acquisition pulse" },
     { href: "/opportunities", label: "Top opportunities", icon: "opportunities", hint: "Ranked with reasons" },
+    { href: "/analytics", label: "Analytics", icon: "overview", hint: "What converts, who to contact next" },
     { href: "/", label: "Prospects", icon: "prospects", hint: "Review and qualify" },
   ] },
   { section: "ACQUISITION FLOW", items: [

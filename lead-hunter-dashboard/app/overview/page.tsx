@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import WorkspaceSidebar from "../components/workspace-sidebar";
+import { useMode } from "../components/use-mode";
 import { statusLabel } from "../components/status-labels";
 
 type ProposalItem = { lead_number: string; company: string; eligible: boolean; stale: boolean; ai_status: string; draft: { updated_at: string } | null };
@@ -14,6 +15,7 @@ type OverviewData = { proposals: ProposalsPayload | null; research: ResearchPayl
 
 export default function OverviewPage() {
   const [data, setData] = useState<OverviewData | null>(null);
+  const mode = useMode();
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -54,7 +56,7 @@ export default function OverviewPage() {
     <main className="main overview-main">
       <header className="topbar">
         <div><p className="eyebrow">INTRIGUE / MISSION CONTROL</p><h1>Overview<span className="title-period">.</span></h1><p className="subtitle">A clear view of your pipeline, from newly discovered leads to proposal drafts.</p></div>
-        <div className="header-actions"><button className="button-secondary" type="button" onClick={() => void refresh()} disabled={loading}>{loading ? "Updating…" : "Refresh data"}</button><span className="mode-label">LOCAL DEMO</span></div>
+        <div className="header-actions"><button className="button-secondary" type="button" onClick={() => void refresh()} disabled={loading}>{loading ? "Updating…" : "Refresh data"}</button><span className="mode-label">{mode === "hosted" ? "ONLINE" : "LOCAL"}</span></div>
       </header>
       {data?.errors.length ? <div className="error" role="alert">Some information could not be loaded: {data.errors.join(" · ")}. The other sections can still be used.</div> : null}
       <section className="metrics overview-metrics" aria-label="Pipeline statistics">

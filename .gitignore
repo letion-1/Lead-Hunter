@@ -30,3 +30,6 @@ out/
 *.before-*
 .DS_Store
 Thumbs.db
+
+# Backups made by tools/backup.mjs
+lead_backups/

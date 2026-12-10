@@ -1,10 +1,11 @@
 // Connect or disconnect a social platform. The person signs in on the platform's own page.
-import { isLocalWrite, localOnly, readJsonObject } from "../../../lib/local-request";
+import { adminOnly, isAdmin, isLocalWrite, localOnly, readJsonObject } from "../../../lib/local-request";
 import { isPlatform } from "../../../lib/social-copy";
 import { disconnect, pollDevice, startSignIn } from "../../../lib/social-publish";
 
 export async function POST(request: Request) {
   if (!isLocalWrite(request)) return localOnly();
+  if (!isAdmin()) return adminOnly();
   const body = await readJsonObject(request, 4000);
   if (!body || !isPlatform(body.platform)) return Response.json({ error: "Invalid platform" }, { status: 400 });
   try {

@@ -7,11 +7,12 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { databaseFile, getDb, now, reviewerName, rootDir } from "./lib/db";
+import { getDb, now, pythonExe, reviewerName, rootDir, workspaceDir } from "./lib/db";
 import {
   composeCopy, imageLines, PLATFORM_RULES, polishCopy, videoScript, withinLimit, type Language, type Platform,
 } from "./lib/social-copy";
 import { connected, publish, type Media } from "./lib/social-publish";
+import { setting, workerEnv } from "./lib/settings";
 
 type Fetch = typeof fetch;
 export type MediaKind = "none" | "image" | "video";
@@ -23,8 +24,8 @@ export type SocialPost = {
 export type SocialEvent = { id: number; post_id: number; action: string; actor: string; detail: string; content_hash: string; created_at: string };
 export type MediaState = { state: "none" | "rendering" | "ready" | "failed"; error?: string; voice?: boolean; stock?: boolean };
 
-export const mediaRoot = () => path.join(path.dirname(path.resolve(databaseFile())), "social");
-const python = () => process.env.SOCIAL_PYTHON || path.join(rootDir, ".venv", "Scripts", "python.exe");
+export const mediaRoot = () => path.join(workspaceDir(), "social");
+const python = () => process.env.SOCIAL_PYTHON || pythonExe();
 const worker = () => path.join(rootDir, "social_media.py");
 
 export function mediaFile(post: Pick<SocialPost, "media_path">): string {
@@ -56,14 +57,14 @@ export function renderMedia(batch: string, kind: "image" | "video", topic: strin
   writeFileSync(`${output}.json`, "", "utf8");
   const spec = kind === "image"
     ? { ...imageLines(topic, service, language), format: "square" }
-    : { lines: videoScript(topic, service, language).split("\n"), language, query: process.env.PEXELS_QUERY || "office teamwork business" };
+    : { lines: videoScript(topic, service, language).split("\n"), language, query: setting("PEXELS_QUERY") || "office teamwork business" };
   const specFile = path.join(dir, `${kind}-spec.json`);
   writeFileSync(specFile, JSON.stringify(spec), "utf8");
   if (!existsSync(python()) || !existsSync(worker())) {
     writeFileSync(`${output}.json`, JSON.stringify({ ok: false, error: "Python or social_media.py was not found." }), "utf8");
   } else {
     const child = spawn(python(), [worker(), kind, "--spec", specFile, "--output", output], {
-      cwd: rootDir, windowsHide: true, shell: false, detached: true, stdio: "ignore", env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+      cwd: rootDir, windowsHide: true, shell: false, detached: true, stdio: "ignore", env: workerEnv(),
     });
     child.unref();
   }
@@ -119,11 +120,11 @@ export async function createPosts(input: CreateInput, post: Fetch = fetch): Prom
   for (const kind of new Set(kinds.values())) {
     if (kind !== "none") paths[kind] = renderMedia(batch, kind, input.topic, input.service, input.language);
   }
-  const key = process.env.OPENROUTER_API_KEY;
+  const key = setting("OPENROUTER_API_KEY");
   const created: SocialPost[] = [];
   for (const platform of input.platforms) {
     let copy = composeCopy(input.topic, input.service, platform, input.language);
-    if (input.ai && key) copy = (await polishCopy(copy, platform, input.language, key, process.env.OPENROUTER_MODEL || "openai/gpt-4o-mini", post)).copy;
+    if (input.ai && key) copy = (await polishCopy(copy, platform, input.language, key, setting("OPENROUTER_MODEL") || "openai/gpt-4o-mini", post)).copy;
     const kind = kinds.get(platform) as MediaKind;
     const stamp = now();
     const result = getDb().prepare(`INSERT INTO social_posts (batch, platform, language, topic, service, title, text, media_kind, media_path, created_at, updated_at)
@@ -225,7 +226,7 @@ export async function publishPost(id: number, expectedHash: string, http: Fetch 
     if (!post) return fail(404, "Post not found.");
     const blocker = publishBlocker(post) || (post.approved_hash !== expectedHash ? "The post changed since you opened it. Reload and review it again." : null);
     if (blocker) return fail(409, blocker);
-    const base = process.env.SOCIAL_PUBLIC_BASE_URL?.replace(/\/+$/, "");
+    const base = setting("SOCIAL_PUBLIC_BASE_URL")?.replace(/\/+$/, "");
     const media: Media = { kind: post.media_kind, file: mediaFile(post),
       publicUrl: base && post.media_kind === "image" && /^https:\/\//.test(base) ? `${base}/${post.media_path}` : undefined };
     try {

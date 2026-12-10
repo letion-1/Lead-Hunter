@@ -13,6 +13,8 @@ Read-only: it looks businesses up and never contacts anyone.
 """
 from __future__ import annotations
 
+import os
+
 import argparse
 import csv
 import math
@@ -110,7 +112,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parent
     output = args.output.resolve()
-    jobs = (root / "lead_data" / "discovery_jobs").resolve()
+    jobs = (Path(os.environ.get("LEAD_HUNTER_DATA") or root / "lead_data") / "discovery_jobs").resolve()
     if output.name != "raw.csv" or not output.is_relative_to(jobs) or output.parent == jobs or not output.parent.is_dir():
         print("Refusing output path outside a Discovery job raw.csv", file=sys.stderr)
         return 2

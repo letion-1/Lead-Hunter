@@ -8,6 +8,7 @@ import {
   approvalBlocker, approvePost, createPosts, deletePost, events, listPosts, mediaState, postHash, publishBlocker, publishPost,
   readPost, rerender, revokePost, savePost, type MediaKind,
 } from "../../social-store";
+import { setting } from "../../lib/settings";
 
 const HASH = /^[a-f0-9]{64}$/;
 
@@ -26,7 +27,7 @@ function status() {
 export async function GET(request: Request) {
   if (!isLocalRequest(request)) return localOnly();
   return Response.json({ posts: listPosts().map(post => view(post.id)), platforms: status(),
-    aiConfigured: Boolean(process.env.OPENROUTER_API_KEY) }, { headers: { "Cache-Control": "no-store" } });
+    aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {

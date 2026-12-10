@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '5');
-UPDATE schema_meta SET value = '5' WHERE key = 'schema_version' AND value < '5';
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '6');
+UPDATE schema_meta SET value = '6' WHERE key = 'schema_version' AND value < '6';
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -256,3 +256,13 @@ CREATE TABLE IF NOT EXISTS social_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS social_events_post ON social_events (post_id, id);
+
+-- Phase 9: this workspace's own settings (sender name, API keys, platform keys...).
+-- They override the server's .env.local for this workspace only. Secret values are
+-- encrypted with LEAD_HUNTER_SECRET_KEY when it is set (required in hosted mode).
+CREATE TABLE IF NOT EXISTS workspace_settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);

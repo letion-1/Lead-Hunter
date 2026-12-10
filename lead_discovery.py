@@ -1,9 +1,10 @@
 ﻿import csv
+import os
 import requests
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-OUTPUT = ROOT / "lead_data" / "leads.csv"
+OUTPUT = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / "leads.csv"
 OUTPUT.parent.mkdir(parents=True, exist_ok=True)
 
 # First test: automotive businesses in Düsseldorf

@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "lead_data"
+DATA = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data")
 SCHEMA = ROOT / "db" / "schema.sql"
 
 DECISIONS = ("PENDING", "SHORTLIST", "NEEDS_RESEARCH", "REJECTED")

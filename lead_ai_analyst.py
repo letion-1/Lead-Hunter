@@ -12,9 +12,9 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 ROOT = Path(__file__).resolve().parent
-INPUT = ROOT / 'lead_data' / 'intrigue_leads_qualified.csv'
-OUTPUT = ROOT / 'lead_data' / 'intrigue_ai_review.csv'
-EVIDENCE_DIR = ROOT / 'lead_data' / 'evidence'
+INPUT = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / 'intrigue_leads_qualified.csv'
+OUTPUT = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / 'intrigue_ai_review.csv'
+EVIDENCE_DIR = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / 'evidence'
 WORDS = ('kontakt', 'contact', 'termin', 'appointment', 'booking', 'service', 'leistungen', 'angebot', 'anfrage', 'quote')
 
 class PageParser(HTMLParser):

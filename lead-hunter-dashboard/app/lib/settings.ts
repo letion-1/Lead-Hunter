@@ -1,0 +1,139 @@
+// Phase 9: per-workspace settings. A workspace's own value wins; otherwise the server's
+// environment (.env.local) is used, but only for the default workspace or for app-level
+// settings that every workspace may share (OAuth app ids, versions, limits). That way one
+// business never sends as another, or spends another's API credits.
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { databaseFile, getDb, now, reviewerName, workspaceDir } from "./db";
+import { currentTenant, hostedMode } from "./tenant";
+
+type Spec = { key: string; label: string; group: string; secret?: boolean; shared?: boolean; help?: string };
+export const SETTINGS: Spec[] = [
+  { key: "OUTREACH_SENDER_NAME", label: "Your name in emails", group: "Outreach" },
+  { key: "OUTREACH_SIGNATURE", label: "Signature lines (use \\n between lines)", group: "Outreach" },
+  { key: "OUTREACH_SEND_MODE", label: "Send mode (test or live)", group: "Outreach" },
+  { key: "OUTREACH_TEST_RECIPIENT", label: "Test emails go to", group: "Outreach" },
+  { key: "OUTREACH_DAILY_LIMIT", label: "Emails per day", group: "Outreach", shared: true },
+  { key: "FOLLOW_UP_DAYS", label: "Follow-up days (e.g. 4,9)", group: "Outreach", shared: true },
+  { key: "ANALYTICS_MIN_SAMPLE", label: "Emails before a lesson", group: "Analytics", shared: true },
+  { key: "OPENROUTER_API_KEY", label: "OpenRouter API key (AI wording and research)", group: "AI", secret: true },
+  { key: "OPENROUTER_MODEL", label: "OpenRouter model", group: "AI", shared: true },
+  { key: "BRAVE_SEARCH_API_KEY", label: "Brave Search API key", group: "Lead sources", secret: true },
+  { key: "BRAVE_STORAGE_RIGHTS_CONFIRMED", label: "Brave storage rights confirmed (1)", group: "Lead sources" },
+  { key: "X_BEARER_TOKEN", label: "X API bearer token (read)", group: "Lead sources", secret: true },
+  { key: "MS_CLIENT_ID", label: "Microsoft app (client) id", group: "Outlook", shared: true },
+  { key: "MS_TENANT", label: "Microsoft tenant", group: "Outlook", shared: true },
+  { key: "GOOGLE_SHEET_ID", label: "Google Sheet link or id", group: "Google Sheets" },
+  { key: "GOOGLE_SERVICE_ACCOUNT_JSON", label: "Service account key (paste the JSON)", group: "Google Sheets", secret: true },
+  { key: "GOOGLE_SERVICE_ACCOUNT_FILE", label: "Service account key file path (local only)", group: "Google Sheets" },
+  { key: "PEXELS_API_KEY", label: "Pexels API key (stock video)", group: "Social", secret: true },
+  { key: "PEXELS_QUERY", label: "Stock video search words", group: "Social", shared: true },
+  { key: "SOCIAL_PUBLIC_BASE_URL", label: "Public address of social media files", group: "Social" },
+  { key: "YOUTUBE_PRIVACY", label: "YouTube privacy (public, unlisted, private)", group: "Social" },
+  { key: "GOOGLE_OAUTH_CLIENT_ID", label: "Google OAuth client id (YouTube)", group: "Social", shared: true },
+  { key: "GOOGLE_OAUTH_CLIENT_SECRET", label: "Google OAuth client secret", group: "Social", secret: true, shared: true },
+  { key: "X_CLIENT_ID", label: "X OAuth client id", group: "Social", shared: true },
+  { key: "X_CLIENT_SECRET", label: "X OAuth client secret", group: "Social", secret: true, shared: true },
+  { key: "LINKEDIN_CLIENT_ID", label: "LinkedIn client id", group: "Social", shared: true },
+  { key: "LINKEDIN_CLIENT_SECRET", label: "LinkedIn client secret", group: "Social", secret: true, shared: true },
+  { key: "LINKEDIN_VERSION", label: "LinkedIn API version", group: "Social", shared: true },
+  { key: "TIKTOK_CLIENT_KEY", label: "TikTok client key", group: "Social", shared: true },
+  { key: "TIKTOK_CLIENT_SECRET", label: "TikTok client secret", group: "Social", secret: true, shared: true },
+  { key: "META_PAGE_TOKEN", label: "Meta Page access token", group: "Social", secret: true },
+  { key: "FACEBOOK_PAGE_ID", label: "Facebook Page id", group: "Social" },
+  { key: "INSTAGRAM_USER_ID", label: "Instagram user id", group: "Social" },
+  { key: "META_GRAPH_VERSION", label: "Meta Graph API version", group: "Social", shared: true },
+];
+const SPEC = new Map(SETTINGS.map(spec => [spec.key, spec]));
+export const isSettingKey = (key: unknown): key is string => typeof key === "string" && SPEC.has(key);
+
+// ------------------------------------------------------------------ encryption of secrets
+const masterKey = () => process.env.LEAD_HUNTER_SECRET_KEY ? createHash("sha256").update(process.env.LEAD_HUNTER_SECRET_KEY).digest() : null;
+export function seal(value: string): string {
+  const key = masterKey();
+  if (!key) return value;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const data = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return `enc:v1:${iv.toString("base64")}:${cipher.getAuthTag().toString("base64")}:${data.toString("base64")}`;
+}
+export function unseal(value: string): string {
+  if (!value.startsWith("enc:v1:")) return value;
+  const key = masterKey();
+  if (!key) return "";
+  try {
+    const [, , iv, tag, data] = value.split(":");
+    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64"));
+    decipher.setAuthTag(Buffer.from(tag, "base64"));
+    return Buffer.concat([decipher.update(Buffer.from(data, "base64")), decipher.final()]).toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+// ------------------------------------------------------------------ reading and writing
+const isDefaultWorkspace = () => (currentTenant()?.slug || "default") === "default";
+const sharedByOperator = () => new Set((process.env.LEAD_HUNTER_SHARED_SETTINGS || "").split(",").map(s => s.trim()).filter(Boolean));
+
+function stored(key: string): string | undefined {
+  try {
+    const row = getDb().prepare("SELECT value FROM workspace_settings WHERE key = ?").get(key) as { value: string } | undefined;
+    return row ? unseal(row.value) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A setting for the current workspace (or the environment where that is allowed). */
+export function setting(key: string): string | undefined {
+  const own = SPEC.has(key) ? stored(key) : undefined;
+  if (own) return own;
+  const spec = SPEC.get(key);
+  if (!spec || isDefaultWorkspace() || spec.shared || sharedByOperator().has(key)) return process.env[key] || undefined;
+  return undefined;
+}
+
+/** process.env-shaped view of the settings, for code that reads many keys. */
+export function settingsEnv(): Record<string, string | undefined> {
+  return new Proxy({}, { get: (_target, key) => typeof key === "string" ? setting(key) : undefined });
+}
+
+export function saveSetting(key: string, value: string): void {
+  const spec = SPEC.get(key);
+  if (!spec) throw new Error("Unknown setting.");
+  const clean = value.trim().slice(0, 20000);
+  if (!clean) { getDb().prepare("DELETE FROM workspace_settings WHERE key = ?").run(key); return; }
+  if (spec.secret && hostedMode() && !masterKey()) throw new Error("Set LEAD_HUNTER_SECRET_KEY on the server before saving keys.");
+  if (key === "GOOGLE_SERVICE_ACCOUNT_FILE" && hostedMode()) throw new Error("In hosted mode paste the key JSON instead of a file path.");
+  getDb().prepare(`INSERT INTO workspace_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+    .run(key, spec.secret ? seal(clean) : clean, reviewerName(), now());
+}
+
+/** What the settings page shows: secrets only as "set", never their value. */
+export function listSettings() {
+  const rows = new Map((getDb().prepare("SELECT key, value, updated_by, updated_at FROM workspace_settings").all() as { key: string; value: string; updated_by: string; updated_at: string }[])
+    .map(row => [row.key, row]));
+  return SETTINGS.map(spec => {
+    const row = rows.get(spec.key);
+    const own = row ? unseal(row.value) : "";
+    const inherited = !own && setting(spec.key) ? "server" : "";
+    return { ...spec, value: spec.secret ? "" : own, set: Boolean(own), inherited, updated_by: row?.updated_by || "", updated_at: row?.updated_at || "" };
+  });
+}
+
+/**
+ * Environment for a Python worker started for the current workspace: its database and
+ * folder, its settings, and none of the server's own keys unless they may be shared.
+ */
+export function workerEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONIOENCODING: "utf-8" };
+  for (const spec of SETTINGS) {
+    const value = setting(spec.key);
+    if (value) env[spec.key] = value; else delete env[spec.key];
+  }
+  env.LEAD_HUNTER_DB = databaseFile();
+  env.LEAD_HUNTER_DATA = workspaceDir();
+  delete env.LEAD_HUNTER_SECRET_KEY;
+  delete env.LEAD_HUNTER_SETUP_TOKEN;
+  return env;
+}

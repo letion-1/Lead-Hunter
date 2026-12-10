@@ -3,23 +3,24 @@ import { readFile, stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { parse } from "csv-parse/sync";
-import { getProspect, listProspects, rootDir } from "../../lib/db";
+import { getProspect, listProspects, pythonExe, rootDir, workspaceDir } from "../../lib/db";
+import { workerEnv } from "../../lib/settings";
 import { isLocalRequest, isLocalWrite } from "../../lib/local-request";
 
 // This endpoint deliberately only works on the local development server.
 // No contact detail ever authorizes promotional outreach.
 const execFileAsync = promisify(execFile);
 const root = rootDir;
-const csvPath = path.join(root, "lead_data", "intrigue_email_contacts.csv");
+const csvPath = () => path.join(workspaceDir(), "intrigue_email_contacts.csv");
 const scriptPath = path.join(root, "intrigue_email_enrichment.py");
-const pythonPath = path.join(root, ".venv", "Scripts", "python.exe");
+const pythonPath = pythonExe();
 let running = false;
 
 
 export async function GET(request: Request) {
   if (!isLocalRequest(request)) return Response.json({ error: "Local development only" }, { status: 403 });
   try {
-    const raw = await readFile(csvPath, "utf8").catch((error: NodeJS.ErrnoException) => {
+    const raw = await readFile(csvPath(), "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return "";
       throw error;
     });
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
   try {
     const result = await execFileAsync(pythonPath, [scriptPath, "--lead-id", id], {
       cwd: root, windowsHide: true, timeout: 70_000, maxBuffer: 12_000,
-      env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+      env: workerEnv(),
     });
     return Response.json({ ok: true, details: result.stdout }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

@@ -17,6 +17,7 @@ import { blockedBy, isEmail, normalEmail } from "./lib/do-not-contact";
 import { outlookConfigured, readToken, sendMail } from "./lib/outlook";
 import { hasOptOut } from "./lib/outreach";
 import { contentHash, isApprovedForOutreach, readDraft } from "./proposal-store";
+import { setting } from "./lib/settings";
 
 type Fetch = typeof fetch;
 export type SendMode = "live" | "test";
@@ -27,14 +28,14 @@ export type SendLogRow = {
 };
 
 export function sendMode(): SendMode {
-  return process.env.OUTREACH_SEND_MODE === "live" ? "live" : "test";
+  return setting("OUTREACH_SEND_MODE") === "live" ? "live" : "test";
 }
 export function dailyLimit(): number {
-  const value = Number(process.env.OUTREACH_DAILY_LIMIT || 20);
+  const value = Number(setting("OUTREACH_DAILY_LIMIT") || 20);
   return Number.isInteger(value) && value > 0 ? Math.min(value, 200) : 20;
 }
 export function testRecipient(): string {
-  const value = normalEmail(process.env.OUTREACH_TEST_RECIPIENT || "");
+  const value = normalEmail(setting("OUTREACH_TEST_RECIPIENT") || "");
   return isEmail(value) ? value : "";
 }
 

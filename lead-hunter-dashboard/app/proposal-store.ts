@@ -7,6 +7,7 @@ import {
   composeOutreach, currentEvidenceKeys, defaultLanguage, draftingEvidence, isServiceId, type Draft,
   type Evidence, type ServiceId,
 } from "./lib/outreach";
+import { setting } from "./lib/settings";
 
 export type { Lead } from "./lib/db";
 export type EvidencePage = { url: string; excerpt: string };
@@ -97,7 +98,7 @@ export function priceString(value: string): string {
 
 /** Who signs outreach drafts. */
 export function senderName(): string {
-  return (process.env.OUTREACH_SENDER_NAME || "").trim().slice(0, 80);
+  return (setting("OUTREACH_SENDER_NAME") || "").trim().slice(0, 80);
 }
 
 // ------------------------------------------------------------ draft workflow

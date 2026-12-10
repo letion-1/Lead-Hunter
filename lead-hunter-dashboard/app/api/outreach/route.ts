@@ -4,6 +4,7 @@ import { rankedProspects } from "../../lib/db";
 import { isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { polishOutreach } from "../../lib/outreach";
 import { prepareDraft, readDraft, saveNewDraft } from "../../proposal-store";
+import { setting } from "../../lib/settings";
 
 export async function POST(request: Request) {
   if (!isLocalWrite(request)) return localOnly();
@@ -12,7 +13,7 @@ export async function POST(request: Request) {
   if (!body || !Number.isInteger(limit) || limit < 1 || limit > 30 || typeof body.ai !== "boolean") {
     return Response.json({ error: "Choose how many drafts (1 to 30) and whether to use AI wording." }, { status: 400 });
   }
-  const key = process.env.OPENROUTER_API_KEY;
+  const key = setting("OPENROUTER_API_KEY");
   if (body.ai && !key) {
     return Response.json({ error: "AI wording needs OPENROUTER_API_KEY in lead-hunter-dashboard/.env.local." }, { status: 409 });
   }
@@ -31,7 +32,7 @@ export async function POST(request: Request) {
       let polished = false;
       if (body.ai && key) {
         ({ draft, polished } = await polishOutreach(draft, prepared.language, key,
-          process.env.OPENROUTER_MODEL || "openai/gpt-4o-mini"));
+          setting("OPENROUTER_MODEL") || "openai/gpt-4o-mini"));
       }
       const outcome = saveNewDraft(prospect.lead_number, prepared.service, prepared.language, draft);
       if ("error" in outcome) skipped.push({ lead_number: prospect.lead_number, company: prospect.company, reason: outcome.error });

@@ -26,7 +26,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import lead_db
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "lead_data"
+DATA = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data")
 DEST = DATA / "intrigue_email_contacts.csv"
 COLUMNS = ["lead_number", "company", "website", "email", "source_url", "contact_type", "status", "checked_at", "notes"]
 EMAIL = re.compile(r"(?<![\w.+-])([A-Z0-9][A-Z0-9._%+\-]{0,62}@[A-Z0-9][A-Z0-9.\-]{1,250}\.[A-Z]{2,24})(?![\w.-])", re.I)

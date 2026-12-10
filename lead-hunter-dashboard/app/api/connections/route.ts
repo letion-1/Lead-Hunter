@@ -1,6 +1,6 @@
 // Outlook and Google Sheets connections. Outlook uses Microsoft's device sign-in:
 // the person signs in on microsoft.com; Lead Hunter never handles a password.
-import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
+import { adminOnly, isAdmin, isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { disconnect, outlookConfigured, pollSignIn, readToken, startSignIn } from "../../lib/outlook";
 import { serviceAccountEmail, sheetId, sheetsConfigured, syncTables } from "../../lib/sheets";
 import { sheetTables } from "../../sheet-export";
@@ -23,6 +23,8 @@ export async function POST(request: Request) {
   if (!isLocalWrite(request)) return localOnly();
   const body = await readJsonObject(request, 4000);
   if (!body) return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  // Connecting or disconnecting accounts is for owners and admins.
+  if (body.action !== "sheets_sync" && !isAdmin()) return adminOnly();
   try {
     switch (body.action) {
       case "outlook_start": {

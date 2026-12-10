@@ -7,6 +7,7 @@ import {
   approvalBlocker, contentHash, evidenceCurrent, isApprovedForOutreach, isLanguage, isOfferId, outreachEvidence,
   prepareDraft, priceString, saveDraftEdits, saveNewDraft, type Proposal,
 } from "../../proposal-store";
+import { setting } from "../../lib/settings";
 
 function stageOf(leadNumber: string) {
   const state = pipeline(leadNumber);
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
         ...stageOf(lead.lead_number),
       };
     });
-    return Response.json({ records, aiConfigured: Boolean(process.env.OPENROUTER_API_KEY) },
+    return Response.json({ records, aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Draft listing failed", error);
@@ -73,11 +74,11 @@ export async function POST(request: Request) {
       if ("error" in prepared) return Response.json({ error: prepared.error }, { status: prepared.code });
       let draft = prepared.draft;
       let polished = false;
-      const key = process.env.OPENROUTER_API_KEY;
+      const key = setting("OPENROUTER_API_KEY");
       if (body.ai === true) {
         if (!key) return Response.json({ error: "AI wording needs OPENROUTER_API_KEY in lead-hunter-dashboard/.env.local." }, { status: 409 });
         ({ draft, polished } = await polishOutreach(draft, prepared.language, key,
-          process.env.OPENROUTER_MODEL || "openai/gpt-4o-mini"));
+          setting("OPENROUTER_MODEL") || "openai/gpt-4o-mini"));
       }
       outcome = saveNewDraft(leadNumber, prepared.service, prepared.language, draft, action === "regenerate");
       if (!("error" in outcome)) {

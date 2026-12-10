@@ -102,7 +102,7 @@ export default function ConnectionsPage() {
           {!status ? null : status.sheets.configured
             ? <p className="muted">Writes four tabs (Prospects, Send log, Replies, Do not contact) to your sheet. Each sync replaces those tabs; edits made in the sheet are not read back.
               {status.sheets.serviceAccount && <> Share the sheet with <code>{status.sheets.serviceAccount}</code> as an editor.</>}</p>
-            : <p className="muted">Not set up. Add <code>GOOGLE_SERVICE_ACCOUNT_FILE</code> and <code>GOOGLE_SHEET_ID</code> to <code>.env.local</code>. See the README.</p>}
+            : <p className="muted">Not set up. Add the service account key and the sheet link on the <a href="/settings">Settings</a> page, or in <code>.env.local</code>. See the README.</p>}
         </div>
         <div className="opp-run-controls">
           {status?.sheets.configured && <>

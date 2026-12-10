@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { useMode } from "./use-mode";
 
 type IconName = "overview" | "opportunities" | "prospects" | "discover" | "import" | "research" | "proposals" | "arrow" | "menu" | "close";
 
@@ -43,6 +44,7 @@ const navigation: { section: string; items: { href: string; label: string; icon:
 export default function WorkspaceSidebar() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const mode = useMode();
   useEffect(() => { setOpen(false); }, [pathname]);
 
   return <>
@@ -56,7 +58,7 @@ export default function WorkspaceSidebar() {
         <span className="brand-symbol">I<span>.</span></span>
         <span className="brand-copy"><strong>INTRIGUE</strong><small>LEAD HUNTER</small></span>
       </Link>
-      <div className="workspace-tag"><span className="status-spark"/> LOCAL WORKSPACE <span className="tag-version">V2.1</span></div>
+      <div className="workspace-tag"><span className="status-spark"/> {mode === "hosted" ? "ONLINE WORKSPACE" : "LOCAL WORKSPACE"} <span className="tag-version">V2.1</span></div>
       <nav className="nav-sections" aria-label="Workspace pages">
         {navigation.map(group => <div className="nav-group" key={group.section}>
           <div className="side-label">{group.section}</div>

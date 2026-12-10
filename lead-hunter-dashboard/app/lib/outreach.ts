@@ -186,24 +186,42 @@ function observation(lead: Lead, e: Evidence, language: Language): string {
 
 export type Draft = { title: string; body: string; source_url: string; source_quote: string; evidence_hash: string };
 
+/** Every email ends with this; sending is refused when it has been edited out. */
+export const OPT_OUT = {
+  de: "PS: Wenn Sie keine weiteren E-Mails von uns möchten, antworten Sie einfach mit „Abmelden“.",
+  en: "PS: If you'd rather not hear from us again, just reply \"unsubscribe\".",
+};
+export const hasOptOut = (body: string) => /abmelden|unsubscribe/i.test(body);
+
+/**
+ * The signature: sender name, then OUTREACH_SIGNATURE (company details such as the address,
+ * written with \n between lines) or just "INTRIGUE Studios".
+ */
+export function signatureLines(sender: string, extra = process.env.OUTREACH_SIGNATURE || ""): string[] {
+  const company = extra.trim() ? extra.split(/\\n|\n/).map(line => line.trim()).filter(Boolean) : ["INTRIGUE Studios"];
+  return [...(sender.trim() ? [sender.trim()] : []), ...company];
+}
+
 export function composeOutreach(lead: Lead, e: Evidence, language: Language, sender: string): Draft {
   const company = displayName(lead.company || "") || (language === "de" ? "Ihr Unternehmen" : "your business");
   const copy = e.signal === "no_website" ? NO_WEBSITE[language] : SERVICES[e.service][language];
-  const signature = sender.trim() ? `${sender.trim()}\nINTRIGUE Studios` : "INTRIGUE Studios";
+  const signature = signatureLines(sender);
   const body = language === "de" ? [
     "Guten Tag,", "",
     observation(lead, e, language), "",
     copy.question, "",
     copy.offer, "",
-    `Wenn das bei ${company} gerade ein Thema ist, zeige ich Ihnen gern in 15 Minuten, wie das bei Ihnen aussehen könnte. Falls nicht, genügt eine kurze Antwort und ich melde mich nicht wieder.`, "",
-    "Viele Grüße", signature,
+    `Wenn das bei ${company} gerade ein Thema ist, zeige ich Ihnen gern in 15 Minuten, wie das bei Ihnen aussehen könnte.`, "",
+    "Viele Grüße", ...signature, "",
+    OPT_OUT.de,
   ] : [
     "Hello,", "",
     observation(lead, e, language), "",
     copy.question, "",
     copy.offer, "",
-    `If this is something ${company} is thinking about, I'd be happy to show you in 15 minutes what it could look like for you. If not, a short reply is enough and I won't follow up.`, "",
-    "Best regards", signature,
+    `If this is something ${company} is thinking about, I'd be happy to show you in 15 minutes what it could look like for you.`, "",
+    "Best regards", ...signature, "",
+    OPT_OUT.en,
   ];
   return {
     title: fill(copy.subject, { company }), body: body.join("\n"),
@@ -225,6 +243,7 @@ export function acceptablePolish(original: Draft, polished: { title?: unknown; b
   if (typeof polished.title !== "string" || typeof polished.body !== "string") return false;
   const title = polished.title.trim(), body = polished.body.trim();
   if (title.length < 5 || title.length > 120 || body.length < 120 || body.length > original.body.length * 1.3) return false;
+  if (hasOptOut(original.body) && !hasOptOut(body)) return false;
   // A quoted piece of evidence must survive word for word.
   if (original.source_quote && original.body.includes(original.source_quote) && !body.includes(original.source_quote)) return false;
   const allowed = tokens(original.body + " " + original.title);

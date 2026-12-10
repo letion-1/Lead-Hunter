@@ -32,7 +32,8 @@ const navigation: { section: string; items: { href: string; label: string; icon:
     { href: "/discovery", label: "Discover", icon: "discover", hint: "Find businesses" },
     { href: "/discovery/import", label: "Import leads", icon: "import", hint: "Validate and add" },
     { href: "/research", label: "AI Research", icon: "research", hint: "Gather evidence" },
-    { href: "/proposals", label: "Outreach", icon: "proposals", hint: "Write and approve first emails" },
+    { href: "/proposals", label: "Outreach", icon: "proposals", hint: "Write, approve and send first emails" },
+    { href: "/connections", label: "Connections", icon: "import", hint: "Outlook, Sheets, do-not-contact" },
   ] },
 ];
 
@@ -68,7 +69,7 @@ export default function WorkspaceSidebar() {
       </nav>
       <div className="side-bottom">
         <div className="safety-head"><span className="safety-dot"/> SAFE MODE ACTIVE</div>
-        <p>Research and drafts only. No automatic emails, calls or posting.</p>
+        <p>No automatic emails, calls or posting. Each email is sent only when you approve it and click Send.</p>
         <div className="side-bottom-foot">INTRIGUE STUDIOS <Icon name="arrow" size={14}/></div>
       </div>
     </aside>

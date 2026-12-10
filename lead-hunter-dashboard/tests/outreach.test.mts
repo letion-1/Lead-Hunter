@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  acceptablePolish, composeOutreach, defaultLanguage, draftingEvidence, polishOutreach, type Evidence,
+  acceptablePolish, composeOutreach, defaultLanguage, draftingEvidence, polishOutreach, signatureLines, type Evidence,
 } from "../app/lib/outreach.ts";
 
 const lead = { lead_number: "1", company: "Praxis Sonne", website: "https://praxis-sonne.de/", review_count: "120",
@@ -30,8 +30,13 @@ test("German and English drafts", () => {
   assert.match(de.title, /Praxis Sonne/);
   assert.ok(de.body.startsWith("Guten Tag,"));
   assert.ok(de.body.includes(`„${QUOTE}“`));
-  assert.ok(de.body.trim().endsWith("Mara Klein\nINTRIGUE Studios"));
-  assert.ok(de.body.split(/\s+/).length < 130);
+  assert.ok(de.body.includes("Mara Klein\nINTRIGUE Studios"));
+  assert.ok(de.body.trim().endsWith("antworten Sie einfach mit „Abmelden“."));
+  assert.ok(de.body.split(/\s+/).length < 140);
+  const signed = composeOutreach(lead, e, "de", "Mara Klein");
+  assert.ok(signed.body.includes("INTRIGUE Studios"));
+  assert.deepEqual(signatureLines("Mara", "INTRIGUE Studios GmbH\\nKönigsallee 1, 40212 Düsseldorf"),
+    ["Mara", "INTRIGUE Studios GmbH", "Königsallee 1, 40212 Düsseldorf"]);
   const en = composeOutreach(lead, { ...e, url: "https://x.com/praxis/status/1" }, "en", "");
   assert.match(en.body, /In your post on X you wrote/);
   const fact = composeOutreach(lead, { ...e, service: "ai_video_marketing", signal: "reviews", quote: "", detail: "4.8" }, "de", "");

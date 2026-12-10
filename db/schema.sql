@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '2');
-UPDATE schema_meta SET value = '2' WHERE key = 'schema_version' AND value < '2';
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '3');
+UPDATE schema_meta SET value = '3' WHERE key = 'schema_version' AND value < '3';
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -159,3 +159,29 @@ CREATE TABLE IF NOT EXISTS legacy_imports (
   ran_at      TEXT NOT NULL,
   summary     TEXT NOT NULL                 -- JSON counts
 );
+
+-- Phase 5: people and companies who must never be emailed (opt-outs, complaints, manual).
+-- value is a lower-case email address or a bare domain such as example.de.
+CREATE TABLE IF NOT EXISTS do_not_contact (
+  value       TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL CHECK (kind IN ('email', 'domain')),
+  reason      TEXT NOT NULL DEFAULT '',
+  lead_number TEXT NOT NULL DEFAULT '',
+  added_by    TEXT NOT NULL DEFAULT '',
+  added_at    TEXT NOT NULL
+);
+
+-- Phase 5: every send attempt, including test-mode sends and blocked attempts.
+CREATE TABLE IF NOT EXISTS send_log (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_number   TEXT NOT NULL,
+  to_email      TEXT NOT NULL,
+  subject       TEXT NOT NULL,
+  content_hash  TEXT NOT NULL,            -- the approved content that was sent
+  mode          TEXT NOT NULL CHECK (mode IN ('live', 'test')),
+  status        TEXT NOT NULL CHECK (status IN ('sent', 'failed', 'blocked')),
+  detail        TEXT NOT NULL DEFAULT '',
+  actor         TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS send_log_lead ON send_log (lead_number, created_at);

@@ -13,6 +13,7 @@ Lead Hunter is INTRIGUE's local prospecting tool. It finds businesses (OpenStree
 | `db/services.json` | INTRIGUE service catalogue used for matching |
 | `lead_research_one.py` | Researches and scores one prospect (called by the dashboard's Research page) |
 | `lead_research_batch.py` | Researches many prospects in one run (called by the Top opportunities page) |
+| `maps_discovery.py` | Google Maps discovery for any industry, city and country (called by the dashboard) |
 | `intrigue_osm_discovery.py` | OpenStreetMap discovery fallback (called by the dashboard) |
 | `intrigue_email_enrichment.py`, `intrigue_discovery_emails.py` | Website-only contact email scanning (called by the dashboard) |
 | `db/schema.sql` | SQLite schema, shared by the dashboard and the Python workers |
@@ -20,7 +21,7 @@ Lead Hunter is INTRIGUE's local prospecting tool. It finds businesses (OpenStree
 | `lead_db_migrate.py` | Imports the legacy CSV/JSON files into the database; safe to re-run |
 | `lead_data/` | All lead data, including `lead_hunter.db`. **Not in git.** |
 
-The dashboard treats its parent folder as the project root: it reads `../lead_data`, runs `../.venv/Scripts/python.exe`, and runs `../google-maps-scraper-diagnostic.exe`. Keep this layout.
+The dashboard treats its parent folder as the project root: it reads `../lead_data`, runs `../.venv/Scripts/python.exe`, and runs the Google Maps scraper from the repo root. Keep this layout.
 
 ## Setup (Windows)
 
@@ -41,7 +42,7 @@ The dashboard treats its parent folder as the project root: it reads `../lead_da
    .venv\Scripts\python lead_db_migrate.py
    ```
    Run the import again whenever the batch pipeline rewrites `intrigue_review_queue.csv`. It refreshes pipeline fields but never overwrites reviews, proposals or approvals made in the dashboard, and backs up the existing database to `lead_data/db_backups/` first.
-5. Optional, for Google Maps discovery: get the scraper (below).
+5. For Google Maps discovery (any industry, any city or country): get the scraper (below). Without it, Discovery falls back to OpenStreetMap, which only knows common categories.
 
 ## Run
 
@@ -99,8 +100,8 @@ Never commit `.env`, `.env.local` or `config.json`. They are in `.gitignore`.
 
 - **OpenRouter** (https://openrouter.ai) for LLM calls.
 - **Brave Search API** (https://brave.com/search/api/) for keyword discovery (optional).
-- **OpenStreetMap / Overpass** for the default discovery path (no key).
-- **gosom/google-maps-scraper v1.18.1** (third party, MIT): https://github.com/gosom/google-maps-scraper. Not included here. Download the Windows release for v1.18.1 (or build it with Go) and save it in the repo root as `google-maps-scraper-diagnostic.exe`, the name `app/api/discovery/route.ts` expects.
+- **OpenStreetMap / Overpass** as the discovery fallback (no key).
+- **gosom/google-maps-scraper v1.18.1** (third party, MIT): https://github.com/gosom/google-maps-scraper. Not included here. Download the Windows release (or build it with Go) and save it in the repo root as `google-maps-scraper-diagnostic.exe` or `google-maps-scraper.exe`, or point `GOOGLE_MAPS_SCRAPER` in `.env.local` at it. `maps_discovery.py` runs it in fast mode around the city (looked up on OpenStreetMap Nominatim), searching more points of the city for bigger targets; the scraper's scrolling mode stopped returning results in December 2026.
 
 ## Known hard-wired assumptions
 
@@ -108,7 +109,7 @@ These are left as they are for now and noted for a later cleanup:
 
 - Windows only: the Python path is `.venv\Scripts\python.exe`.
 - The dashboard must be started from `lead-hunter-dashboard/`, because paths are built from `process.cwd()/..`.
-- The scraper binary name and location are fixed (`google-maps-scraper-diagnostic.exe` in the repo root).
+- Discovery runs return 10 to 100 businesses; Google Maps fast mode gives about 20 per search point. Imported businesses are researched and ranked automatically (AI review too when `OPENROUTER_API_KEY` is set).
 - Batch scripts (`lead_discovery.py` … `lead_review_queue.py`) still write CSV files in `lead_data/`; run `lead_db_migrate.py` to load their output.
 - Website email scan results stay in `lead_data/intrigue_email_contacts.csv` for now.
 - There is no authentication. The reviewer name comes from `LEAD_HUNTER_REVIEWER`.

@@ -26,6 +26,8 @@ from pathlib import Path
 USER_AGENT = "INTRIGUELeadHunter-LocalPrototype/0.1 (https://intriguestudios.de; OSM attribution: https://www.openstreetmap.org/copyright)"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 OVERPASS = "https://overpass-api.de/api/interpreter"
+# Public mirrors, tried in turn when the main server is busy (it often answers 502/504).
+OVERPASS_MIRRORS = [OVERPASS, "https://overpass.private.coffee/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"]
 FIELDS = ["title", "category", "address", "website", "phone", "review_rating", "review_count", "link", "cid", "data_source", "source_url"]
 
 # Intentionally small allowlist: never silently turn arbitrary keyword queries
@@ -38,6 +40,24 @@ CATEGORY_GROUPS = [
     (re.compile(r"restaurant|gaststätte|eatery", re.I), [("amenity", "restaurant")], "Restaurant"),
     (re.compile(r"hotel|lodging|accommodation", re.I), [("tourism", "hotel")], "Hotel"),
     (re.compile(r"gym|fitness|fitnessstudio", re.I), [("leisure", "fitness_centre")], "Fitness centre"),
+    (re.compile(r"dentist|dental|zahnarzt", re.I), [("amenity", "dentist"), ("healthcare", "dentist")], "Dentist"),
+    (re.compile(r"doctor|physician|clinic|arzt|praxis", re.I), [("amenity", "doctors"), ("amenity", "clinic")], "Doctor / clinic"),
+    (re.compile(r"physio|physiotherap", re.I), [("healthcare", "physiotherapist")], "Physiotherapist"),
+    (re.compile(r"beauty|cosmetic|kosmetik|nail|spa\b", re.I), [("shop", "beauty")], "Beauty salon"),
+    (re.compile(r"cafe|café|coffee", re.I), [("amenity", "cafe")], "Cafe"),
+    (re.compile(r"bakery|bäckerei|baeckerei", re.I), [("shop", "bakery")], "Bakery"),
+    (re.compile(r"lawyer|attorney|law firm|rechtsanwalt|anwalt|kanzlei", re.I), [("office", "lawyer")], "Lawyer"),
+    (re.compile(r"accountant|tax advis|steuerberater|bookkeep", re.I), [("office", "accountant"), ("office", "tax_advisor")], "Accountant / tax adviser"),
+    (re.compile(r"real estate|estate agent|realtor|immobilien|makler", re.I), [("office", "estate_agent")], "Estate agent"),
+    (re.compile(r"insurance|versicherung", re.I), [("office", "insurance")], "Insurance office"),
+    (re.compile(r"plumb|sanitär|sanitaer|heating|heizung", re.I), [("craft", "plumber"), ("craft", "hvac")], "Plumber / heating"),
+    (re.compile(r"electrician|elektriker", re.I), [("craft", "electrician")], "Electrician"),
+    (re.compile(r"car dealer|autohaus|car sales", re.I), [("shop", "car")], "Car dealer"),
+    (re.compile(r"optician|optiker", re.I), [("shop", "optician")], "Optician"),
+    (re.compile(r"florist|blumen", re.I), [("shop", "florist")], "Florist"),
+    (re.compile(r"furniture|möbel|moebel", re.I), [("shop", "furniture")], "Furniture shop"),
+    (re.compile(r"veterinar|vet\b|tierarzt", re.I), [("amenity", "veterinary")], "Veterinary"),
+    (re.compile(r"driving school|fahrschule", re.I), [("amenity", "driving_school")], "Driving school"),
 ]
 
 
@@ -47,8 +67,8 @@ def category_for(industry: str):
             return tags, label
     raise ValueError(
         "No OpenStreetMap category mapping for this search. "
-        "Try car repair, fashion/clothing, barber, bicycle, restaurant, hotel, or gym; "
-        "the Google Maps search remains available for other keywords."
+        "Install the Google Maps scraper (see README) to search any industry, "
+        "or try a common category such as restaurant, dentist, lawyer, beauty salon or car repair."
     )
 
 
@@ -97,7 +117,7 @@ def build_query(tags: list[tuple[str, str]], bbox: tuple[float, float, float, fl
     lines = ["[out:json][timeout:25];", "("]
     for key, val in tags:
         lines.append(f'  nwr["{key}"="{val}"]({south:.6f},{west:.6f},{north:.6f},{east:.6f});')
-    lines.extend([");", f"out center {min(60, max(10, limit))};"])
+    lines.extend([");", f"out center {min(200, max(10, limit))};"])
     return "\n".join(lines)
 
 
@@ -157,8 +177,17 @@ def discover(industry: str, city: str, country: str, target: int):
     tags, label = category_for(industry)
     bbox = resolve_bbox(city, country)
     print(f"OSM locality: {city}, {country}; category: {label} (NOT exact keyword search)", flush=True)
-    query = build_query(tags, bbox, min(60, max(30, target * 2)))
-    response = request_json(OVERPASS, data=urllib.parse.urlencode({"data": query}).encode(), timeout=40)
+    query = build_query(tags, bbox, min(200, max(30, target * 2)))
+    response, last_error = None, None
+    for server in OVERPASS_MIRRORS:
+        try:
+            response = request_json(server, data=urllib.parse.urlencode({"data": query}).encode(), timeout=40)
+            break
+        except (urllib.error.URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as exc:
+            last_error = exc
+            print(f"Overpass server {server} unavailable: {exc}", flush=True)
+    if response is None:
+        raise RuntimeError(f"All Overpass servers failed: {last_error}")
     elements = response.get("elements", []) if isinstance(response, dict) else []
     if not isinstance(elements, list):
         raise ValueError("Overpass did not return a valid elements list")
@@ -166,11 +195,11 @@ def discover(industry: str, city: str, country: str, target: int):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="One-shot OSM category discovery, max 30 leads")
+    parser = argparse.ArgumentParser(description="One-shot OSM category discovery, max 100 leads")
     parser.add_argument("--industry", required=True)
     parser.add_argument("--city", required=True)
     parser.add_argument("--country", required=True)
-    parser.add_argument("--target", type=int, choices=[10, 20, 30], required=True)
+    parser.add_argument("--target", type=int, choices=[10, 20, 30, 50, 100], required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     # Never write outside discovery_jobs; refuse symlinked or parent output.

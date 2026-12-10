@@ -65,7 +65,12 @@ export default function DiscoveryImportPage() {
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || "Import failed");
-      setMessage(`Imported ${result.imported} new leads. They are marked More Research Needed and Pending.`);
+      const next = result.research === "started"
+        ? " Website research and ranking started; results appear on Top opportunities."
+        : result.research === "busy"
+          ? " A research run is already going; start another from Top opportunities when it finishes."
+          : " Run research from Top opportunities to rank them.";
+      setMessage(`Imported ${result.imported} new leads.` + next);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Import failed");
@@ -95,7 +100,7 @@ export default function DiscoveryImportPage() {
           <section className="discovery-card">
             <div className="import-heading"><div>
               <h2>{preview.job.industry} in {preview.job.city}, {preview.job.country}</h2>
-              <p className="subtitle">Existing and possible-duplicate records cannot be imported automatically. No research or outreach will run.</p>
+              <p className="subtitle">Existing and possible-duplicate records cannot be imported automatically. Imported leads are researched and ranked automatically. Nothing is sent.</p>
             </div><a href="/discovery" className="import-back">Back to Discovery</a></div>
             <div className="import-toolbar">
               <label><input type="checkbox" disabled={busy || !newLeads.length} checked={newLeads.length > 0 && selected.length === newLeads.length}

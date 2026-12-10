@@ -6,6 +6,7 @@ import path from "node:path";
 import { parse } from "csv-parse/sync";
 // INTRIGUE_AI_SEARCH_ROUTER_V1
 import { reconcileDiscoveryRows } from "./contact-reconcile"; // INTRIGUE_DISCOVERY_CONTACT_RECONCILE_V1
+import { scraperPath, searchLanguage, TARGETS } from "../../lib/maps-scraper";
 
 type DiscoveryJob = {
   id: string;
@@ -31,7 +32,6 @@ type MapRow = Record<string, string>;
 const root = path.resolve(process.cwd(), "..");
 const base = path.join(root, "lead_data", "discovery_jobs");
 const latest = path.join(base, "latest.json");
-const binary = path.join(root, "google-maps-scraper-diagnostic.exe");
 
 function localRequest(request: Request): boolean {
   if (process.env.NODE_ENV !== "development") return false;
@@ -116,7 +116,9 @@ async function createExport(id: string, target: number, collectEmails: boolean):
     });
   }
   const headings = ["company", "category", "address", "website", "phone", "email", "emails", "email_status", "review_rating", "review_count", "google_maps", "source_id", "data_source", "source_url", "status"];
-  const chosen = cleaned.slice(0, target);
+  // Keep the most established businesses (most reviews). Ones without a website stay in: they are web-development leads.
+  const worth = (row: Record<string, string>) => (Number(row.review_count) || 0) + (row.website ? 5 : 0);
+  const chosen = [...cleaned].sort((a, b) => worth(b) - worth(a)).slice(0, target);
   const csv = [headings.map(csvCell).join(","), ...chosen.map(row => headings.map(h => csvCell(row[h] || "")).join(","))].join("\r\n") + "\r\n";
   await writeFile(path.join(folder, "leads.csv"), csv, "utf8");
   return { found: cleaned.length, exported: chosen.length, emailFound: chosen.filter(row => Boolean(row.email)).length };
@@ -171,11 +173,10 @@ export async function POST(request: Request) {
     if (providerRequested === "keyword" && !(process.env.BRAVE_SEARCH_API_KEY && process.env.BRAVE_STORAGE_RIGHTS_CONFIRMED === "1")) {
       return Response.json({ error: "Licensed keyword provider unavailable. Configure a Brave API plan with storage rights before saving/exporting keyword results." }, { status: 400 });
     }
-    if (providerRequested === "maps" && !existsSync(binary)) {
-      return Response.json({ error: "Google Maps scraper executable not found" }, { status: 400 });
-    }
+    // Without the scraper binary, a Maps request goes straight to the OpenStreetMap fallback.
+    const binary = scraperPath();
     const valid = (value: string) => value.length >= 2 && value.length <= 70 && /^[\p{L}\p{N} .,&()\/-]+$/u.test(value);
-    if (![industry, city, country].every(valid) || ![10, 20, 30].includes(target)) {
+    if (![industry, city, country].every(valid) || !(TARGETS as readonly number[]).includes(target)) {
       return Response.json({ error: "Check the city, country, industry, and target." }, { status: 400 });
     }
     const previous = await loadJob();
@@ -197,13 +198,12 @@ export async function POST(request: Request) {
     await saveJob(job);
     // INTRIGUE_DISCOVERY_TWO_STAGE_V2: save business data before attempting website email lookups.
     // Never pass -email to the Google Maps browser: time-consuming site visits cannot discard Maps results.
-    const depth = target > 20 ? "2" : "1";
-    const language = /germany|deutschland|ÃƒÂ¶sterreich|austria/i.test(country) ? "de" : "en";
-    const scraperArgs: string[] = [
-      "-input", inputFile, "-results", rawFile,
-      "-depth", depth, "-c", "1", "-lang", language,
-      "-exit-on-inactivity", "5m",
-    ];
+    // maps_discovery.py runs the scraper in fast mode around the place (the scrolling mode stopped working).
+    const mapsWorker = path.join(root, "maps_discovery.py");
+    const mapsPython = path.join(root, ".venv", "Scripts", "python.exe");
+    const workerArgs = (scraper: string): string[] => [mapsWorker, "--binary", scraper,
+      "--industry", industry, "--city", searchCity, "--country", country,
+      "--target", String(target), "--lang", searchLanguage(country), "--output", rawFile];
     let settled = false;
     let sourceUsed: "google_maps" | "openstreetmap" | "licensed_keyword" = "google_maps";
     let fallbackFailure = "";
@@ -283,14 +283,15 @@ export async function POST(request: Request) {
         answered = true;
         if (code !== 0) {
           fallbackFailure = "OpenStreetMap category discovery failed; see fallback.log. " +
-            (reason ? "Google Maps also failed." : "") + " No original leads changed.";
+            (reason === "maps_missing" ? "The Google Maps scraper is not installed (see README)." : reason ? "Google Maps also failed." : "") + " No original leads changed.";
           void finish();
           return;
         }
         sourceUsed = "openstreetmap";
-        const message = reason
-          ? "Google Maps failed; switched to OpenStreetMap broad-category matches. Not an exact keyword match. Ã‚Â© OpenStreetMap contributors, ODbL."
-          : "OpenStreetMap broad-category matches (not an exact keyword match). Ã‚Â© OpenStreetMap contributors, ODbL.";
+        const lead = reason === "maps_missing"
+          ? "The Google Maps scraper is not installed (see README), so OpenStreetMap was used: "
+          : reason ? "Google Maps failed; switched to OpenStreetMap: " : "OpenStreetMap: ";
+        const message = lead + "broad-category matches, not an exact keyword match. © OpenStreetMap contributors, ODbL.";
         void finish(message);
       });
     };
@@ -328,9 +329,11 @@ export async function POST(request: Request) {
 
     // One bounded retry if Maps returns an empty file. Never delete previous jobs.
     const launch = (attempt: number): void => {
-      const fd = openSync(logFile, "a");
-      const child = spawn(binary, scraperArgs, {
+      if (!binary || !existsSync(mapsPython) || !existsSync(mapsWorker)) { launchOsm("maps_missing"); return; }
+      const fd = openSync(path.join(folder, "maps.log"), "a");
+      const child = spawn(mapsPython, workerArgs(binary), {
         cwd: root, windowsHide: true, stdio: ["ignore", fd, fd],
+        env: { ...process.env, PYTHONIOENCODING: "utf-8" },
       });
       closeSync(fd);
       let answered = false;
@@ -345,7 +348,7 @@ export async function POST(request: Request) {
         void (async () => {
           const raw = await readFile(rawFile, "utf8").catch(() => "");
           if (!raw.trim() && attempt < 2) {
-            await writeFile(logFile, "\nINTRIGUE: Maps returned no records; retrying once without website email scanning.\n", { flag: "a" });
+            await writeFile(logFile, "\nINTRIGUE: Maps returned no records; retrying once.\n", { flag: "a" });
             launch(attempt + 1);
             return;
           }
@@ -360,6 +363,7 @@ export async function POST(request: Request) {
     };
     if (providerRequested === "osm") launchOsm("");
     else if (providerRequested === "keyword") launchKeyword();
+    else if (!binary) launchOsm("maps_missing");
     else launch(1);
     return Response.json({ job }, { status: 202 });
   } catch (error) {

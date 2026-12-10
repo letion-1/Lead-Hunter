@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { statusLabel, statusTone } from "../components/status-labels";
+import SendPanel from "../components/send-panel";
 
 type ServiceId = "ai_receptionist" | "ai_automation" | "ai_video_marketing" | "web_development" | "custom_app";
 type OfferId = ServiceId | "receptionist" | "quotation" | "crm" | "platform" | "custom";
@@ -353,16 +354,18 @@ export default function ProposalPage() {
                   <p className="approval-state">{selected.approval_blocker || (isDirty ? "Save your changes, then approve the saved text." : "Ready for your approval. Read the full text first.")}</p>
                   <button type="button" className="proposal-primary" disabled={busy || isDirty || Boolean(selected.approval_blocker)} onClick={() => void changeApproval("approve")}>Approve for outreach</button>
                 </>}
-                <small>Approval is recorded with your name and the exact text. Lead Hunter cannot send emails yet; when sending is added (Phase 5) it will only send approved, unchanged drafts.</small>
+                <small>Approval is recorded with your name and the exact text. Only approved, unchanged drafts can be sent.</small>
                 {approvalHistory.length > 0 && <ol className="approval-history">
                   {approvalHistory.slice(0, 8).map(event => <li key={event.id}>
                     <strong>{statusLabel(event.action)}</strong> · {new Date(event.created_at).toLocaleString()} · {event.actor}{event.reason ? ` · ${event.reason}` : ""}
                   </li>)}
                 </ol>}
               </section>
+              <SendPanel key={`${selected.lead_number}:${selected.content_hash}:${selected.approved}`} leadNumber={selected.lead_number} company={selected.company} subject={selected.draft.title}
+                approved={selected.approved} dirty={isDirty} contentHash={selected.content_hash} />
               <p className="proposal-hint">Last saved: {selected.draft.updated_at}. {isDirty ? "You have changes that have not been saved." : "All edits are saved."} Export uses the editor text, including unsaved edits.</p>
             </div>}
-            <p className="disclaimer">Drafts stay internal until you approve them. Approval records a human decision only. No email, posting, or calling action is available.</p>
+            <p className="disclaimer">Drafts stay internal until you approve them. Each email is sent only when you click Send and confirm it.</p>
           </> : <p className="empty">Select a business to start.</p>}
         </section>
       </div>

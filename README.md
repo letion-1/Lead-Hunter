@@ -86,11 +86,37 @@ The Outreach page (and **Write drafts** on Top opportunities) writes a short fir
 - Optional AI wording (needs `OPENROUTER_API_KEY`): the rewrite is thrown away if it drops the quote or adds numbers, links or email addresses.
 - A draft stays valid while its evidence is still found in the latest research; if the website changes, it must be rewritten before approval.
 
+## Sending, Sheets and do-not-contact
+
+Lead Hunter sends one first email per prospect, from your Outlook mailbox, only when you click **Send** on an approved draft and confirm it. Before every send it checks again that:
+
+- the draft is approved, unchanged, and its evidence still holds, and the prospect is still shortlisted;
+- the opt-out line ("antworten Sie einfach mit Abmelden" / "reply unsubscribe") is still in the text;
+- the address (or its whole domain) is not on the do-not-contact list;
+- the prospect has not been emailed before, and today's limit (`OUTREACH_DAILY_LIMIT`, default 20) is not reached.
+
+Every attempt, including test sends and refused ones, is written to the send log. When someone opts out, click **They opted out** on their draft, or add the address or domain on the **Connections** page.
+
+**Test mode is the default.** Send only writes to the log. Set `OUTREACH_TEST_RECIPIENT` to your own address to receive the emails yourself (subject starts with `[TEST for …]`), and `OUTREACH_SEND_MODE=live` when you are ready to send to prospects.
+
+### Connect Outlook (one time)
+
+1. In the Microsoft Entra admin center (entra.microsoft.com), go to **App registrations > New registration**. Name it "Lead Hunter" and choose **Accounts in any organizational directory and personal Microsoft accounts**. No redirect URI is needed.
+2. Under **Authentication**, set **Allow public client flows** to **Yes**.
+3. Under **API permissions**, add Microsoft Graph delegated permissions **Mail.Send** and **User.Read**.
+4. Copy the **Application (client) ID** into `.env.local` as `MS_CLIENT_ID`, restart the dashboard, and click **Connect Outlook** on the Connections page. You sign in on Microsoft's own page with a short code; Lead Hunter never sees your password. The sign-in is kept in `lead_data/connections/` (git-ignored).
+
+### Connect Google Sheets (one time)
+
+1. In Google Cloud Console, create a project, enable the **Google Sheets API**, and create a **service account**. Under its **Keys**, add a JSON key and save the file outside the repo.
+2. Share your Google Sheet with the service account's email address as an **Editor**.
+3. Set `GOOGLE_SERVICE_ACCOUNT_FILE` (path to the JSON key) and `GOOGLE_SHEET_ID` (the sheet's link or id) in `.env.local`, restart, and click **Sync now** on the Connections page. Each sync replaces the Prospects, Send log and Do not contact tabs; edits in the sheet are not read back.
+
 ## Review and approval
 
 - **Review decision** (Prospects page): Pending, Shortlist, Needs research or Reject. Every change is kept in `review_events` and shown as a history.
 - **Outreach approval** (Outreach page): a shortlisted prospect's draft can be approved for outreach. Approval is tied to the exact text: editing the draft, the evidence disappearing from the research, or moving the prospect off the shortlist withdraws it. Every approve, revoke and withdrawal is logged in `approval_events`.
-- Lead Hunter cannot send anything. A future sender must call `isApprovedForOutreach()` immediately before sending.
+- Sending (above) calls `isApprovedForOutreach()` immediately before every send.
 
 The batch pipeline can also be run by hand from the repo root, for example `.venv\Scripts\python lead_research.py`. Batch scripts that call OpenRouter need the env vars set in your shell.
 
@@ -102,7 +128,7 @@ Each phase ships as its own pull request. Nothing is ever sent or posted without
 2. SQLite storage, review and outreach approval (done)
 3. Website research, opportunity detection and ranking; Google Maps discovery for any location; read-only X leads (done)
 4. Personalised insight-question outreach drafts matched to the five services (done)
-5. Outlook sending (approved drafts only) and Google Sheets sync
+5. Outlook sending (approved drafts only) and Google Sheets sync (done)
 6. Follow-ups and response tracking
 7. Social media content and publishing for INTRIGUE Studios: create the content (post copy and images per platform, and short videos built with MoneyPrinterV2's Shorts pipeline: script, voice-over, stock footage, subtitles), then schedule it on YouTube, X, LinkedIn, Instagram, Facebook and TikTok through each platform's official API, with approval before every post
 8. Analytics and conversion learning
@@ -115,6 +141,14 @@ Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.
 | Name | Used by | Notes |
 | --- | --- | --- |
 | `OUTREACH_SENDER_NAME` | Outreach drafts | Optional. The name that signs first emails, above "INTRIGUE Studios" |
+| `OUTREACH_SIGNATURE` | Outreach drafts | Optional. Company lines under the name instead of "INTRIGUE Studios", separated by `\n` (for example your legal name and address) |
+| `OUTREACH_SEND_MODE` | Sending | `live` to send to prospects. Anything else is test mode |
+| `OUTREACH_TEST_RECIPIENT` | Sending | Optional. In test mode, emails go only to this address |
+| `OUTREACH_DAILY_LIMIT` | Sending | Optional. First emails per day in live mode. Defaults to 20 |
+| `MS_CLIENT_ID` | Outlook | Application (client) ID of your app registration |
+| `MS_TENANT` | Outlook | Optional. Your tenant id or domain to allow only work accounts. Defaults to `common` |
+| `GOOGLE_SERVICE_ACCOUNT_FILE` | Google Sheets | Path to the service account's JSON key |
+| `GOOGLE_SHEET_ID` | Google Sheets | The sheet's link or id |
 | `LEAD_HUNTER_REVIEWER` | Review and approval history | Your name, recorded on decisions. Defaults to `local reviewer` |
 | `LEAD_HUNTER_DB` | Dashboard, workers | Optional path to a different database file (useful for testing) |
 | `OPENROUTER_API_KEY` | AI analyst, single-lead research, discovery planner | Required for AI steps |

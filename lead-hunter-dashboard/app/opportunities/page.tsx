@@ -148,7 +148,7 @@ export default function OpportunitiesPage() {
       <section className="opp-run">
         <div>
           <h2>Write first emails</h2>
-          <p className="muted">Drafts a short, personal email for the highest-ranked prospects that don't have one yet. Each opens with verified evidence and asks one question. You read, edit and approve every draft; nothing is sent.</p>
+          <p className="muted">Drafts a short, personal email for the highest-ranked prospects that don't have one yet. Each opens with verified evidence and asks one question. You read, edit and approve every draft; nothing is sent until you click Send on it.</p>
         </div>
         <div className="opp-run-controls">
           <label>Drafts

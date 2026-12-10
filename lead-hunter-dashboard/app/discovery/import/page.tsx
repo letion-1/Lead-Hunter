@@ -84,10 +84,10 @@ export default function DiscoveryImportPage() {
       <WorkspaceSidebar />
       <main className="main">
         <header className="topbar"><div>
-          <p className="eyebrow">INTRIGUE / DISCOVERY</p>
+          <p className="eyebrow">Find</p>
           <h1>Import prospects</h1>
           <p className="subtitle">Review the latest discoveries, exclude duplicates and add only the businesses you choose.</p>
-        </div><div className="mode-label">MANUAL IMPORT</div></header>
+        </div><div className="mode-label">Manual import</div></header>
         {error && <div className="error" role="alert">{error}</div>}
         {message && <p className="import-success" role="status">{message} <a href="/">Open Lead Intelligence</a></p>}
         {!preview ? <section className="discovery-card">Loading the latest successful discovery export...</section> : <>

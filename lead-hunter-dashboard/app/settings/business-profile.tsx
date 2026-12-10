@@ -13,7 +13,6 @@ const LABELS: Record<ServiceId, string> = {
   web_development: "Websites", custom_app: "Custom apps",
 };
 const headers = { "Content-Type": "application/json", "x-intrigue-local": "1" };
-const field = { border: "1px solid #dee3e7", borderRadius: 8, padding: "7px 10px", fontSize: 13, width: "100%" };
 
 export default function BusinessProfile() {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -44,17 +43,17 @@ export default function BusinessProfile() {
   const setService = (id: ServiceId, patch: Partial<Service>) =>
     profile && set({ services: profile.services.map(s => s.id === id ? { ...s, ...patch } : s) });
 
-  if (!profile) return <section className="opp-run" style={{ display: "block" }}><h2>My business</h2>{error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}</section>;
+  if (!profile) return <section className="opp-run"><h2>My business</h2>{error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}</section>;
   const ro = !canEdit;
 
-  return <section className="opp-run" style={{ display: "block" }}>
+  return <section className="opp-run">
     <h2>My business</h2>
     <p className="muted">Tell Lead Hunter what you sell. Prospects that fit your lead service are ranked first, and first emails pitch it in your own words. The AI reads your website to fill this in. Check it, change anything, then click Save.</p>
     {error && <div role="alert" className="error">{error}</div>}
     {note && <div role="status" className="proposal-success">{note}</div>}
 
-    <div className="opp-run-controls" style={{ alignItems: "center" }}>
-      <input style={{ ...field, maxWidth: 360 }} placeholder="https://intriguestudios.de" value={profile.website} disabled={ro}
+    <div className="opp-run-controls">
+      <input className="field-narrow" placeholder="https://intriguestudios.de" value={profile.website} disabled={ro}
         onChange={e => set({ website: e.target.value })} aria-label="Your website" />
       <button type="button" className="button-secondary" disabled={ro || !ai || !profile.website.trim() || Boolean(busy)}
         onClick={() => void call({ action: "analyze", website: profile.website }, "Here is what the AI found. Check it, then click Save.", "analyze")}>
@@ -63,19 +62,19 @@ export default function BusinessProfile() {
       {!ai && <small className="muted">Needs an OpenRouter key (OPENROUTER_API_KEY below). You can also fill it in by hand.</small>}
     </div>
 
-    <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
-      <label>Business name<input style={field} value={profile.name} disabled={ro} onChange={e => set({ name: e.target.value })} /></label>
-      <label>What you do<textarea style={field} rows={3} value={profile.summary} disabled={ro} onChange={e => set({ summary: e.target.value })} /></label>
-      <label>Ideal clients<textarea style={field} rows={2} value={profile.ideal_clients} disabled={ro} onChange={e => set({ ideal_clients: e.target.value })} /></label>
-      <label>Tone<input style={field} value={profile.tone} disabled={ro} onChange={e => set({ tone: e.target.value })} /></label>
-      <label>Proof points (clients, results)<textarea style={field} rows={2} value={profile.proof_points} disabled={ro} onChange={e => set({ proof_points: e.target.value })} /></label>
+    <div className="stack">
+      <label>Business name<input value={profile.name} disabled={ro} onChange={e => set({ name: e.target.value })} /></label>
+      <label>What you do<textarea rows={3} value={profile.summary} disabled={ro} onChange={e => set({ summary: e.target.value })} /></label>
+      <label>Ideal clients<textarea rows={2} value={profile.ideal_clients} disabled={ro} onChange={e => set({ ideal_clients: e.target.value })} /></label>
+      <label>Tone<input value={profile.tone} disabled={ro} onChange={e => set({ tone: e.target.value })} /></label>
+      <label>Proof points (clients, results)<textarea rows={2} value={profile.proof_points} disabled={ro} onChange={e => set({ proof_points: e.target.value })} /></label>
     </div>
 
-    <h3 style={{ marginTop: 16 }}>Services</h3>
+    <h3>Services</h3>
     <p className="muted">Pick the one to <strong>lead with</strong>. The sentence you write is used as the offer line in first emails (German and English).</p>
-    <div style={{ display: "grid", gap: 12 }}>
-      {profile.services.map(s => <div key={s.id} style={{ border: "1px solid #dee3e7", borderRadius: 10, padding: 10, opacity: s.offered ? 1 : 0.55 }}>
-        <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+    <div className="stack">
+      {profile.services.map(s => <div key={s.id} className={`sub-card${s.offered ? "" : " is-off"}`}>
+        <div className="inline-row">
           <strong>{LABELS[s.id]}</strong>
           <label><input type="radio" name="focus" checked={profile.focus_service === s.id} disabled={ro || !s.offered}
             onChange={() => set({ focus_service: s.id })} /> Lead with this</label>
@@ -83,15 +82,15 @@ export default function BusinessProfile() {
             onChange={e => set({ services: profile.services.map(x => x.id === s.id ? { ...x, offered: e.target.checked } : x),
               focus_service: !e.target.checked && profile.focus_service === s.id ? "" : profile.focus_service })} /> We offer this</label>
         </div>
-        {s.offered && <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
-          <input style={field} placeholder="Offer sentence in German (optional)" value={s.pitch_de} disabled={ro} onChange={e => setService(s.id, { pitch_de: e.target.value })} />
-          <input style={field} placeholder="Offer sentence in English (optional)" value={s.pitch_en} disabled={ro} onChange={e => setService(s.id, { pitch_en: e.target.value })} />
+        {s.offered && <div className="stack stack-tight">
+          <input placeholder="Offer sentence in German (optional)" value={s.pitch_de} disabled={ro} onChange={e => setService(s.id, { pitch_de: e.target.value })} />
+          <input placeholder="Offer sentence in English (optional)" value={s.pitch_en} disabled={ro} onChange={e => setService(s.id, { pitch_en: e.target.value })} />
         </div>}
       </div>)}
       <label><input type="radio" name="focus" checked={!profile.focus_service} disabled={ro} onChange={() => set({ focus_service: "" })} /> No lead service: rank by overall fit</label>
     </div>
 
-    {canEdit && <div className="opp-run-controls" style={{ marginTop: 12 }}>
+    {canEdit && <div className="opp-run-controls">
       <button type="button" disabled={!dirty || Boolean(busy)} onClick={() => void call({ action: "save", profile }, "Saved. Ranking and new drafts now follow this profile.", "save")}>
         {busy === "save" ? "Saving…" : "Save"}
       </button>

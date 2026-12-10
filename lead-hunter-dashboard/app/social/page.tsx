@@ -19,7 +19,6 @@ const SERVICES = [
   ["web_development", "Web Development"], ["custom_app", "Custom App"],
 ];
 const headers = { "Content-Type": "application/json", "x-intrigue-local": "1" };
-const inputStyle = { border: "1px solid #dee3e7", borderRadius: 10, padding: "10px 12px", fontSize: 12, width: "100%" };
 
 async function call(url: string, body: object) {
   const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
@@ -43,20 +42,20 @@ function PostCard({ post, onChange, setError }: { post: Post; onChange: () => Pr
     finally { setBusy(false); }
   }
 
-  return <article className="approval-panel" style={{ marginTop: 14 }}>
+  return <article className="approval-panel">
     <h3>{label} <span className="status-pill status-evidence_only">{post.status === "PUBLISHED" ? "Published" : post.status === "APPROVED" ? "Approved" : "Draft"}</span></h3>
-    {post.media_kind !== "none" && <div style={{ margin: "8px 0" }}>
+    {post.media_kind !== "none" && <div className="social-media">
       {post.media.state === "ready"
         ? post.media_kind === "image"
           // eslint-disable-next-line @next/next/no-img-element
-          ? <img src={`/api/social/media?id=${post.id}&h=${post.content_hash.slice(0, 8)}`} alt="Post image" style={{ maxWidth: 260, borderRadius: 8 }} />
-          : <video src={`/api/social/media?id=${post.id}&h=${post.content_hash.slice(0, 8)}`} controls style={{ maxWidth: 220, borderRadius: 8 }} />
+          ? <img src={`/api/social/media?id=${post.id}&h=${post.content_hash.slice(0, 8)}`} alt="Post image" />
+          : <video src={`/api/social/media?id=${post.id}&h=${post.content_hash.slice(0, 8)}`} controls />
         : <p className="approval-state">{post.media.state === "rendering" ? `Making the ${post.media_kind}… this takes a minute or two.` : `The ${post.media_kind} could not be made: ${post.media.error}`}</p>}
       {post.media_kind === "video" && post.media.state === "ready" && post.media.voice === false &&
         <small className="muted"> No voice for this language is installed in Windows, so the video has captions only. </small>}
     </div>}
-    {post.platform === "youtube" && <label>Title<input style={inputStyle} maxLength={100} value={title} disabled={post.status === "PUBLISHED"} onChange={e => setTitle(e.target.value)} /></label>}
-    <label>Text<textarea style={{ ...inputStyle, minHeight: 120 }} value={text} disabled={post.status === "PUBLISHED"} onChange={e => setText(e.target.value)} /></label>
+    {post.platform === "youtube" && <label>Title<input maxLength={100} value={title} disabled={post.status === "PUBLISHED"} onChange={e => setTitle(e.target.value)} /></label>}
+    <label>Text<textarea style={{ minHeight: 120 }} value={text} disabled={post.status === "PUBLISHED"} onChange={e => setText(e.target.value)} /></label>
     <small className="muted">{text.length} characters</small>
     {post.status !== "PUBLISHED" && <div className="proposal-actions">
       <button type="button" className="proposal-secondary" disabled={busy || !dirty} onClick={() => void act({ action: "save", title, text }, "Saved.")}>Save</button>
@@ -146,10 +145,10 @@ export default function SocialPage() {
     <WorkspaceSidebar />
     <main className="main">
       <header className="topbar compact-topbar"><div>
-        <p className="eyebrow">INTRIGUE / SOCIAL</p>
+        <p className="eyebrow">Win</p>
         <h1>Social posts and videos</h1>
         <p className="subtitle">One idea becomes a post for each platform, with an image card or a short video. You approve and publish every post yourself.</p>
-      </div><span className="mode-label">APPROVAL BEFORE EVERY POST</span></header>
+      </div><span className="mode-label">Approval before every post</span></header>
       {error && <div role="alert" className="error">{error}</div>}
       {note && <div role="status" className="proposal-success">{note}</div>}
 
@@ -158,20 +157,20 @@ export default function SocialPage() {
           <h2>New posts</h2>
           <p className="muted">Write the idea in your own words, or leave it empty to use the service&apos;s standard angle.</p>
         </div>
-        <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", width: "100%" }}>
-          <label style={{ gridColumn: "1 / -1" }}>Idea or headline
-            <input style={inputStyle} maxLength={300} value={topic} placeholder="e.g. Wie viele Anrufe verpasst Ihre Werkstatt pro Woche?" onChange={e => setTopic(e.target.value)} />
+        <div className="discovery-form">
+          <label className="span-all">Idea or headline
+            <input maxLength={300} value={topic} placeholder="e.g. Wie viele Anrufe verpasst Ihre Werkstatt pro Woche?" onChange={e => setTopic(e.target.value)} />
           </label>
-          <label>Service<select style={inputStyle} value={service} onChange={e => setService(e.target.value)}>
+          <label>Service<select value={service} onChange={e => setService(e.target.value)}>
             {SERVICES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
-          <label>Language<select style={inputStyle} value={language} onChange={e => setLanguage(e.target.value)}>
+          <label>Language<select value={language} onChange={e => setLanguage(e.target.value)}>
             <option value="de">German</option><option value="en">English</option></select></label>
-          <label>Media<select style={inputStyle} value={media} onChange={e => setMedia(e.target.value)}>
+          <label>Media<select value={media} onChange={e => setMedia(e.target.value)}>
             <option value="image">Image card</option><option value="video">Short video</option><option value="none">Text only</option></select></label>
           {data?.aiConfigured && <label><input type="checkbox" checked={ai} onChange={e => setAi(e.target.checked)} /> AI wording</label>}
         </div>
-        <div className="opp-run-controls" style={{ flexWrap: "wrap" }}>
-          {(data?.platforms || []).map(p => <label key={p.platform} style={{ marginRight: 12 }}>
+        <div className="opp-run-controls">
+          {(data?.platforms || []).map(p => <label key={p.platform}>
             <input type="checkbox" checked={chosen.includes(p.platform)}
               onChange={e => setChosen(e.target.checked ? [...chosen, p.platform] : chosen.filter(c => c !== p.platform))} /> {p.label}
           </label>)}
@@ -182,7 +181,7 @@ export default function SocialPage() {
 
       <section className="opp-run">
         <div><h2>Accounts</h2><p className="muted">Each platform stays off until you connect it. You sign in on the platform&apos;s own page; Lead Hunter never sees your password.</p></div>
-        {device && <p>Open <a href={device.verification_url} target="_blank" rel="noreferrer">{device.verification_url}</a> and enter <strong style={{ fontSize: 18, letterSpacing: 2 }}>{device.user_code}</strong>. This page updates when you are done.</p>}
+        {device && <p>Open <a href={device.verification_url} target="_blank" rel="noreferrer">{device.verification_url}</a> and enter <strong className="big-code">{device.user_code}</strong>. This page updates when you are done.</p>}
         <ol className="approval-history">{(data?.platforms || []).map(p => <li key={p.platform}>
           <strong>{p.label}</strong> · {!p.configured ? "not set up (see the README)" : p.connected ? `connected${p.account ? ` as ${p.account}` : ""}` : "not connected"}{" "}
           {p.configured && !p.connected && !["facebook", "instagram"].includes(p.platform) &&
@@ -194,7 +193,7 @@ export default function SocialPage() {
 
       {batches.map(batch => {
         const posts = (data?.posts || []).filter(post => post.batch === batch);
-        return <section key={batch} className="opp-run" style={{ display: "block" }}>
+        return <section key={batch} className="opp-run">
           <h2>{posts[0].topic || "Standard angle"}</h2>
           <small className="muted">Created {new Date(posts[0].created_at).toLocaleString()}</small>
           {posts.map(post => <PostCard key={`${post.id}:${post.content_hash}:${post.status}`} post={post} onChange={load} setError={setError} />)}

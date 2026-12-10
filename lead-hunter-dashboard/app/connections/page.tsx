@@ -13,7 +13,6 @@ type Entry = { value: string; kind: string; reason: string; lead_number: string;
 type SignIn = { device_code: string; user_code: string; verification_uri: string; interval: number };
 
 const headers = { "Content-Type": "application/json", "x-intrigue-local": "1" };
-const inputStyle = { border: "1px solid #dee3e7", borderRadius: 10, padding: "10px 12px", fontSize: 12, minWidth: 220 };
 
 async function post(url: string, body: object) {
   const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
@@ -64,10 +63,10 @@ export default function ConnectionsPage() {
     <WorkspaceSidebar />
     <main className="main">
       <header className="topbar compact-topbar"><div>
-        <p className="eyebrow">INTRIGUE / CONNECTIONS</p>
+        <p className="eyebrow">Set up</p>
         <h1>Connections</h1>
         <p className="subtitle">Outlook for sending approved emails, Google Sheets for a shared copy of your pipeline, and the do-not-contact list.</p>
-      </div><span className="mode-label">{status?.sending.mode === "live" ? "LIVE SENDING" : "TEST MODE"}</span></header>
+      </div><span className="mode-label">{status?.sending.mode === "live" ? "Live sending" : "Test mode"}</span></header>
       {error && <div role="alert" className="error">{error}</div>}
       {note && <div role="status" className="proposal-success">{note}</div>}
 
@@ -79,7 +78,7 @@ export default function ConnectionsPage() {
             : status.outlook.connected
               ? <p className="muted">Connected as <strong>{status.outlook.account || "your account"}</strong>. Emails go out from this mailbox and appear in Sent Items.</p>
               : <p className="muted">Not connected. You sign in on Microsoft&apos;s own page; Lead Hunter never sees your password and can only send mail and read your name.</p>}
-          {signIn && <p>Open <a href={signIn.verification_uri} target="_blank" rel="noreferrer">{signIn.verification_uri}</a> and enter the code <strong style={{ fontSize: 18, letterSpacing: 2 }}>{signIn.user_code}</strong>. This page updates when you are done.</p>}
+          {signIn && <p>Open <a href={signIn.verification_uri} target="_blank" rel="noreferrer">{signIn.verification_uri}</a> and enter the code <strong className="big-code">{signIn.user_code}</strong>. This page updates when you are done.</p>}
         </div>
         <div className="opp-run-controls">
           {status?.outlook.configured && !status.outlook.connected && !signIn &&
@@ -124,8 +123,8 @@ export default function ConnectionsPage() {
           const json = await post("/api/do-not-contact", { action: "add", value, reason });
           setEntries(json.entries); setValue(""); setReason(""); setNote(`${json.entry.value} added.`);
         }); }}>
-          <input style={inputStyle} aria-label="Email or domain" placeholder="name@company.de or company.de" value={value} onChange={e => setValue(e.target.value)} />
-          <input style={inputStyle} aria-label="Reason" placeholder="Reason (optional)" maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
+          <input aria-label="Email or domain" placeholder="name@company.de or company.de" value={value} onChange={e => setValue(e.target.value)} />
+          <input aria-label="Reason" placeholder="Reason (optional)" maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
           <button type="submit" className="button-gold" disabled={busy || !value.trim()}>Add</button>
         </form>
         {entries.length === 0 ? <small className="muted">The list is empty.</small> : <ol className="approval-history">

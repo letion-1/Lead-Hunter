@@ -1,6 +1,5 @@
 "use client";
 import { useState } from "react";
-import "./ai-search-planner.css";
 
 type Provider = "osm" | "keyword";
 type Plan = { industry:string; provider:Provider; providerReady:boolean; intent:string; category:string|null;

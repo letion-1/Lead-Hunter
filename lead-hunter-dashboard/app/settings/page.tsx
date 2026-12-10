@@ -2,6 +2,7 @@
 // Workspace settings: switch or create workspaces, the team and roles, this workspace's
 // own keys and settings, and the audit log.
 import { useCallback, useEffect, useState } from "react";
+import ThemePicker from "../components/theme-picker";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import BusinessProfile from "./business-profile";
 
@@ -15,7 +16,6 @@ type Data = {
 };
 type Auth = { user: { email: string } | null; workspaces: { id: number; name: string; role: Role }[] };
 const headers = { "Content-Type": "application/json", "x-intrigue-local": "1" };
-const inputStyle = { border: "1px solid #dee3e7", borderRadius: 8, padding: "7px 10px", fontSize: 12, width: "100%" };
 
 async function post(url: string, body: object) {
   const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
@@ -35,8 +35,8 @@ function SettingRow({ s, onSaved, setError }: { s: Setting; onSaved: () => Promi
   return <tr>
     <td style={{ width: "34%" }}>{s.label}<br /><small className="muted"><code>{s.key}</code></small></td>
     <td>{s.key === "GOOGLE_SERVICE_ACCOUNT_JSON"
-      ? <textarea style={{ ...inputStyle, minHeight: 60 }} value={value} placeholder={s.set ? "Saved. Paste a new key to replace it." : ""} onChange={e => setValue(e.target.value)} />
-      : <input style={inputStyle} type={s.secret ? "password" : "text"} autoComplete="off" value={value}
+      ? <textarea style={{ minHeight: 60 }} value={value} placeholder={s.set ? "Saved. Paste a new key to replace it." : ""} onChange={e => setValue(e.target.value)} />
+      : <input type={s.secret ? "password" : "text"} autoComplete="off" value={value}
         placeholder={s.set ? (s.secret ? "Saved (hidden)" : "") : s.inherited ? "Using the server's value" : ""} onChange={e => setValue(e.target.value)} />}</td>
     <td style={{ whiteSpace: "nowrap" }}>
       <button type="button" className="button-secondary" disabled={busy || !value.trim()} onClick={() => void save(value)}>Save</button>{" "}
@@ -77,16 +77,18 @@ export default function SettingsPage() {
     <WorkspaceSidebar />
     <main className="main">
       <header className="topbar compact-topbar"><div>
-        <p className="eyebrow">INTRIGUE / SETTINGS</p>
+        <p className="eyebrow">Set up</p>
         <h1>{data?.workspace.name || "Workspace"}</h1>
         <p className="subtitle">{data?.mode === "hosted" ? `Signed in as ${auth?.user?.email} · ${data.workspace.role}` : "Local mode: only this PC, no sign-in."}</p>
-      </div><span className="mode-label">{data?.mode === "hosted" ? "HOSTED" : "LOCAL"}</span></header>
+      </div><span className="mode-label">{data?.mode === "hosted" ? "Online" : "Local"}</span></header>
       {error && <div role="alert" className="error">{error}</div>}
       {note && <div role="status" className="proposal-success">{note}</div>}
 
       <BusinessProfile />
 
-      <section className="opp-run" style={{ display: "block" }}>
+      <ThemePicker />
+
+      <section className="opp-run">
         <h2>Workspaces</h2>
         <p className="muted">Each workspace is a separate business with its own prospects, emails, posts, connections and keys. Nothing is shared between them.</p>
         <ol className="approval-history">{auth?.workspaces.map(w => <li key={w.id}>
@@ -95,7 +97,7 @@ export default function SettingsPage() {
             : <button type="button" className="button-secondary" onClick={async () => { if (await act("/api/auth", { action: "switch", workspace_id: w.id })) window.location.reload(); }}>Switch</button>}
         </li>)}</ol>
         <div className="opp-run-controls">
-          <input style={{ ...inputStyle, maxWidth: 260 }} placeholder="New workspace name" value={newName} onChange={e => setNewName(e.target.value)} />
+          <input className="field-narrow" placeholder="New workspace name" value={newName} onChange={e => setNewName(e.target.value)} />
           <button type="button" className="button-secondary" disabled={!newName.trim()} onClick={async () => {
             if (await act("/api/auth", { action: "create_workspace", name: newName })) window.location.reload();
           }}>Create workspace</button>
@@ -104,7 +106,7 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {data?.mode === "hosted" && <section className="opp-run" style={{ display: "block" }}>
+      {data?.mode === "hosted" && <section className="opp-run">
         <h2>Team</h2>
         <p className="muted">Owners and admins manage the team, keys and connections. Members review, approve and send. Viewers can only look.</p>
         <table className="discovery-table"><thead><tr><th>Person</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>
@@ -121,7 +123,7 @@ export default function SettingsPage() {
         {admin && <>
           <h3>Invite someone</h3>
           <div className="opp-run-controls">
-            <input style={{ ...inputStyle, maxWidth: 260 }} type="email" placeholder="name@company.com" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} />
+            <input className="field-narrow" type="email" placeholder="name@company.com" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} />
             <select value={inviteRole} onChange={e => setInviteRole(e.target.value as Role)}>
               <option value="member">member</option><option value="viewer">viewer</option>{data.workspace.role === "owner" && <option value="admin">admin</option>}
             </select>
@@ -130,12 +132,12 @@ export default function SettingsPage() {
               if (json?.link) { setLink(json.link); setInviteEmail(""); }
             }}>Create invite link</button>
           </div>
-          {link && <p>Send this link to them yourself (it works once, for 7 days): <code style={{ wordBreak: "break-all" }}>{link}</code></p>}
+          {link && <p>Send this link to them yourself (it works once, for 7 days): <code className="wrap-anywhere">{link}</code></p>}
           {data.invites.length > 0 && <p className="muted">Open invites: {data.invites.map(i => `${i.email} (${i.role})`).join(", ")}</p>}
         </>}
       </section>}
 
-      {admin && <section className="opp-run" style={{ display: "block" }}>
+      {admin && <section className="opp-run">
         <h2>Keys and settings for this workspace</h2>
         <p className="muted">These override the server&apos;s <code>.env.local</code> for this workspace only. Saved keys are never shown again{data?.secrets_encrypted ? " and are stored encrypted" : ""}.
           {data && !data.secrets_encrypted && data.mode === "hosted" && " Set LEAD_HUNTER_SECRET_KEY on the server to save keys."}</p>
@@ -146,7 +148,7 @@ export default function SettingsPage() {
         </div>)}
       </section>}
 
-      {admin && <section className="opp-run" style={{ display: "block" }}>
+      {admin && <section className="opp-run">
         <h2>Audit log</h2>
         <p className="muted">Sign-ins, team and settings changes, and every change made through the dashboard. Approvals, sends and posts also keep their own detailed history.</p>
         <table className="discovery-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>

@@ -1,10 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { useMode } from "../components/use-mode";
 import { statusLabel } from "../components/status-labels";
+import { Icon, type IconName } from "../components/icons";
+
+const FLOW: { href: string; title: string; body: string; icon: IconName }[] = [
+  { href: "/discovery", title: "Discover", body: "Find businesses by industry and place", icon: "compass" },
+  { href: "/research", title: "Research", body: "AI reads their websites for evidence", icon: "flask" },
+  { href: "/opportunities", title: "Rank", body: "See who fits your service best", icon: "spark" },
+  { href: "/proposals", title: "Reach out", body: "Write, approve and send one by one", icon: "paperplane" },
+  { href: "/analytics", title: "Learn", body: "See what gets replies", icon: "chart" },
+];
+
+const noSubscribe = () => () => {};
+
+function greetingFor(date: Date) {
+  const h = date.getHours();
+  return h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
 
 type ProposalItem = { lead_number: string; company: string; eligible: boolean; stale: boolean; ai_status: string; draft: { updated_at: string } | null };
 type ProposalsPayload = { records: ProposalItem[] };
@@ -17,6 +33,7 @@ export default function OverviewPage() {
   const [data, setData] = useState<OverviewData | null>(null);
   const mode = useMode();
   const [loading, setLoading] = useState(true);
+  const greeting = useSyncExternalStore(noSubscribe, () => greetingFor(new Date()), () => "Welcome back");
   const refresh = useCallback(async () => {
     setLoading(true);
     const paths = ["/api/proposals", "/api/research", "/api/discovery"] as const;
@@ -51,40 +68,63 @@ export default function OverviewPage() {
     return [...saved, ...ready, ...research].slice(0, 5);
   }, [records]);
 
+  const loaded = Boolean(data?.proposals);
+  const next = !loaded ? null
+    : stats.total === 0 ? { title: "Find your first prospects", body: "Pick an industry and a city. Lead Hunter finds matching businesses for you to review.", href: "/discovery", cta: "Start discovery" }
+    : stats.drafts > 0 ? { title: `Review ${stats.drafts} saved ${stats.drafts === 1 ? "draft" : "drafts"}`, body: "Read each email, edit it if needed, then approve it. Nothing is sent until you click Send.", href: "/proposals", cta: "Open Outreach" }
+    : stats.verified > 0 ? { title: `Write to ${stats.verified} ready ${stats.verified === 1 ? "prospect" : "prospects"}`, body: "These have enough evidence. Draft a first email and approve it when it reads right.", href: "/proposals", cta: "Open Outreach" }
+    : { title: `Research ${stats.researchNeeded} ${stats.researchNeeded === 1 ? "prospect" : "prospects"}`, body: "Let AI read their websites and collect evidence before you write to anyone.", href: "/research", cta: "Open AI Research" };
+  const value = (n: number) => loading && !data ? "…" : loaded ? n : "—";
+
   return <div className="shell">
     <WorkspaceSidebar />
     <main className="main overview-main">
-      <header className="topbar">
-        <div><p className="eyebrow">INTRIGUE / MISSION CONTROL</p><h1>Overview<span className="title-period">.</span></h1><p className="subtitle">A clear view of your pipeline, from newly discovered leads to proposal drafts.</p></div>
-        <div className="header-actions"><button className="button-secondary" type="button" onClick={() => void refresh()} disabled={loading}>{loading ? "Updating…" : "Refresh data"}</button><span className="mode-label">{mode === "hosted" ? "ONLINE" : "LOCAL"}</span></div>
-      </header>
+      <section className="home-hero">
+        <div>
+          <p className="home-greeting">{greeting}</p>
+          <h1>Find your next client.<br/><em>Start with evidence.</em></h1>
+          <p>Discover businesses, let AI check their websites, then write and approve each email yourself. Here is where you stand today.</p>
+          <div className="hero-actions">
+            <Link className="button-gold" href="/discovery">Start new discovery <Icon name="arrow" size={15}/></Link>
+            <Link className="button-ghost" href="/opportunities">Top opportunities</Link>
+            <button className="button-ghost" type="button" onClick={() => void refresh()} disabled={loading}>{loading ? "Updating…" : "Refresh"}</button>
+          </div>
+        </div>
+        <div className="next-step" aria-live="polite">
+          <span>Your next step</span>
+          {next ? <><strong>{next.title}</strong><p>{next.body}</p><Link className="button-gold" href={next.href}>{next.cta} <Icon name="arrow" size={15}/></Link></>
+            : <><strong>{loading ? "Checking your pipeline…" : "Pipeline unavailable"}</strong><p>{loading ? "One moment." : "Press Refresh to try again."}</p></>}
+        </div>
+      </section>
       {data?.errors.length ? <div className="error" role="alert">Some information could not be loaded: {data.errors.join(" · ")}. The other sections can still be used.</div> : null}
       <section className="metrics overview-metrics" aria-label="Pipeline statistics">
-        <div className="metric"><span>Prospects in database</span><strong>{loading && !data ? "…" : data?.proposals ? stats.total : "—"}</strong><small>Across existing and imported leads</small></div>
-        <div className="metric"><span>Evidence ready</span><strong>{loading && !data ? "…" : data?.proposals ? stats.verified : "—"}</strong><small>Verified for internal drafting</small></div>
-        <div className="metric"><span>Draft proposals</span><strong>{loading && !data ? "…" : data?.proposals ? stats.drafts : "—"}</strong><small>Saved, not sent</small></div>
-        <div className="metric"><span>Needs research</span><strong>{loading && !data ? "…" : data?.proposals ? stats.researchNeeded : "—"}</strong><small>Insufficient evidence for drafting</small></div>
+        <div className="metric"><span>Prospects</span><strong>{value(stats.total)}</strong><small>In your database</small></div>
+        <div className="metric"><span>Evidence ready</span><strong>{value(stats.verified)}</strong><small>Ready for a first email</small></div>
+        <div className="metric"><span>Drafts</span><strong>{value(stats.drafts)}</strong><small>Saved, not sent</small></div>
+        <div className="metric"><span>Needs research</span><strong>{value(stats.researchNeeded)}</strong><small>Not enough evidence yet</small></div>
       </section>
-      <section className="overview-hero">
-        <div><div className="hero-kicker">YOUR ACQUISITION WORKSPACE</div><h2>Find your next client.<br/><em>Start with evidence.</em></h2><p>Your next actions are below. Find prospects, verify website facts and prepare drafts for review. No messages are sent.</p><div className="hero-actions"><Link className="button-gold" href="/discovery">Start new discovery <span aria-hidden="true">↗</span></Link><Link className="button-ghost" href="/opportunities">Top opportunities <span aria-hidden="true">→</span></Link><Link className="button-ghost" href="/">Browse prospects <span aria-hidden="true">→</span></Link></div></div>
-        <div className="overview-hero-note" aria-hidden="true"><strong>01</strong><span>Discover → Research → Propose</span></div>
-      </section>
+      <nav className="flow-steps" aria-label="How Lead Hunter works">
+        {FLOW.map((step, i) => <Link key={step.href + step.title} href={step.href} className="flow-step">
+          <span className="flow-step-icon"><Icon name={step.icon}/></span>
+          <span className="flow-step-num">STEP {i + 1}</span>
+          <strong>{step.title}</strong>
+          <small>{step.body}</small>
+        </Link>)}
+      </nav>
       <div className="overview-grid">
-        <section className="overview-panel"><div className="section-head"><div><p className="eyebrow">WORKFLOW</p><h2>Acquisition workflow</h2></div><span className="section-meta">Manual workflow</span></div>
-          <div className="process-list">
-            <Link href="/discovery" className="process-step"><span className="process-num">01</span><span className="process-copy"><strong>Discover</strong><small>Find companies in a market</small></span><span className="process-state">ACTIVE</span><span className="process-arrow">↗</span></Link>
-            <Link href="/discovery/import" className="process-step"><span className="process-num">02</span><span className="process-copy"><strong>Import</strong><small>Review new leads and duplicates</small></span><span className="process-state">ACTIVE</span><span className="process-arrow">↗</span></Link>
-            <Link href="/research" className="process-step"><span className="process-num">03</span><span className="process-copy"><strong>Research & rank</strong><small>Website signals, service fit and a ranked shortlist</small></span><span className="process-state">ACTIVE</span><span className="process-arrow">↗</span></Link>
-            <Link href="/proposals" className="process-step"><span className="process-num">04</span><span className="process-copy"><strong>Prepare proposal</strong><small>Save an editable internal draft</small></span><span className="process-state">ACTIVE</span><span className="process-arrow">↗</span></Link>
-            <Link href="/proposals" className="process-step"><span className="process-num">05</span><span className="process-copy"><strong>Approve for outreach</strong><small>Human approval of the exact proposal. Sending is not built yet</small></span><span className="process-state">ACTIVE</span><span className="process-arrow">↗</span></Link>
-          </div>
+        <section className="overview-panel"><div className="section-head"><div><p className="eyebrow">Next actions</p><h2>Your work queue</h2></div><Link href="/" className="text-action">All prospects →</Link></div>
+          {!data?.proposals ? <div className="empty">{loading ? "Loading your pipeline…" : "Could not load the pipeline. Press Refresh to try again."}</div> : priorities.length ? <div className="priority-list">{priorities.map(row => <Link href={row.href} key={row.key} className="priority-item"><span className="priority-indicator"/><span><strong>{row.heading}</strong><small>{row.label}</small></span><span className="process-arrow">→</span></Link>)}</div> : <div className="empty">Nothing waiting. Start a new discovery search.</div>}
+          <div className="overview-footnote"><strong>Last discovery:</strong> {data?.discovery?.job ? `${data.discovery.job.industry} · ${data.discovery.job.city} · ${statusLabel(data.discovery.job.status)}` : "None yet"}</div>
         </section>
-        <section className="overview-panel"><div className="section-head"><div><p className="eyebrow">NEXT ACTIONS</p><h2>Your work queue</h2></div><Link href="/" className="text-action">View all →</Link></div>
-          {!data?.proposals ? <div className="empty">{loading ? "Loading current pipeline…" : "Proposal API is unavailable."}</div> : priorities.length ? <div className="priority-list">{priorities.map(row => <Link href={row.href} key={row.key} className="priority-item"><span className="priority-indicator"/><span><strong>{row.heading}</strong><small>{row.label}</small></span><span className="process-arrow">↗</span></Link>)}</div> : <div className="empty">No pending leads yet. Start a new discovery search.</div>}
-          <div className="overview-footnote"><strong>Last discovery:</strong> {data?.discovery?.job ? `${data.discovery.job.industry} · ${data.discovery.job.city} · ${statusLabel(data.discovery.job.status)}` : "No run available"}</div>
+        <section className="overview-panel"><div className="section-head"><div><p className="eyebrow">Safe by design</p><h2>You stay in control</h2></div></div>
+          <ul className="safety-list">
+            <li><Icon name="shield"/><span><strong>Nothing goes out on its own.</strong> Every email and social post waits for your approval and your click on Send.</span></li>
+            <li><Icon name="check"/><span><strong>Evidence first.</strong> Drafts quote what a business says on its own website, with the link.</span></li>
+            <li><Icon name="check"/><span><strong>Do-not-contact list.</strong> Anyone who opts out is never emailed again.</span></li>
+          </ul>
         </section>
       </div>
-      <div className="overview-safety"><span className="safety-dot"/><span><strong>Local prototype</strong> · Data remains on your computer. No automated contact or production authentication is enabled.</span></div>
+      <div className="overview-safety"><span className="safety-dot"/><span><strong>{mode === "hosted" ? "Online workspace" : "Local workspace"}</strong> · {mode === "hosted" ? "Your data is stored in your private Lead Hunter database." : "Data stays on this computer."} No automated contact is enabled.</span></div>
     </main>
   </div>;
 }

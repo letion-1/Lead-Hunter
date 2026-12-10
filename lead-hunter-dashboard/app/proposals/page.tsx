@@ -253,10 +253,10 @@ export default function ProposalPage() {
     <WorkspaceSidebar />
     <main className={`main proposals-main${focusMode ? " proposal-focus" : ""}`}>
       <header className="topbar compact-topbar"><div>
-        <p className="eyebrow">INTRIGUE / OUTREACH</p>
+        <p className="eyebrow">Win</p>
         <h1>Outreach Studio</h1>
         <p className="subtitle">Short, personal first emails that open with what we saw and ask one good question.</p>
-      </div><span className="mode-label">HUMAN APPROVAL REQUIRED</span></header>
+      </div><span className="mode-label">You approve every email</span></header>
       <section className="compact-metrics proposal-metrics">
         <div><strong>{stats.total}</strong><span>Prospects</span></div>
         <div><strong>{stats.eligible}</strong><span>Evidence ready</span></div>
@@ -302,7 +302,7 @@ export default function ProposalPage() {
         <section className="detail-panel proposal-detail">
           {selected ? <>
             <div className="proposal-editor-toolbar">
-              <div><p className="eyebrow">OUTREACH DRAFT</p><span className="proposal-toolbar-state">{isDirty ? "● Unsaved changes" : selected.draft ? "✓ Saved internal draft" : "Not drafted"}</span></div>
+              <div><p className="eyebrow">Outreach draft</p><span className="proposal-toolbar-state">{isDirty ? "● Unsaved changes" : selected.draft ? "✓ Saved internal draft" : "Not drafted"}</span></div>
               <div className="proposal-toolbar-actions">
                 {selected.draft && <button type="button" className="proposal-secondary" onClick={() => void submit("save")} disabled={busy || selected.stale || !isDirty}>{busy ? "Saving…" : "Save changes"}</button>}
                 <button type="button" className="button-secondary" onClick={() => setFocusMode(value => !value)}>{focusMode ? "Show queue" : "Focus editor"}</button>

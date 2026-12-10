@@ -1,5 +1,6 @@
 // INTRIGUE AI Search Router V1: planning only, no discovery or outreach on this endpoint.
 import { NextRequest } from "next/server";
+import { usesWorker } from "../../../lib/jobs";
 import { scraperPath } from "../../../lib/maps-scraper";
 import { setting } from "../../../lib/settings";
 import { isLocalWrite, localOnly } from "../../../lib/local-request";
@@ -81,7 +82,8 @@ export async function POST(request: NextRequest) {
     const specialized = seed.intent === "specialized_niche" || Boolean(ai?.specialized);
     // Google Maps search handles any industry in any city or country at keyword level, so it comes first.
     // Without the scraper, broad categories use OpenStreetMap and niches need the licensed keyword provider.
-    const mapsReady = Boolean(scraperPath());
+    // Hosted: the search runs on the worker PC, which has the scraper (Vercel itself never does).
+    const mapsReady = usesWorker() || Boolean(scraperPath());
     const provider: Provider = mapsReady ? "maps" : specialized ? "keyword" : "osm";
     const plan: Plan = { ...seed, intent: specialized ? "specialized_niche" : "broad_category",
       provider, niche: specialized ? ai?.niche || industry : null,

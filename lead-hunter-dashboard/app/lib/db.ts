@@ -46,6 +46,9 @@ export function getDb(): DatabaseSync {
   const db = new DatabaseSync(file);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;");
   db.exec(readFileSync(path.join(rootDir, "db", "schema.sql"), "utf8"));
+  // Columns added after a table first shipped (CREATE TABLE IF NOT EXISTS cannot add them).
+  const sendLogColumns = db.prepare("PRAGMA table_info(send_log)").all().map(column => String((column as { name: string }).name));
+  if (!sendLogColumns.includes("step")) db.exec("ALTER TABLE send_log ADD COLUMN step INTEGER NOT NULL DEFAULT 0");
   db.exec("PRAGMA foreign_keys = ON;");
   holder.__leadHunterDb = { file, db };
   return db;

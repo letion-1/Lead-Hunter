@@ -2,10 +2,16 @@
 import { allProposals, listProspects, reviewerName } from "../../lib/db";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { isServiceId, polishOutreach } from "../../lib/outreach";
+import { pipeline } from "../../follow-up-store";
 import {
   approvalBlocker, contentHash, evidenceCurrent, isApprovedForOutreach, isLanguage, isOfferId, outreachEvidence,
   prepareDraft, priceString, saveDraftEdits, saveNewDraft, type Proposal,
 } from "../../proposal-store";
+
+function stageOf(leadNumber: string) {
+  const state = pipeline(leadNumber);
+  return { stage: state.stage, due_at: state.due_at, interested: state.interested };
+}
 
 export async function GET(request: Request) {
   if (!isLocalRequest(request)) return localOnly();
@@ -29,6 +35,7 @@ export async function GET(request: Request) {
         approved: isApprovedForOutreach(draft),
         approval_blocker: draft ? approvalBlocker(lead.lead_number) : null,
         stale: Boolean(draft && !evidenceCurrent(draft)),
+        ...stageOf(lead.lead_number),
       };
     });
     return Response.json({ records, aiConfigured: Boolean(process.env.OPENROUTER_API_KEY) },

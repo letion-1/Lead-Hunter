@@ -1,12 +1,13 @@
 ﻿import csv
+import os
 import re
 from pathlib import Path
 from urllib.parse import urlparse
 from collections import Counter
 
 ROOT = Path(__file__).resolve().parent
-SOURCE = ROOT / "lead_data" / "intrigue_ai_review.csv"
-OUTPUT = ROOT / "lead_data" / "intrigue_review_queue.csv"
+SOURCE = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / "intrigue_ai_review.csv"
+OUTPUT = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / "intrigue_review_queue.csv"
 
 def domain(url):
     try:

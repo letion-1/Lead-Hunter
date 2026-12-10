@@ -6,6 +6,7 @@
 // leads have answered. Small samples are shrunk towards the overall rate and labelled,
 // so a lucky reply or two does not turn into a "lesson".
 import { getDb } from "./lib/db";
+import { setting } from "./lib/settings";
 
 export type Mode = "live" | "test";
 export type Outcome = { replied: boolean; interested: boolean; optedOut: boolean; bounced: boolean };
@@ -26,7 +27,7 @@ export const DIMENSIONS: { id: Dimension; label: string }[] = [
 ];
 
 /** Minimum contacted leads in a segment before it counts as a lesson. */
-export const minSample = () => Math.max(3, Number(process.env.ANALYTICS_MIN_SAMPLE) || 10);
+export const minSample = () => Math.max(3, Number(setting("ANALYTICS_MIN_SAMPLE")) || 10);
 const PRIOR_STRENGTH = 8; // pseudo-leads at the overall rate added to every segment
 
 const scoreBand = (score: number | null | undefined) => score == null ? "not scored"

@@ -36,6 +36,7 @@ const navigation: { section: string; items: { href: string; label: string; icon:
     { href: "/proposals", label: "Outreach", icon: "proposals", hint: "Write, approve and send first emails" },
     { href: "/social", label: "Social", icon: "discover", hint: "Posts, videos, publishing" },
     { href: "/connections", label: "Connections", icon: "import", hint: "Outlook, Sheets, do-not-contact" },
+    { href: "/settings", label: "Settings", icon: "menu", hint: "Workspaces, team, keys, audit log" },
   ] },
 ];
 

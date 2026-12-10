@@ -6,6 +6,7 @@
 // account's email address as an editor. Only the spreadsheets scope is requested.
 import { createSign } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { setting } from "./settings";
 
 type Fetch = typeof fetch;
 type Key = { client_email: string; private_key: string; token_uri?: string };
@@ -15,18 +16,20 @@ const SCOPE = "https://www.googleapis.com/auth/spreadsheets";
 const API = "https://sheets.googleapis.com/v4/spreadsheets";
 
 export function sheetsConfigured(): boolean {
-  return Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_FILE && sheetId());
+  return Boolean((setting("GOOGLE_SERVICE_ACCOUNT_JSON") || setting("GOOGLE_SERVICE_ACCOUNT_FILE")) && sheetId());
 }
 export function sheetId(): string {
   // Accept the id or the whole sheet link.
-  const raw = (process.env.GOOGLE_SHEET_ID || "").trim();
+  const raw = (setting("GOOGLE_SHEET_ID") || "").trim();
   return (raw.match(/\/d\/([\w-]{20,})/)?.[1] || raw).replace(/[^\w-]/g, "");
 }
 export function serviceAccountEmail(): string {
   try { return readKey().client_email; } catch { return ""; }
 }
 function readKey(): Key {
-  const key = JSON.parse(readFileSync(String(process.env.GOOGLE_SERVICE_ACCOUNT_FILE), "utf8")) as Key;
+  // Hosted workspaces paste the key JSON in Settings; locally a file path works too.
+  const raw = setting("GOOGLE_SERVICE_ACCOUNT_JSON") || readFileSync(String(setting("GOOGLE_SERVICE_ACCOUNT_FILE")), "utf8");
+  const key = JSON.parse(raw) as Key;
   if (!key.client_email || !key.private_key) throw new Error("The service account file has no client_email or private_key.");
   return key;
 }
@@ -71,7 +74,7 @@ export function safeCell(value: string | number): string | number {
 
 export async function syncTables(tables: Table[], post: Fetch = fetch): Promise<{ tab: string; rows: number }[]> {
   const id = sheetId();
-  if (!id || !process.env.GOOGLE_SERVICE_ACCOUNT_FILE) throw new Error("Set GOOGLE_SERVICE_ACCOUNT_FILE and GOOGLE_SHEET_ID first.");
+  if (!id || !sheetsConfigured()) throw new Error("Add the service account key and the sheet in Settings (or .env.local) first.");
   const token = await accessToken(post);
   const meta = await call(post, token, `${API}/${id}?fields=sheets.properties.title`, "GET");
   const existing = new Set(((meta.sheets || []) as { properties: { title: string } }[]).map(sheet => sheet.properties.title));

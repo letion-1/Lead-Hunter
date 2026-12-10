@@ -7,8 +7,10 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { domainKey, phoneKey } from "./identity";
+import { currentTenant } from "./tenant";
 
 export const rootDir = path.resolve(process.cwd(), "..");
+/** The default workspace's folder (lead_data/). Use workspaceDir() for the current one. */
 export const dataDir = path.join(rootDir, "lead_data");
 
 export type Decision = "PENDING" | "SHORTLIST" | "NEEDS_RESEARCH" | "REJECTED";
@@ -30,18 +32,30 @@ export type ApprovalEvent = {
   content_hash: string; created_at: string;
 };
 
-type GlobalWithDb = typeof globalThis & { __leadHunterDb?: { file: string; db: DatabaseSync } };
+type GlobalWithDb = typeof globalThis & { __leadHunterDbs?: Map<string, DatabaseSync> };
 
-export function databaseFile(): string {
+/** The default workspace's database: LEAD_HUNTER_DB, or lead_data/lead_hunter.db. */
+export function defaultDatabaseFile(): string {
   return process.env.LEAD_HUNTER_DB || path.join(dataDir, "lead_hunter.db");
 }
 
-/** Open (once per process) and bring the schema up to date. */
+/** The current workspace's database file. */
+export function databaseFile(): string {
+  return currentTenant()?.dbFile || defaultDatabaseFile();
+}
+
+/** The current workspace's folder: its database, connections, media and job files. */
+export function workspaceDir(): string {
+  return path.dirname(path.resolve(databaseFile()));
+}
+
+/** Open (once per process and workspace) and bring the schema up to date. */
 export function getDb(): DatabaseSync {
   const holder = globalThis as GlobalWithDb;
+  const open = (holder.__leadHunterDbs ??= new Map());
   const file = databaseFile();
-  if (holder.__leadHunterDb?.file === file) return holder.__leadHunterDb.db;
-  holder.__leadHunterDb?.db.close();
+  const cached = open.get(file);
+  if (cached) return cached;
   if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;");
@@ -50,14 +64,14 @@ export function getDb(): DatabaseSync {
   const sendLogColumns = db.prepare("PRAGMA table_info(send_log)").all().map(column => String((column as { name: string }).name));
   if (!sendLogColumns.includes("step")) db.exec("ALTER TABLE send_log ADD COLUMN step INTEGER NOT NULL DEFAULT 0");
   db.exec("PRAGMA foreign_keys = ON;");
-  holder.__leadHunterDb = { file, db };
+  open.set(file, db);
   return db;
 }
 
 export function closeDb(): void {
   const holder = globalThis as GlobalWithDb;
-  holder.__leadHunterDb?.db.close();
-  holder.__leadHunterDb = undefined;
+  for (const db of holder.__leadHunterDbs?.values() || []) db.close();
+  holder.__leadHunterDbs = undefined;
 }
 
 export function tx<T>(work: (db: DatabaseSync) => T): T {
@@ -74,6 +88,12 @@ export function tx<T>(work: (db: DatabaseSync) => T): T {
 }
 
 export const now = () => new Date().toISOString();
+
+/** The Python that runs the workers: LEAD_HUNTER_PYTHON, else the repo's .venv (Windows or Linux/macOS layout). */
+export function pythonExe(): string {
+  if (process.env.LEAD_HUNTER_PYTHON) return process.env.LEAD_HUNTER_PYTHON;
+  return process.platform === "win32" ? path.join(rootDir, ".venv", "Scripts", "python.exe") : path.join(rootDir, ".venv", "bin", "python");
+}
 
 function plain<T>(row: unknown): T {
   return { ...(row as object) } as T;
@@ -224,6 +244,8 @@ export function approvalHistory(leadNumber: string): ApprovalEvent[] {
 }
 
 export function reviewerName(): string {
+  const user = currentTenant()?.user;
+  if (user) return (user.name ? `${user.name} <${user.email}>` : user.email).slice(0, 80);
   return (process.env.LEAD_HUNTER_REVIEWER || "local reviewer").slice(0, 80);
 }
 

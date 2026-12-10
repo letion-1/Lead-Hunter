@@ -7,6 +7,9 @@ import { parse } from "csv-parse/sync";
 // INTRIGUE_AI_SEARCH_ROUTER_V1
 import { reconcileDiscoveryRows } from "./contact-reconcile"; // INTRIGUE_DISCOVERY_CONTACT_RECONCILE_V1
 import { scraperPath, searchLanguage, TARGETS } from "../../lib/maps-scraper";
+import { pythonExe, workspaceDir } from "../../lib/db";
+import { setting, workerEnv } from "../../lib/settings";
+import { isLocalRequest, isLocalWrite, localOnly } from "../../lib/local-request";
 
 type DiscoveryJob = {
   id: string;
@@ -30,25 +33,15 @@ type DiscoveryJob = {
 type MapRow = Record<string, string>;
 
 const root = path.resolve(process.cwd(), "..");
-const base = path.join(root, "lead_data", "discovery_jobs");
-const latest = path.join(base, "latest.json");
+// Discovery jobs belong to the current workspace.
+const base = () => path.join(workspaceDir(), "discovery_jobs");
+const latest = () => path.join(base(), "latest.json");
 
-function localRequest(request: Request): boolean {
-  if (process.env.NODE_ENV !== "development") return false;
-  const host = request.headers.get("host") || "";
-  const hostname = host.split(":")[0];
-  if (!["localhost", "127.0.0.1"].includes(hostname)) return false;
-  const origin = request.headers.get("origin");
-  try {
-    return !origin || new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
+const localRequest = (request: Request) => isLocalRequest(request);
 
 async function loadJob(): Promise<DiscoveryJob | null> {
   try {
-    return JSON.parse(await readFile(latest, "utf8")) as DiscoveryJob;
+    return JSON.parse(await readFile(latest(), "utf8")) as DiscoveryJob;
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
       return null;
@@ -58,8 +51,8 @@ async function loadJob(): Promise<DiscoveryJob | null> {
 }
 
 async function saveJob(job: DiscoveryJob): Promise<void> {
-  await mkdir(base, { recursive: true });
-  await writeFile(latest, JSON.stringify(job, null, 2), "utf8");
+  await mkdir(base(), { recursive: true });
+  await writeFile(latest(), JSON.stringify(job, null, 2), "utf8");
 }
 
 function cleanText(value: unknown): string {
@@ -83,7 +76,7 @@ function websiteEmails(item: MapRow): string[] {
 }
 
 async function createExport(id: string, target: number, collectEmails: boolean): Promise<{ found: number; exported: number; emailFound: number }> {
-  const folder = path.join(base, id);
+  const folder = path.join(base(), id);
   const rawPath = path.join(folder, "raw.csv");
   const content = existsSync(rawPath) ? await readFile(rawPath, "utf8") : "";
   if (!content.trim()) return { found: 0, exported: 0, emailFound: 0 };
@@ -127,11 +120,11 @@ async function createExport(id: string, target: number, collectEmails: boolean):
 }
 
 export async function GET(request: Request) {
-  if (!localRequest(request)) return Response.json({ error: "Local development only" }, { status: 403 });
+  if (!localRequest(request)) return localOnly();
   try {
     const job = await loadJob();
     if (!job) return Response.json({ job: null, preview: [] }, { headers: { "Cache-Control": "no-store" } });
-    const file = path.join(base, job.id, "leads.csv");
+    const file = path.join(base(), job.id, "leads.csv");
     if (job.status === "completed" && existsSync(file)) {
       const content = await readFile(file, "utf8");
       const rawRows = parse(content, { columns: true, bom: true, skip_empty_lines: true }) as MapRow[];
@@ -159,8 +152,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!localRequest(request) || request.headers.get("x-intrigue-local") !== "1") {
-    return Response.json({ error: "Local development only" }, { status: 403 });
+  if (!isLocalWrite(request)) {
+    return localOnly();
   }
   try {
     const body = await request.text();
@@ -174,12 +167,12 @@ export async function POST(request: Request) {
     const providerRequested: "osm" | "maps" | "keyword" | "x" = input.provider === "keyword" ? "keyword"
       : input.provider === "osm" ? "osm" : input.provider === "x" ? "x" : "maps";
     // X: the paid official API when a bearer token is set, otherwise Brave search of public x.com posts.
-    const braveReady = Boolean(process.env.BRAVE_SEARCH_API_KEY && process.env.BRAVE_STORAGE_RIGHTS_CONFIRMED === "1");
-    const xMode: "api" | "brave" | null = process.env.X_BEARER_TOKEN ? "api" : braveReady ? "brave" : null;
+    const braveReady = Boolean(setting("BRAVE_SEARCH_API_KEY") && setting("BRAVE_STORAGE_RIGHTS_CONFIRMED") === "1");
+    const xMode: "api" | "brave" | null = setting("X_BEARER_TOKEN") ? "api" : braveReady ? "brave" : null;
     if (providerRequested === "x" && !xMode) {
       return Response.json({ error: "X search needs X_BEARER_TOKEN (official X API, paid per post read) or a Brave Search key with BRAVE_STORAGE_RIGHTS_CONFIRMED=1 in lead-hunter-dashboard/.env.local." }, { status: 400 });
     }
-    if (providerRequested === "keyword" && !(process.env.BRAVE_SEARCH_API_KEY && process.env.BRAVE_STORAGE_RIGHTS_CONFIRMED === "1")) {
+    if (providerRequested === "keyword" && !(setting("BRAVE_SEARCH_API_KEY") && setting("BRAVE_STORAGE_RIGHTS_CONFIRMED") === "1")) {
       return Response.json({ error: "Licensed keyword provider unavailable. Configure a Brave API plan with storage rights before saving/exporting keyword results." }, { status: 400 });
     }
     // Without the scraper binary, a Maps request goes straight to the OpenStreetMap fallback.
@@ -193,7 +186,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "A discovery run is already in progress." }, { status: 409 });
     }
     const id = randomUUID();
-    const folder = path.join(base, id);
+    const folder = path.join(base(), id);
     await mkdir(folder, { recursive: true });
     const inputFile = path.join(folder, "queries.txt");
     const rawFile = path.join(folder, "raw.csv");
@@ -209,7 +202,7 @@ export async function POST(request: Request) {
     // Never pass -email to the Google Maps browser: time-consuming site visits cannot discard Maps results.
     // maps_discovery.py runs the scraper in fast mode around the place (the scrolling mode stopped working).
     const mapsWorker = path.join(root, "maps_discovery.py");
-    const mapsPython = path.join(root, ".venv", "Scripts", "python.exe");
+    const mapsPython = pythonExe();
     const workerArgs = (scraper: string): string[] => [mapsWorker, "--binary", scraper,
       "--industry", industry, "--city", searchCity, "--country", country,
       "--target", String(target), "--lang", searchLanguage(country), "--output", rawFile];
@@ -219,7 +212,7 @@ export async function POST(request: Request) {
 
     // Additional enrichment reads ONLY the selected job's exported leads.csv.
     const enrich = async (): Promise<{ emailFound: number; warning?: string }> => {
-      const python = path.join(root, ".venv", "Scripts", "python.exe");
+      const python = pythonExe();
       const worker = path.join(root, "intrigue_discovery_emails.py");
       if (!existsSync(python) || !existsSync(worker)) {
         return { emailFound: 0, warning: "Python email worker unavailable; businesses were saved." };
@@ -227,7 +220,7 @@ export async function POST(request: Request) {
       return new Promise(resolve => {
         const logFd = openSync(path.join(folder, "emails.log"), "a");
         const proc = spawn(python, [worker, path.join(folder, "leads.csv")], {
-          cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd],
+          cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd], env: workerEnv(),
         });
         closeSync(logFd);
         let done = false;
@@ -266,7 +259,7 @@ export async function POST(request: Request) {
     // INTRIGUE_DISCOVERY_OSM_FALLBACK_V1: local-only, one small OSM category lookup.
     // Public Nominatim/Overpass are NOT a production-scale business data backend.
     const launchOsm = (reason: string): void => {
-      const python = path.join(root, ".venv", "Scripts", "python.exe");
+      const python = pythonExe();
       const osm = path.join(root, "intrigue_osm_discovery.py");
       if (!existsSync(python) || !existsSync(osm)) {
         fallbackFailure = "OSM fallback worker missing. Check Python .venv and intrigue_osm_discovery.py";
@@ -277,7 +270,7 @@ export async function POST(request: Request) {
       const proc = spawn(python, [osm,
         "--industry", industry, "--city", city, "--country", country,
         "--target", String(target), "--output", rawFile], {
-        cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd],
+        cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd], env: workerEnv(),
       });
       closeSync(logFd);
       let answered = false;
@@ -316,7 +309,7 @@ export async function POST(request: Request) {
       const proc = spawn(process.execPath, [script,
         "--industry", industry, "--city", city, "--country", country,
         "--target", String(target), "--output", rawFile], {
-        cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd],
+        cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd], env: workerEnv(),
       });
       closeSync(logFd);
       let responded = false;
@@ -338,7 +331,7 @@ export async function POST(request: Request) {
 
     // Read-only X search (x_leads.py). It never posts, replies or sends messages.
     const launchX = (mode: "api" | "brave"): void => {
-      const python = path.join(root, ".venv", "Scripts", "python.exe");
+      const python = pythonExe();
       const worker = path.join(root, "x_leads.py");
       if (!existsSync(python) || !existsSync(worker)) {
         fallbackFailure = "X search worker missing. Check the Python .venv and x_leads.py.";
@@ -349,7 +342,7 @@ export async function POST(request: Request) {
         "--industry", industry, "--city", city, "--country", country,
         "--target", String(target), "--output", rawFile], {
         cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd],
-        env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+        env: workerEnv(),
       });
       closeSync(logFd);
       let responded = false;
@@ -377,7 +370,7 @@ export async function POST(request: Request) {
       const fd = openSync(path.join(folder, "maps.log"), "a");
       const child = spawn(mapsPython, workerArgs(binary), {
         cwd: root, windowsHide: true, stdio: ["ignore", fd, fd],
-        env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+        env: workerEnv(),
       });
       closeSync(fd);
       let answered = false;

@@ -9,6 +9,8 @@ import { startResearch } from "../../../lib/research-runner";
 import { reconcileDiscoveryRows } from "../contact-reconcile"; // INTRIGUE_DISCOVERY_CONTACT_RECONCILE_V1
 
 type Row = Record<string, string>;
+import { setting } from "../../../lib/settings";
+import { workspaceDir } from "../../../lib/db";
 type ImportStatus = "NEW" | "EXISTING" | "POSSIBLE_DUPLICATE";
 type Candidate = Row & {
   key: string;
@@ -17,8 +19,7 @@ type Candidate = Row & {
 };
 
 const root = path.resolve(process.cwd(), "..");
-const data = path.join(root, "lead_data");
-const jobs = path.join(data, "discovery_jobs");
+const jobs = () => path.join(workspaceDir(), "discovery_jobs");
 
 function keyOf(row: Row): string {
   const identity = [row.source_id || "", normalize(row.company), normalize(row.address || ""), phoneKey(row.phone || "")].join("|");
@@ -36,13 +37,13 @@ async function optionalCsv(file: string): Promise<Row[]> {
 }
 
 async function candidateData() {
-  const job = JSON.parse(await readFile(path.join(jobs, "latest.json"), "utf8")) as {
+  const job = JSON.parse(await readFile(path.join(jobs(), "latest.json"), "utf8")) as {
     id?: string; status?: string; city?: string; industry?: string; country?: string;
   };
   if (job.status !== "completed" || !job.id || !/^[a-f0-9-]{36}$/i.test(job.id)) {
     throw new Error("Complete a discovery run before importing.");
   }
-  const source = path.join(jobs, job.id, "leads.csv");
+  const source = path.join(jobs(), job.id, "leads.csv");
   const rawCandidates = await reconcileDiscoveryRows(await optionalCsv(source));
   const existing = getDb().prepare(
     "SELECT company, phone, website, source_id FROM prospects"
@@ -163,7 +164,7 @@ export async function POST(request: Request) {
       // One transaction: either every selected lead is added or none is.
       insertImportedProspects(newRows);
       // Feed the new businesses straight into website research and ranking (reads public pages only, sends nothing).
-      const research = await startResearch({ limit: newRows.length, ai: Boolean(process.env.OPENROUTER_API_KEY),
+      const research = await startResearch({ limit: newRows.length, ai: Boolean(setting("OPENROUTER_API_KEY")),
         leads: newRows.map(row => row.lead_number) });
       return { status: 200, imported: newRows.length, totalImported: importedBefore + newRows.length, research };
     })();

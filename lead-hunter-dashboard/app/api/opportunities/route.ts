@@ -2,6 +2,7 @@
 import { rankedProspects, researchCoverage, serviceCatalogue } from "../../lib/db";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { readResearchJob, startResearch } from "../../lib/research-runner";
+import { setting } from "../../lib/settings";
 
 export async function GET(request: Request) {
   if (!isLocalRequest(request)) return localOnly();
@@ -9,7 +10,7 @@ export async function GET(request: Request) {
     const limit = Math.min(100, Math.max(1, Number(new URL(request.url).searchParams.get("limit")) || 30));
     return Response.json({
       ranked: rankedProspects(limit), coverage: researchCoverage(), services: serviceCatalogue(),
-      job: await readResearchJob(), aiConfigured: Boolean(process.env.OPENROUTER_API_KEY),
+      job: await readResearchJob(), aiConfigured: Boolean(setting("OPENROUTER_API_KEY")),
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Opportunity listing failed", error);
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   if (!body || !Number.isInteger(limit) || limit < 1 || limit > 100 || typeof body.ai !== "boolean") {
     return Response.json({ error: "Choose how many prospects (1 to 100) and whether to use AI." }, { status: 400 });
   }
-  if (body.ai && !process.env.OPENROUTER_API_KEY) {
+  if (body.ai && !setting("OPENROUTER_API_KEY")) {
     return Response.json({ error: "AI review needs OPENROUTER_API_KEY in lead-hunter-dashboard/.env.local." }, { status: 409 });
   }
   const result = await startResearch({ limit, ai: body.ai });

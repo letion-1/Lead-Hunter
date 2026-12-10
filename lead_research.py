@@ -1,4 +1,5 @@
 ﻿import csv
+import os
 import time
 from pathlib import Path
 from html.parser import HTMLParser
@@ -6,8 +7,8 @@ from urllib.parse import urlsplit
 import requests
 
 ROOT = Path(__file__).resolve().parent
-SOURCE = ROOT / "lead_data" / "intrigue_leads_clean.csv"
-OUTPUT = ROOT / "lead_data" / "intrigue_leads_researched.csv"
+SOURCE = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / "intrigue_leads_clean.csv"
+OUTPUT = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / "intrigue_leads_researched.csv"
 
 SIGNALS = {
     "appointments_mentioned": (

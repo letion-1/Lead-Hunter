@@ -11,18 +11,20 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:f
 import path from "node:path";
 import { databaseFile } from "./db";
 import type { Platform } from "./social-copy";
+import { setting, settingsEnv } from "./settings";
+import { currentTenant } from "./tenant";
 
 type Fetch = typeof fetch;
 export type Token = { access_token: string; refresh_token?: string; expires_at?: number; account?: string; open_id?: string };
 export type Media = { kind: "none" | "image" | "video"; file: string; publicUrl?: string };
 export type Published = { id: string; url: string; note?: string };
 
-const metaVersion = () => (process.env.META_GRAPH_VERSION || "v26.0").replace(/[^v0-9.]/g, "");
-const linkedinVersion = () => (process.env.LINKEDIN_VERSION || "202607").replace(/\D/g, "");
+const metaVersion = () => (setting("META_GRAPH_VERSION") || "v26.0").replace(/[^v0-9.]/g, "");
+const linkedinVersion = () => (setting("LINKEDIN_VERSION") || "202607").replace(/\D/g, "");
 
 // ------------------------------------------------------------------ configuration
 export function configured(platform: Platform): boolean {
-  const env = process.env;
+  const env = settingsEnv();
   switch (platform) {
     case "youtube": return Boolean(env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET);
     case "x": return Boolean(env.X_CLIENT_ID);
@@ -36,7 +38,8 @@ export function configured(platform: Platform): boolean {
 const tokenFile = (platform: Platform) => path.join(path.dirname(path.resolve(databaseFile())), "connections", `${platform}.json`);
 export function readToken(platform: Platform): Token | null {
   if (platform === "facebook" || platform === "instagram") {
-    return process.env.META_PAGE_TOKEN ? { access_token: process.env.META_PAGE_TOKEN } : null;
+    const page = setting("META_PAGE_TOKEN");
+    return page ? { access_token: page } : null;
   }
   try { return JSON.parse(readFileSync(tokenFile(platform), "utf8")) as Token; } catch { return null; }
 }
@@ -60,7 +63,7 @@ const expiry = (json: Record<string, unknown>) => Date.now() + (Number(json.expi
 
 // ------------------------------------------------------------------ sign-in
 // Pending browser sign-ins, keyed by the state parameter (PKCE verifier kept server-side).
-type Pending = { platform: Platform; verifier: string; redirect: string; created: number };
+type Pending = { platform: Platform; verifier: string; redirect: string; created: number; workspace: string };
 const pending = ((globalThis as { __socialPending?: Map<string, Pending> }).__socialPending ??= new Map());
 
 const pkce = () => {
@@ -73,7 +76,7 @@ export type SignIn = { kind: "redirect"; url: string } | { kind: "device"; user_
 /** Start signing in. `origin` is the dashboard's own address, for the callback. */
 export async function startSignIn(platform: Platform, origin: string, post: Fetch = fetch): Promise<SignIn> {
   if (!configured(platform)) throw new Error("This platform is not set up yet. Add its keys to .env.local (see the README).");
-  const env = process.env;
+  const env = settingsEnv();
   if (platform === "youtube") {
     const { status, json } = await form("https://oauth2.googleapis.com/device/code",
       { client_id: String(env.GOOGLE_OAUTH_CLIENT_ID), scope: "https://www.googleapis.com/auth/youtube.upload" }, post);
@@ -86,7 +89,7 @@ export async function startSignIn(platform: Platform, origin: string, post: Fetc
   const { verifier, challenge } = pkce();
   const redirect = `${origin}/api/social/callback/${platform}`;
   for (const [key, value] of pending) if (Date.now() - value.created > 15 * 60_000) pending.delete(key);
-  pending.set(state, { platform, verifier, redirect, created: Date.now() });
+  pending.set(state, { platform, verifier, redirect, created: Date.now(), workspace: currentTenant()?.slug || "default" });
   const query = (fields: Record<string, string>) => new URLSearchParams(fields).toString().replace(/\+/g, "%20");
   if (platform === "x") {
     return { kind: "redirect", url: `https://x.com/i/oauth2/authorize?${query({ response_type: "code", client_id: String(env.X_CLIENT_ID),
@@ -106,8 +109,10 @@ export async function startSignIn(platform: Platform, origin: string, post: Fetc
 export async function finishSignIn(platform: Platform, code: string, state: string, post: Fetch = fetch): Promise<void> {
   const entry = pending.get(state);
   pending.delete(state);
-  if (!entry || entry.platform !== platform) throw new Error("This sign-in link expired or was not started here. Start again.");
-  const env = process.env;
+  if (!entry || entry.platform !== platform || entry.workspace !== (currentTenant()?.slug || "default")) {
+    throw new Error("This sign-in link expired or was not started here. Start again.");
+  }
+  const env = settingsEnv();
   if (platform === "x") {
     const basic = env.X_CLIENT_SECRET ? { Authorization: `Basic ${Buffer.from(`${env.X_CLIENT_ID}:${env.X_CLIENT_SECRET}`).toString("base64")}` } : undefined;
     const { status, json } = await form("https://api.x.com/2/oauth2/token", { code, grant_type: "authorization_code",
@@ -141,8 +146,8 @@ export async function finishSignIn(platform: Platform, code: string, state: stri
 
 /** YouTube device sign-in: ask whether the person has finished. */
 export async function pollDevice(deviceCode: string, post: Fetch = fetch): Promise<"pending" | "connected" | "expired"> {
-  const { status, json } = await form("https://oauth2.googleapis.com/token", { client_id: String(process.env.GOOGLE_OAUTH_CLIENT_ID),
-    client_secret: String(process.env.GOOGLE_OAUTH_CLIENT_SECRET), device_code: deviceCode,
+  const { status, json } = await form("https://oauth2.googleapis.com/token", { client_id: String(setting("GOOGLE_OAUTH_CLIENT_ID")),
+    client_secret: String(setting("GOOGLE_OAUTH_CLIENT_SECRET")), device_code: deviceCode,
     grant_type: "urn:ietf:params:oauth:grant-type:device_code" }, post);
   if (status === 200 && json.access_token) {
     saveToken("youtube", { access_token: String(json.access_token), refresh_token: String(json.refresh_token || ""), expires_at: expiry(json), account: "YouTube" });
@@ -156,7 +161,7 @@ export async function accessToken(platform: Platform, post: Fetch = fetch): Prom
   const token = readToken(platform);
   if (!token) throw new Error(`${platform} is not connected. Connect it on the Social page.`);
   if (!token.expires_at || token.expires_at > Date.now()) return token;
-  const env = process.env;
+  const env = settingsEnv();
   let result: { status: number; json: Record<string, unknown> } | null = null;
   if (platform === "youtube" && token.refresh_token) {
     result = await form("https://oauth2.googleapis.com/token", { client_id: String(env.GOOGLE_OAUTH_CLIENT_ID),
@@ -213,7 +218,7 @@ async function youtube(post: { title: string; text: string }, media: Media, http
   if (media.kind !== "video") throw new Error("YouTube needs a video.");
   const token = await accessToken("youtube", http);
   const bytes = fileBytes(media.file);
-  const privacy = ["public", "unlisted", "private"].includes(process.env.YOUTUBE_PRIVACY || "") ? process.env.YOUTUBE_PRIVACY : "public";
+  const privacy = ["public", "unlisted", "private"].includes(setting("YOUTUBE_PRIVACY") || "") ? setting("YOUTUBE_PRIVACY") : "public";
   const start = await http("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
     method: "POST", headers: { Authorization: `Bearer ${token.access_token}`, "Content-Type": "application/json; charset=UTF-8",
       "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": String(bytes.length) },
@@ -291,7 +296,7 @@ async function linkedin(post: { text: string }, media: Media, http: Fetch): Prom
 
 async function facebook(post: { text: string }, media: Media, http: Fetch): Promise<Published> {
   const token = (await accessToken("facebook", http)).access_token;
-  const page = String(process.env.FACEBOOK_PAGE_ID).replace(/\D/g, "");
+  const page = String(setting("FACEBOOK_PAGE_ID")).replace(/\D/g, "");
   if (media.kind === "none") {
     const json = await ok(await http(`https://graph.facebook.com/${metaVersion()}/${page}/feed`, { method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -311,7 +316,7 @@ async function facebook(post: { text: string }, media: Media, http: Fetch): Prom
 
 async function instagram(post: { text: string }, media: Media, http: Fetch, wait: (ms: number) => Promise<unknown>): Promise<Published> {
   const token = (await accessToken("instagram", http)).access_token;
-  const user = String(process.env.INSTAGRAM_USER_ID).replace(/\D/g, "");
+  const user = String(setting("INSTAGRAM_USER_ID")).replace(/\D/g, "");
   const graph = `https://graph.facebook.com/${metaVersion()}`;
   const call = async (url: string, fields: Record<string, string>, what: string) => ok(await http(url, { method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },

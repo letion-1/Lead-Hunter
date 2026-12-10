@@ -143,6 +143,38 @@ Every platform stays off until its keys are in `.env.local`. You sign in on the 
 | Instagram | Instagram professional account linked to that Page; the token also needs `instagram_content_publish`. Videos upload directly. Images must be at a public https address, under `SOCIAL_PUBLIC_BASE_URL` (the files in `lead_data/social/`) | `INSTAGRAM_USER_ID`, optional `SOCIAL_PUBLIC_BASE_URL` |
 | TikTok | Developer app with Login Kit (desktop) and Content Posting API (Direct Post), redirect URL as above. Until TikTok audits the app, posts are private | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` |
 
+## Workspaces, team and hosting
+
+Lead Hunter can hold several businesses. Each **workspace** has its own database file, connections, media, job files and keys, so one business never sees another's prospects, emails or posts. The existing data is the **default** workspace (`lead_data/lead_hunter.db`). New workspaces live in `lead_data/workspaces/<name>/`. `lead_data/control.db` holds the workspaces, users, roles, sign-in sessions and the audit log.
+
+**Local mode** is the default and works as before: only this PC, at `http://localhost`, no sign-in. On the **Settings** page you can create and switch workspaces, set each workspace's keys, and read the audit log.
+
+**Hosted mode** (`LEAD_HUNTER_MODE=hosted`) needs a sign-in for every page and API call:
+
+- **Roles:** owners and admins manage the team, keys and connections. Members review, approve and send. Viewers can only look. A workspace always keeps at least one owner.
+- **First start:** set `LEAD_HUNTER_SETUP_TOKEN` (a long random string). Open `/login` and create the first owner with that code.
+- **Invites:** owners and admins create an invite link in Settings and send it themselves. Nothing is emailed. Links work once, for 7 days.
+- **Security:** passwords are hashed with scrypt. Repeated wrong passwords are slowed down. Session cookies are HttpOnly, SameSite=Lax and Secure. Writes need a same-origin request. Every write and every team or settings change goes to the audit log.
+- **Keys per workspace:** values saved in Settings override `.env.local` for that workspace only. Other workspaces never fall back to the server's own keys or sender details. The exceptions are app-level settings such as OAuth app ids, API versions and limits, plus any key listed in `LEAD_HUNTER_SHARED_SETTINGS`. Saved keys are encrypted with `LEAD_HUNTER_SECRET_KEY`, which hosted mode requires before any key can be saved. Background workers only receive their own workspace's keys.
+
+| Variable | Purpose |
+|---|---|
+| `LEAD_HUNTER_MODE` | `hosted` to require sign-in (default: local) |
+| `LEAD_HUNTER_SETUP_TOKEN` | One-time code to create the first owner |
+| `LEAD_HUNTER_SECRET_KEY` | Encrypts saved keys; keep it safe and never change it |
+| `LEAD_HUNTER_PUBLIC_URL` | The public address, e.g. `https://leads.example.com` |
+| `LEAD_HUNTER_TRUST_PROXY` | `1` behind a reverse proxy that sets X-Forwarded-Host |
+| `LEAD_HUNTER_ALLOW_NEW_WORKSPACES` | `1` lets any signed-in user create a workspace (default: owners only) |
+| `LEAD_HUNTER_SHARED_SETTINGS` | Comma-separated keys every workspace may use from the server |
+| `LEAD_HUNTER_PYTHON` | Python for the workers (default: the repo's `.venv`) |
+| `LEAD_HUNTER_INSECURE_COOKIES` | `1` only for testing hosted mode over plain http |
+
+**Docker:** `docker build -t lead-hunter .`, then run `docker run -p 3000:3000 -v lead-hunter-data:/app/lead_data --env-file .env.hosted lead-hunter`. Put HTTPS in front of it, for example with Caddy or nginx. `/api/health` is for uptime checks. In the container, Google Maps discovery needs the Linux scraper binary (`GOOGLE_MAPS_SCRAPER`), and videos get captions only because there are no Windows voices.
+
+**Backups:** `node tools/backup.mjs [folder]` from `lead-hunter-dashboard` makes a consistent copy of every workspace database, the control database and the connection tokens, even while Lead Hunter runs. Add `--media` for social images and videos. The backup holds personal data and sign-in tokens, so keep it private.
+
+Not included yet: billing, password reset by email (an owner can remove a member and invite them again), and two-factor sign-in.
+
 ## Analytics
 
 The **Analytics** page only reads data; it never sends or changes anything. It shows:
@@ -176,7 +208,7 @@ Each phase ships as its own pull request. Nothing is ever sent or posted without
 6. Follow-ups and response tracking (done)
 7. Social media content and publishing for INTRIGUE Studios: create the content (post copy and images per platform, and short videos built with MoneyPrinterV2's Shorts pipeline: script, voice-over, stock footage, subtitles), then schedule it on YouTube, X, LinkedIn, Instagram, Facebook and TikTok through each platform's official API, with approval before every post (done; posts are published when you click Publish, no scheduler yet)
 8. Analytics and conversion learning (done)
-9. SaaS-ready (accounts, hosting, billing)
+9. SaaS-ready (accounts, hosting, billing): done except billing, password-reset emails and two-factor sign-in
 
 Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.
 

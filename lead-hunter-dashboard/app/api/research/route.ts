@@ -1,15 +1,16 @@
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { allOpportunities, allResearchData, getProspect, getResearchData, listProspects, rootDir as root } from "../../lib/db";
+import { allOpportunities, allResearchData, getProspect, getResearchData, listProspects, pythonExe, rootDir as root } from "../../lib/db";
 import { isLocalRequest, isLocalWrite, localOnly } from "../../lib/local-request";
+import { setting, workerEnv } from "../../lib/settings";
 
-const python = path.join(root, ".venv", "Scripts", "python.exe");
+const python = pythonExe();
 const worker = path.join(root, "lead_research_one.py");
 
 export async function GET(request: Request) {
   if (!isLocalRequest(request)) return localOnly();
   try {
-    return Response.json({ leads: listProspects(), results: allResearchData(), opportunities: allOpportunities(), aiConfigured: Boolean(process.env.OPENROUTER_API_KEY) },
+    return Response.json({ leads: listProspects(), results: allResearchData(), opportunities: allOpportunities(), aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Research listing failed", error);
@@ -23,7 +24,7 @@ function runWorker(leadNumber: string, ai: boolean): Promise<void> {
   return new Promise((resolve, reject) => {
     const args = [worker, "--lead-number", leadNumber];
     if (ai) args.push("--ai");
-    const child = spawn(python, args, { cwd: root, windowsHide: true, shell: false });
+    const child = spawn(python, args, { cwd: root, windowsHide: true, shell: false, env: workerEnv() });
     let stderr = "";
     let timeout = false;
     const timer = setTimeout(() => { timeout = true; child.kill(); }, 180000);
@@ -55,7 +56,7 @@ export async function POST(request: Request) {
     if (!getProspect(input.lead_number)) {
       return Response.json({ error: "Lead not found" }, { status: 404 });
     }
-    if (input.ai && !process.env.OPENROUTER_API_KEY) {
+    if (input.ai && !setting("OPENROUTER_API_KEY")) {
       return Response.json({ error: "AI key is not configured in the Next.js server terminal" }, { status: 409 });
     }
     running = true;

@@ -13,6 +13,8 @@ Data license: ODbL 1.0. For production use a licensed provider/self-hosted insta
 """
 from __future__ import annotations
 
+import os
+
 import argparse
 import csv
 import json
@@ -205,7 +207,7 @@ def main(argv=None):
     # Never write outside discovery_jobs; refuse symlinked or parent output.
     root = Path(__file__).resolve().parent
     output = args.output.resolve()
-    parent = (root / "lead_data" / "discovery_jobs").resolve()
+    parent = (Path(os.environ.get("LEAD_HUNTER_DATA") or root / "lead_data") / "discovery_jobs").resolve()
     if output.name != "raw.csv" or not output.is_relative_to(parent) or output.parent == parent:
         print("Refusing output path outside a Discovery job raw.csv", file=sys.stderr)
         return 2

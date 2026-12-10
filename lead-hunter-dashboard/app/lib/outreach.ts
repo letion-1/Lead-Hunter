@@ -4,6 +4,7 @@
 // Nothing here sends anything: drafts go to the approval flow in proposal-store.ts.
 import { createHash } from "node:crypto";
 import type { Lead, Opportunity } from "./db";
+import { setting } from "./settings";
 
 export type Language = "en" | "de";
 export const SERVICE_IDS = ["ai_receptionist", "ai_automation", "ai_video_marketing", "web_development", "custom_app"] as const;
@@ -197,7 +198,7 @@ export const hasOptOut = (body: string) => /abmelden|unsubscribe/i.test(body);
  * The signature: sender name, then OUTREACH_SIGNATURE (company details such as the address,
  * written with \n between lines) or just "INTRIGUE Studios".
  */
-export function signatureLines(sender: string, extra = process.env.OUTREACH_SIGNATURE || ""): string[] {
+export function signatureLines(sender: string, extra = setting("OUTREACH_SIGNATURE") || ""): string[] {
   const company = extra.trim() ? extra.split(/\\n|\n/).map(line => line.trim()).filter(Boolean) : ["INTRIGUE Studios"];
   return [...(sender.trim() ? [sender.trim()] : []), ...company];
 }

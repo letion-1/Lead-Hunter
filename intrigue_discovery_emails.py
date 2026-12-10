@@ -37,7 +37,7 @@ def main() -> int:
         print("Usage: intrigue_discovery_emails.py <absolute-job-leads.csv>", file=sys.stderr)
         return 2
     file = Path(sys.argv[1]).resolve()
-    data_root = (ROOT / "lead_data" / "discovery_jobs").resolve()
+    data_root = (Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / "discovery_jobs").resolve()
     # The local job folder is the only allowed target for this worker.
     if not file.is_relative_to(data_root) or file.name != "leads.csv" or not file.is_file():
         print("Only an existing lead_data/discovery_jobs/<id>/leads.csv can be enriched", file=sys.stderr)

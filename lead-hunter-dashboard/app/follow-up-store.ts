@@ -11,6 +11,7 @@ import { displayName, hasOptOut, OPT_OUT, signatureLines } from "./lib/outreach"
 import { readDraft, senderName, type Language } from "./proposal-store";
 import { replies, type ReplyRow } from "./reply-store";
 import { dailyLimit, deliver, inFlight, sendMode, sentToday, type SendLogRow, type SendOutcome } from "./send-store";
+import { setting } from "./lib/settings";
 
 type Fetch = typeof fetch;
 export type Step = 1 | 2;
@@ -25,7 +26,7 @@ export type Pipeline = {
 };
 
 export function followUpDays(): number[] {
-  const days = (process.env.FOLLOW_UP_DAYS || "4,9").split(",").map(Number).filter(n => Number.isFinite(n) && n >= 1 && n <= 60);
+  const days = (setting("FOLLOW_UP_DAYS") || "4,9").split(",").map(Number).filter(n => Number.isFinite(n) && n >= 1 && n <= 60);
   return days.length === 2 && days[1] > days[0] ? days : [4, 9];
 }
 

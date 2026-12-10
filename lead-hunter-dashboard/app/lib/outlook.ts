@@ -7,6 +7,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { databaseFile } from "./db";
+import { setting } from "./settings";
 
 type Fetch = typeof fetch;
 // Mail.Read lets Lead Hunter find replies, opt-outs and bounces from people it emailed.
@@ -18,11 +19,11 @@ export type DeviceCode = { device_code: string; user_code: string; verification_
 
 // Kept next to the database (lead_data/connections/ by default), never in the repo.
 const tokenFile = () => path.join(path.dirname(path.resolve(databaseFile())), "connections", "microsoft.json");
-const tenant = () => (process.env.MS_TENANT || "common").replace(/[^a-z0-9.-]/gi, "");
+const tenant = () => (setting("MS_TENANT") || "common").replace(/[^a-z0-9.-]/gi, "");
 const authority = () => `https://login.microsoftonline.com/${tenant()}/oauth2/v2.0`;
 
 export function outlookConfigured(): boolean {
-  return Boolean(process.env.MS_CLIENT_ID);
+  return Boolean(setting("MS_CLIENT_ID"));
 }
 
 export function readToken(): Token | null {
@@ -46,7 +47,7 @@ async function form(url: string, fields: Record<string, string>, post: Fetch): P
 
 /** Step 1 of signing in: get the code the person types at microsoft.com/devicelogin. */
 export async function startSignIn(post: Fetch = fetch): Promise<DeviceCode> {
-  const clientId = process.env.MS_CLIENT_ID;
+  const clientId = setting("MS_CLIENT_ID");
   if (!clientId) throw new Error("MS_CLIENT_ID is not set in lead-hunter-dashboard/.env.local.");
   const { status, json } = await form(`${authority()}/devicecode`, { client_id: clientId, scope: SCOPES }, post);
   if (status !== 200) throw new Error(String(json.error_description || json.error || `Microsoft returned ${status}`));
@@ -70,7 +71,7 @@ function toToken(json: Record<string, unknown>, account: string): Token {
 
 /** Step 2: check whether the person has finished signing in. */
 export async function pollSignIn(deviceCode: string, post: Fetch = fetch): Promise<"pending" | "connected" | "expired" | "declined"> {
-  const clientId = process.env.MS_CLIENT_ID;
+  const clientId = setting("MS_CLIENT_ID");
   if (!clientId) throw new Error("MS_CLIENT_ID is not set.");
   const { status, json } = await form(`${authority()}/token`, {
     grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: clientId, device_code: deviceCode,
@@ -89,9 +90,9 @@ export async function accessToken(post: Fetch = fetch): Promise<Token | null> {
   const token = readToken();
   if (!token) return null;
   if (token.expires_at > Date.now()) return token;
-  if (!token.refresh_token || !process.env.MS_CLIENT_ID) return null;
+  if (!token.refresh_token || !setting("MS_CLIENT_ID")) return null;
   const { status, json } = await form(`${authority()}/token`, {
-    grant_type: "refresh_token", client_id: process.env.MS_CLIENT_ID, refresh_token: token.refresh_token, scope: SCOPES,
+    grant_type: "refresh_token", client_id: String(setting("MS_CLIENT_ID")), refresh_token: token.refresh_token, scope: SCOPES,
   }, post);
   if (status !== 200 || !json.access_token) return null;
   const next = toToken({ ...json, refresh_token: json.refresh_token || token.refresh_token }, token.account);

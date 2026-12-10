@@ -1,10 +1,11 @@
 ﻿import csv
+import os
 from pathlib import Path
 from collections import Counter
 
 ROOT = Path(__file__).resolve().parent
-SOURCE = ROOT / "lead_data" / "intrigue_leads_researched.csv"
-OUTPUT = ROOT / "lead_data" / "intrigue_leads_qualified.csv"
+SOURCE = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / "intrigue_leads_researched.csv"
+OUTPUT = Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / "intrigue_leads_qualified.csv"
 
 def recommend(category):
     category = category.casefold()

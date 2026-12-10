@@ -3,17 +3,18 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { dataDir, rootDir } from "./db";
+import { pythonExe, rootDir, workspaceDir } from "./db";
+import { workerEnv } from "./settings";
 
-const python = path.join(rootDir, ".venv", "Scripts", "python.exe");
+const python = pythonExe();
 const worker = path.join(rootDir, "lead_research_batch.py");
-const statusFile = path.join(dataDir, "research_jobs", "latest.json");
+const statusFile = () => path.join(workspaceDir(), "research_jobs", "latest.json");
 
 export type ResearchJob = { status: string; started_at: string; total: number; done: number; current: string;
   results: unknown[]; errors: unknown[]; ai: boolean; finished_at: string };
 
 export async function readResearchJob(): Promise<ResearchJob | null> {
-  try { return JSON.parse(await readFile(statusFile, "utf8")) as ResearchJob; }
+  try { return JSON.parse(await readFile(statusFile(), "utf8")) as ResearchJob; }
   catch { return null; }
 }
 
@@ -34,7 +35,7 @@ export async function startResearch(options: { limit: number; ai: boolean; leads
   if (options.ai) args.push("--ai");
   const child = spawn(python, args, {
     cwd: rootDir, windowsHide: true, shell: false, detached: true, stdio: "ignore",
-    env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+    env: workerEnv(),
   });
   child.unref();
   return "started";

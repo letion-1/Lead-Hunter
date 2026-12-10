@@ -5,6 +5,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "csv-parse/sync";
+import { workspaceDir } from "../../lib/db";
 
 type CsvRow = Record<string, string>;
 
@@ -44,7 +45,7 @@ export async function reconcileDiscoveryRows(rows: CsvRow[]): Promise<CsvRow[]> 
   if (!rows.length) return [];
   let text = "";
   try {
-    text = await readFile(path.resolve(process.cwd(), "..", "lead_data", "intrigue_email_contacts.csv"), "utf8");
+    text = await readFile(path.join(workspaceDir(), "intrigue_email_contacts.csv"), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return rows.map(row => ({ ...row }));

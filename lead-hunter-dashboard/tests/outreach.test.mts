@@ -1,0 +1,70 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  acceptablePolish, composeOutreach, defaultLanguage, draftingEvidence, polishOutreach, type Evidence,
+} from "../app/lib/outreach.ts";
+
+const lead = { lead_number: "1", company: "Praxis Sonne", website: "https://praxis-sonne.de/", review_count: "120",
+  review_rating: "4.8", address: "Königsallee 1, 40212 Düsseldorf" } as never;
+const QUOTE = "Termine vereinbaren Sie bitte telefonisch unter";
+const research = { evidence_status: "read", pages: [{ url: "https://praxis-sonne.de/kontakt", excerpt: `Kontakt. ${QUOTE} 0211 123.` }] };
+const opp = (service: string, evidence: object[]) => ({ service, fit: 60, evidence }) as never;
+
+test("only evidence that still holds can open a message", () => {
+  const found = draftingEvidence(lead, research, [
+    opp("ai_receptionist", [
+      { signal: "opening_hours", label: "Hours", url: "https://praxis-sonne.de/kontakt", detail: "no fact sentence for this" },
+      { signal: "phone_booking", label: "Phone", url: "https://praxis-sonne.de/kontakt", quote: QUOTE },
+      { signal: "phone_booking", label: "Phone", url: "https://praxis-sonne.de/kontakt", quote: "a quote that is not on the page" },
+    ]),
+    opp("ai_video_marketing", [{ signal: "reviews", label: "Reviews", url: "https://maps.google.com/?cid=1", detail: "4.8 stars" }]),
+  ]);
+  assert.deepEqual(found.map(e => e.signal), ["phone_booking", "reviews"]);
+  assert.deepEqual(draftingEvidence(lead, research, [], undefined), []);
+  assert.deepEqual(draftingEvidence(lead, null, [opp("ai_receptionist", [])]), []);
+});
+
+test("German and English drafts", () => {
+  const e: Evidence = { service: "ai_receptionist", signal: "phone_booking", label: "", url: "https://praxis-sonne.de/kontakt", quote: QUOTE, detail: "" };
+  const de = composeOutreach(lead, e, "de", "Mara Klein");
+  assert.match(de.title, /Praxis Sonne/);
+  assert.ok(de.body.startsWith("Guten Tag,"));
+  assert.ok(de.body.includes(`„${QUOTE}“`));
+  assert.ok(de.body.trim().endsWith("Mara Klein\nINTRIGUE Studios"));
+  assert.ok(de.body.split(/\s+/).length < 130);
+  const en = composeOutreach(lead, { ...e, url: "https://x.com/praxis/status/1" }, "en", "");
+  assert.match(en.body, /In your post on X you wrote/);
+  const fact = composeOutreach(lead, { ...e, service: "ai_video_marketing", signal: "reviews", quote: "", detail: "4.8" }, "de", "");
+  assert.match(fact.body, /4,8 Sterne aus 120 Bewertungen/);
+  assert.notEqual(de.evidence_hash, en.evidence_hash);
+});
+
+test("language follows the address", () => {
+  assert.equal(defaultLanguage(lead), "de");
+  assert.equal(defaultLanguage({ address: "106 Rue Herriot, 69002 Lyon, France", website: "https://x.fr" } as never), "en");
+  assert.equal(defaultLanguage({ address: "Hauptstraße 5, Essen", website: "" } as never), "de");
+});
+
+test("AI wording must keep the quote and add no numbers, links or emails", () => {
+  const e: Evidence = { service: "ai_receptionist", signal: "phone_booking", label: "", url: "u", quote: QUOTE, detail: "" };
+  const draft = composeOutreach(lead, e, "de", "");
+  const ok = { title: "Frage zu Ihren Anrufen", body: draft.body.replace("Guten Tag,", "Hallo,") };
+  assert.equal(acceptablePolish(draft, ok), true);
+  assert.equal(acceptablePolish(draft, { ...ok, body: ok.body.replace(QUOTE, "Termine nur per Telefon") }), false);
+  assert.equal(acceptablePolish(draft, { ...ok, body: ok.body + " Nur 99 Euro!" }), false);
+  assert.equal(acceptablePolish(draft, { ...ok, body: ok.body + " https://intrigue.example" }), false);
+  assert.equal(acceptablePolish(draft, { title: 1, body: ok.body }), false);
+});
+
+test("polish falls back to the rules draft when the AI misbehaves", async () => {
+  const e: Evidence = { service: "ai_receptionist", signal: "phone_booking", label: "", url: "u", quote: QUOTE, detail: "" };
+  const draft = composeOutreach(lead, e, "de", "");
+  const reply = (content: string) => (async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }))) as never;
+  const good = await polishOutreach(draft, "de", "k", "m", reply(JSON.stringify({ title: "Kurze Frage", body: draft.body.replace("Guten Tag,", "Hallo,") })));
+  assert.equal(good.polished, true);
+  const bad = await polishOutreach(draft, "de", "k", "m", reply(JSON.stringify({ title: "Kurze Frage", body: "Kaufen Sie jetzt für 500 Euro!" + draft.body })));
+  assert.equal(bad.polished, false);
+  assert.equal(bad.draft, draft);
+  const broken = await polishOutreach(draft, "de", "k", "m", (async () => { throw new Error("offline"); }) as never);
+  assert.equal(broken.polished, false);
+});

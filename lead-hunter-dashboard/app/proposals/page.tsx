@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { statusLabel, statusTone } from "../components/status-labels";
 
-type OfferId = "receptionist" | "quotation" | "crm" | "platform" | "custom";
+type ServiceId = "ai_receptionist" | "ai_automation" | "ai_video_marketing" | "web_development" | "custom_app";
+type OfferId = ServiceId | "receptionist" | "quotation" | "crm" | "platform" | "custom";
 type Language = "en" | "de";
 type Proposal = {
   lead_number: string; company: string; status: "DRAFT" | "APPROVED"; service_id: OfferId;
@@ -13,22 +14,28 @@ type Proposal = {
   approved_by: string; approved_at: string;
   created_at: string; updated_at: string;
 };
+type EvidenceView = { service: ServiceId; signal: string; label: string; url: string; quote: string; detail: string };
 type RecordView = {
-  lead_number: string; company: string; website: string; ai_status: string; human_decision: string;
-  source_url: string; source_quote: string; potential_opportunity: string;
+  lead_number: string; company: string; website: string; email: string; human_decision: string;
+  services: ServiceId[]; evidence: EvidenceView | null;
   eligible: boolean; stale: boolean; draft: Proposal | null;
   content_hash: string; approved: boolean; approval_blocker: string | null;
 };
 type ApprovalEvent = { id: number; action: "APPROVED" | "REVOKED" | "INVALIDATED"; actor: string; reason: string; created_at: string };
-type Payload = { records: RecordView[] };
+type Payload = { records: RecordView[]; aiConfigured: boolean };
 
-const options: { id: OfferId; label: string; budget: string }[] = [
-  { id: "receptionist", label: "AI Receptionist & Appointment Intake", budget: "€1,500 indicative" },
-  { id: "quotation", label: "Enquiry & Quotation Automation", budget: "€1,500 indicative" },
-  { id: "crm", label: "CRM & Customer Follow-up Workflow", budget: "€1,500 indicative" },
-  { id: "platform", label: "Integrated Operations Platform", budget: "€4,500 indicative" },
-  { id: "custom", label: "Custom Multi-system Solution", budget: "€9,000 indicative" },
+const options: { id: ServiceId; label: string }[] = [
+  { id: "ai_receptionist", label: "AI Receptionist" },
+  { id: "ai_automation", label: "AI Workflow Automation" },
+  { id: "ai_video_marketing", label: "AI Video Marketing" },
+  { id: "web_development", label: "Website Development" },
+  { id: "custom_app", label: "Custom App" },
 ];
+const legacyLabels: Record<string, string> = {
+  receptionist: "AI Receptionist & Appointment Intake (older proposal)", quotation: "Enquiry & Quotation Automation (older proposal)",
+  crm: "CRM & Customer Follow-up Workflow (older proposal)", platform: "Integrated Operations Platform (older proposal)",
+  custom: "Custom Multi-system Solution (older proposal)",
+};
 function safeUrl(value: string): string | undefined {
   try {
     const url = new URL(value);
@@ -54,8 +61,9 @@ export default function ProposalPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [service, setService] = useState<OfferId>("quotation");
-  const [language, setLanguage] = useState<Language>("de");
+  const [service, setService] = useState<OfferId>("ai_receptionist");
+  const [language, setLanguage] = useState<Language | "auto">("auto");
+  const [useAi, setUseAi] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [amount, setAmount] = useState("");
@@ -83,8 +91,8 @@ export default function ProposalPage() {
   useEffect(() => {
     if (!selected) return;
     const draft = selected.draft;
-    setService(draft?.service_id || "quotation");
-    setLanguage(draft?.language || "de");
+    setService(draft?.service_id || selected.services[0] || "ai_receptionist");
+    setLanguage(draft?.language || "auto");
     setTitle(draft?.title || "");
     setBody(draft?.body || "");
     setAmount(draft?.price_eur || "");
@@ -105,8 +113,7 @@ export default function ProposalPage() {
 
   const isDirty = Boolean(selected?.draft && (
     title !== selected.draft.title || body !== selected.draft.body ||
-    amount !== selected.draft.price_eur || notes !== selected.draft.reviewer_notes ||
-    language !== selected.draft.language || service !== selected.draft.service_id
+    amount !== selected.draft.price_eur || notes !== selected.draft.reviewer_notes
   ));
 
   function selectBusiness(id: string) {
@@ -142,14 +149,17 @@ export default function ProposalPage() {
     };
   }, [payload]);
 
-  async function submit(action: "create" | "save") {
+  async function submit(action: "create" | "regenerate" | "save") {
     if (!selected || busy) return;
+    if (action === "regenerate" && !window.confirm("Replace this draft with a new one written from the current evidence? Your edits to the text will be lost.")) return;
     setBusy(true); setError(""); setMessage("");
     try {
-      const requestBody = action === "create" ? {
-        action, lead_number: selected.lead_number, service_id: service, language,
+      const requestBody = action !== "save" ? {
+        action, lead_number: selected.lead_number, ai: useAi,
+        ...(selected.services.includes(service as ServiceId) ? { service_id: service } : {}),
+        ...(language !== "auto" ? { language } : {}),
       } : {
-        action, lead_number: selected.lead_number, service_id: service, language,
+        action, lead_number: selected.lead_number, service_id: selected.draft?.service_id, language: selected.draft?.language,
         title, text: body, price_eur: amount, reviewer_notes: notes,
       };
       const response = await fetch("/api/proposals", {
@@ -160,7 +170,8 @@ export default function ProposalPage() {
       const json = await response.json();
       if (!response.ok || !json.ok) throw new Error(json.error || "Could not save proposal");
       await refresh();
-      setMessage(action === "create" ? "Draft created and saved. Review and edit before use." : "Draft saved. Nothing was sent.");
+      setMessage(action === "save" ? "Draft saved. Nothing was sent."
+        : `Draft written${json.polished ? " and reworded by AI (evidence kept word for word)" : ""}. Read and edit it before approving. Nothing was sent.`);
     } catch (e) { setError(e instanceof Error ? e.message : "Proposal request failed"); }
     finally { setBusy(false); }
   }
@@ -199,7 +210,7 @@ export default function ProposalPage() {
     if (!selected?.draft) return;
     const content = [title, "", selected.approved && !isDirty ? "INTRIGUE STUDIOS | APPROVED PROPOSAL" : "INTRIGUE STUDIOS | UNAPPROVED DRAFT", "", body,
       "", `Indicative budget (EUR): ${amount || "To be agreed"}`,
-      `Reviewer notes (internal): ${notes || "None"}`,
+      `Reviewer notes (internal): ${notes || "None"}`, `To: ${selected.email || "no email address on file"}`,
       "", `Evidence: ${selected.draft.source_url}`,
       `Exact quote: ${selected.draft.source_quote}`,
       "", selected.approved && !isDirty
@@ -218,9 +229,9 @@ export default function ProposalPage() {
     <WorkspaceSidebar />
     <main className={`main proposals-main${focusMode ? " proposal-focus" : ""}`}>
       <header className="topbar compact-topbar"><div>
-        <p className="eyebrow">INTRIGUE / COMMERCIAL PROPOSALS</p>
-        <h1>Proposal Studio</h1>
-        <p className="subtitle">Turn researched prospects into credible, editable internal proposals.</p>
+        <p className="eyebrow">INTRIGUE / OUTREACH</p>
+        <h1>Outreach Studio</h1>
+        <p className="subtitle">Short, personal first emails that open with what we saw and ask one good question.</p>
       </div><span className="mode-label">HUMAN APPROVAL REQUIRED</span></header>
       <section className="compact-metrics proposal-metrics">
         <div><strong>{stats.total}</strong><span>Prospects</span></div>
@@ -232,7 +243,7 @@ export default function ProposalPage() {
       {message && <div role="status" className="proposal-success">{message}</div>}
       <div className="work-area proposal-work-area">
         <section className="leads-panel proposal-queue">
-          <h2>Proposal queue</h2><p className="subtitle">Evidence must be validated before starting a new proposal.</p>
+          <h2>Outreach queue</h2><p className="subtitle">Every draft opens with verified evidence from the prospect's website, listing or X post.</p>
           <div className="proposal-filters">
             <input aria-label="Search companies" value={search} placeholder="Search prospects..." onChange={e => setSearch(e.target.value)} />
             <select aria-label="Filter proposals" value={filter} onChange={e => setFilter(e.target.value)}>
@@ -247,14 +258,14 @@ export default function ProposalPage() {
             key={row.lead_number} type="button" onClick={() => selectBusiness(row.lead_number)}
             className={"lead-item " + (row.lead_number === selectedId ? "selected" : "")}>
             <span className="lead-name">{row.company}</span>
-            <span className="lead-meta">{row.approved ? "Approved for outreach" : row.draft ? "Saved draft" : row.eligible ? "Research quote verified" : "Research needed"}</span>
-            <span className={`status-pill status-${statusTone(row.stale ? "source_quote_unverified" : row.approved ? "APPROVED" : row.draft ? "DRAFT" : row.ai_status)}`}>{row.stale ? "Evidence changed" : row.approved ? "Approved" : row.draft ? "Internal draft" : statusLabel(row.ai_status)}</span>
+            <span className="lead-meta">{row.approved ? "Approved for outreach" : row.draft ? "Saved draft" : row.eligible ? "Evidence ready" : "Research needed"}</span>
+            <span className={`status-pill status-${statusTone(row.stale ? "source_quote_unverified" : row.approved ? "APPROVED" : row.draft ? "DRAFT" : row.eligible ? "evidence_only" : "not_analyzed")}`}>{row.stale ? "Evidence changed" : row.approved ? "Approved" : row.draft ? "Draft" : row.eligible ? "Ready to draft" : statusLabel("not_analyzed")}</span>
           </button>)}{filtered.length === 0 && <p className="empty">No matching businesses.</p>}</div>
         </section>
         <section className="detail-panel proposal-detail">
           {selected ? <>
             <div className="proposal-editor-toolbar">
-              <div><p className="eyebrow">PROPOSAL WORKSPACE</p><span className="proposal-toolbar-state">{isDirty ? "● Unsaved changes" : selected.draft ? "✓ Saved internal draft" : "Not drafted"}</span></div>
+              <div><p className="eyebrow">OUTREACH DRAFT</p><span className="proposal-toolbar-state">{isDirty ? "● Unsaved changes" : selected.draft ? "✓ Saved internal draft" : "Not drafted"}</span></div>
               <div className="proposal-toolbar-actions">
                 {selected.draft && <button type="button" className="proposal-secondary" onClick={() => void submit("save")} disabled={busy || selected.stale || !isDirty}>{busy ? "Saving…" : "Save changes"}</button>}
                 <button type="button" className="button-secondary" onClick={() => setFocusMode(value => !value)}>{focusMode ? "Show queue" : "Focus editor"}</button>
@@ -272,46 +283,57 @@ export default function ProposalPage() {
                 </button>
               </div>)}
             </div>}
-            <p className="muted">{selected.draft ? "Saved internal draft" : selected.eligible ? "Evidence verified for drafting" : "Research verification required"}</p>
-            {!selected.eligible && <div className="proposal-warning">
-              A verified research quote is required before preparing a proposal. <a href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Research this selected record</a> first.
+            <p className="muted">{selected.email ? `Email on file: ${selected.email}` : "No email address on file yet"}</p>
+            {!selected.eligible && !selected.draft && <div className="proposal-warning">
+              A draft needs verified evidence. <a href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Research this prospect</a> first.
             </div>}
-            {selected.eligible && <details className="proposal-source">
-              <summary>Verified public source · view exact quotation</summary>
-              <blockquote>{selected.source_quote}</blockquote>
-              {safeUrl(selected.source_url) && <a href={safeUrl(selected.source_url)} target="_blank" rel="noopener noreferrer">Open source</a>}
-              <small>Exact text matched to collected evidence. This does not prove a workflow problem.</small>
+            {(selected.draft || selected.evidence) && <details className="proposal-source" open>
+              <summary>{selected.draft ? "Evidence this draft opens with" : "Best evidence for a first email"}</summary>
+              {(selected.draft ? selected.draft.source_quote : selected.evidence!.quote || selected.evidence!.detail) &&
+                <blockquote>{selected.draft ? selected.draft.source_quote : selected.evidence!.quote || selected.evidence!.detail}</blockquote>}
+              {!selected.draft && <p>{selected.evidence!.label}</p>}
+              {safeUrl(selected.draft ? selected.draft.source_url : selected.evidence!.url) &&
+                <a href={safeUrl(selected.draft ? selected.draft.source_url : selected.evidence!.url)} target="_blank" rel="noopener noreferrer">Open source</a>}
+              <small>Checked against the stored research. It shows what the business says or shows publicly, not that they have a problem.</small>
             </details>}
-            {selected.stale && <div className="proposal-warning">The research has changed since this proposal was created. The saved draft is preserved but editing is blocked until its evidence is reconciled.</div>}
+            {selected.stale && <div className="proposal-warning">The evidence behind this draft is no longer found in the latest research. The draft is kept, but write a new one before approving.</div>}
             <div className="proposal-grid">
-              <label>Service to explore
-                <select value={service} onChange={e => setService(e.target.value as OfferId)} disabled={busy || Boolean(selected.draft?.status === "DRAFT" && selected.stale)}>
-                  {options.map(opt => <option key={opt.id} value={opt.id}>{opt.label} ({opt.budget})</option>)}
+              <label>Service to offer
+                <select value={service} onChange={e => setService(e.target.value as OfferId)} disabled={busy || selected.draft?.status === "APPROVED"}>
+                  {legacyLabels[service] && <option value={service}>{legacyLabels[service]}</option>}
+                  {options.map(opt => <option key={opt.id} value={opt.id} disabled={!selected.services.includes(opt.id)}>
+                    {opt.label}{selected.services[0] === opt.id ? " (best match)" : selected.services.includes(opt.id) ? "" : " (no evidence yet)"}
+                  </option>)}
                 </select>
               </label>
               <label>Language
-                <select value={language} onChange={e => setLanguage(e.target.value as Language)} disabled={busy || selected.stale}>
-                  <option value="de">Deutsch</option><option value="en">English</option>
+                <select value={language} onChange={e => setLanguage(e.target.value as Language | "auto")} disabled={busy || selected.draft?.status === "APPROVED"}>
+                  <option value="auto">Automatic (from the address)</option><option value="de">Deutsch</option><option value="en">English</option>
                 </select>
               </label>
             </div>
+            {payload?.aiConfigured && selected.draft?.status !== "APPROVED" && <label className="discovery-email-choice">
+              <input type="checkbox" checked={useAi} onChange={e => setUseAi(e.target.checked)} disabled={busy} />
+              <span><strong>Let AI smooth the wording</strong><small>The evidence stays word for word, and any version that adds facts, numbers or links is thrown away.</small></span>
+            </label>}
             {!selected.draft && <>
-              <p className="proposal-hint">Creates a conservative editable outline using the existing source quotation and a clearly labeled hypothesis. Listed prices are indicative starting points, not binding quotes.</p>
+              <p className="proposal-hint">Writes a short first email: what we saw, one question about their work, one line on the service, and an easy way to say no. No prices.</p>
               <button type="button" className="proposal-primary" disabled={!selected.eligible || busy} onClick={() => void submit("create")}>
-                {busy ? "Creating..." : "Create internal draft"}
+                {busy ? "Writing..." : "Write draft"}
               </button>
             </>}
+            {selected.draft && selected.draft.status !== "APPROVED" && selected.eligible &&
+              <button type="button" className="proposal-secondary" disabled={busy} onClick={() => void submit("regenerate")}>
+                Write a new draft with this service and language
+              </button>}
             {selected.draft && <div className="proposal-editor">
-              <label>Proposal title
+              <label>Email subject
                 <input maxLength={200} value={title} onChange={e => setTitle(e.target.value)} />
               </label>
-              <label>Indicative budget (EUR, editable)
-                <input inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} placeholder="To be agreed" />
+              <label>Email text
+                <textarea rows={16} maxLength={8500} value={body} onChange={e => setBody(e.target.value)} />
               </label>
-              <label>Full proposal text
-                <textarea rows={22} maxLength={8500} value={body} onChange={e => setBody(e.target.value)} />
-              </label>
-              <small>Review the amount in the body separately if you change the budget field.</small>
+              <small>{body.trim().split(/\s+/).filter(Boolean).length} words. Short first emails get more replies; aim for under 130.</small>
               <label>Private reviewer notes
                 <textarea rows={4} maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} placeholder="What still needs to be validated?" />
               </label>
@@ -331,7 +353,7 @@ export default function ProposalPage() {
                   <p className="approval-state">{selected.approval_blocker || (isDirty ? "Save your changes, then approve the saved text." : "Ready for your approval. Read the full text first.")}</p>
                   <button type="button" className="proposal-primary" disabled={busy || isDirty || Boolean(selected.approval_blocker)} onClick={() => void changeApproval("approve")}>Approve for outreach</button>
                 </>}
-                <small>Approval is recorded with your name and the exact text. Lead Hunter cannot send messages yet; when sending is added it will only send approved, unchanged proposals.</small>
+                <small>Approval is recorded with your name and the exact text. Lead Hunter cannot send emails yet; when sending is added (Phase 5) it will only send approved, unchanged drafts.</small>
                 {approvalHistory.length > 0 && <ol className="approval-history">
                   {approvalHistory.slice(0, 8).map(event => <li key={event.id}>
                     <strong>{statusLabel(event.action)}</strong> · {new Date(event.created_at).toLocaleString()} · {event.actor}{event.reason ? ` · ${event.reason}` : ""}
@@ -340,7 +362,7 @@ export default function ProposalPage() {
               </section>
               <p className="proposal-hint">Last saved: {selected.draft.updated_at}. {isDirty ? "You have changes that have not been saved." : "All edits are saved."} Export uses the editor text, including unsaved edits.</p>
             </div>}
-            <p className="disclaimer">Proposals stay internal until you approve them. Approval records a human decision only. No email, posting, or calling action is available.</p>
+            <p className="disclaimer">Drafts stay internal until you approve them. Approval records a human decision only. No email, posting, or calling action is available.</p>
           </> : <p className="empty">Select a business to start.</p>}
         </section>
       </div>

@@ -69,6 +69,28 @@ export default function OpportunitiesPage() {
     service === "ALL" || row.opportunities.some(o => o.service === service)), [data, service]);
   const unresearched = data ? data.coverage.prospects - data.coverage.researched : 0;
 
+  // Phase 4: write first-email drafts for the best-ranked prospects that have none yet.
+  const [draftCount, setDraftCount] = useState(10);
+  const [drafting, setDrafting] = useState(false);
+  const [draftNote, setDraftNote] = useState("");
+  async function writeDrafts() {
+    setDrafting(true); setError(""); setDraftNote("");
+    try {
+      const response = await fetch("/api/outreach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-intrigue-local": "1" },
+        body: JSON.stringify({ limit: draftCount, ai: useAi }),
+      });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.error || "Could not write drafts");
+      setDraftNote(`${json.created.length} draft${json.created.length === 1 ? "" : "s"} written` +
+        (json.skipped.length ? `, ${json.skipped.length} skipped for lack of verified evidence` : "") +
+        ". Review them in Outreach. Nothing was sent.");
+      setTick(value => value + 1);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not write drafts"); }
+    finally { setDrafting(false); }
+  }
+
   async function startRun() {
     setStarting(true); setError("");
     try {
@@ -121,6 +143,23 @@ export default function OpportunitiesPage() {
         </div>}
         {!data?.aiConfigured && <small className="muted">AI review is off: add OPENROUTER_API_KEY to lead-hunter-dashboard/.env.local and restart the dashboard. Rule-based research works without it.</small>}
         {data?.job && !running && data.job.status !== "running" && <small className="muted">Last run {statusLabel(data.job.status).toLowerCase()} {data.job.finished_at ? new Date(data.job.finished_at).toLocaleString() : ""}: {data.job.done} researched{data.job.errors.length ? `, ${data.job.errors.length} failed (${data.job.errors.slice(0, 3).map(e => e.company).join(", ")})` : ""}.</small>}
+      </section>
+
+      <section className="opp-run">
+        <div>
+          <h2>Write first emails</h2>
+          <p className="muted">Drafts a short, personal email for the highest-ranked prospects that don't have one yet. Each opens with verified evidence and asks one question. You read, edit and approve every draft; nothing is sent.</p>
+        </div>
+        <div className="opp-run-controls">
+          <label>Drafts
+            <select value={draftCount} onChange={e => setDraftCount(Number(e.target.value))}>
+              {[5, 10, 20, 30].map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <button type="button" className="button-gold" disabled={drafting || !data?.ranked.length} onClick={() => void writeDrafts()}>{drafting ? "Writing…" : "Write drafts"}</button>
+          <a className="button-secondary" href="/proposals">Open Outreach</a>
+        </div>
+        {draftNote && <small className="muted" role="status">{draftNote}</small>}
       </section>
 
       <div className="opp-filters" role="toolbar" aria-label="Filter by service">

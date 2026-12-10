@@ -13,13 +13,16 @@ const store = await import("../app/proposal-store.ts");
 
 const QUOTE = "Senden Sie uns Schadensbilder und wir ermitteln die anfallenden Kosten.";
 const research = {
-  ai_status: "ai_review_required",
+  ai_status: "evidence_only",
+  evidence_status: "read",
   updated_at: "2026-11-09T10:00:00.000Z",
-  source_url: "https://example.de/service",
-  source_quote: QUOTE,
-  pages: [{ url: "https://example.de/service", excerpt: `Intro. ${QUOTE} More text.` }],
-  potential_opportunity: "Automate damage photo intake.",
-  discovery_question: "How do you handle incoming damage enquiries today?",
+  pages: [{ url: "https://example.de/service", kind: "services", excerpt: `Intro. ${QUOTE} More text.` }],
+};
+// Phase 3 output: one opportunity whose evidence quotes the services page.
+const opportunity = {
+  service: "ai_automation", fit: 60, confidence: "medium", title: "Enquiry and quote handling looks manual",
+  hypothesis: "h", insight_question: "q", reasons: ["Customers request quotes"],
+  evidence: [{ signal: "quote_request", label: "Customers request quotes", url: "https://example.de/service", quote: QUOTE }],
 };
 
 function seed() {
@@ -28,6 +31,11 @@ function seed() {
   db.insertImportedProspects([{ lead_number: "imp-" + "a".repeat(24), company: "Example Karosserie", website: "https://www.example.de/", phone: "0211 1234567" }]);
   conn.prepare("INSERT INTO research_results (lead_number, data, ai_status, updated_at) VALUES (?, ?, ?, ?)")
     .run("imp-" + "a".repeat(24), JSON.stringify(research), research.ai_status, research.updated_at);
+  conn.prepare(`INSERT INTO opportunities (lead_number, service, fit, confidence, title, hypothesis, insight_question,
+    reasons, evidence, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'rules', ?)`)
+    .run("imp-" + "a".repeat(24), opportunity.service, opportunity.fit, opportunity.confidence, opportunity.title,
+      opportunity.hypothesis, opportunity.insight_question, JSON.stringify(opportunity.reasons),
+      JSON.stringify(opportunity.evidence), research.updated_at);
 }
 const LEAD = "imp-" + "a".repeat(24);
 
@@ -71,7 +79,7 @@ describe("reviews", () => {
 
 describe("outreach approval", () => {
   function draft() {
-    const created = store.createDraft(LEAD, "quotation", "de");
+    const created = store.createDraft(LEAD);
     assert.equal(created.code, 200);
     return (created as { proposal: { title: string } }).proposal;
   }
@@ -89,7 +97,7 @@ describe("outreach approval", () => {
     const proposal = store.readDraft(LEAD)!;
     assert.equal(store.approveDraft(LEAD, "0".repeat(64), "tester", "").code, 409, "stale hash is refused");
     assert.equal(store.approveDraft(LEAD, store.contentHash(proposal), "tester", "Looks right").code, 200);
-    assert.equal(store.isApprovedForOutreach(store.readDraft(LEAD), store.readResearch(LEAD)), true);
+    assert.equal(store.isApprovedForOutreach(store.readDraft(LEAD)), true);
 
     // Saving identical content keeps the approval.
     const same = { title: proposal.title, body: proposal.body, reviewer_notes: "note", price_eur: proposal.price_eur,
@@ -100,16 +108,51 @@ describe("outreach approval", () => {
     // Changing the text voids it.
     store.saveDraftEdits(LEAD, { ...same, body: proposal.body + "\nExtra line." }, "tester");
     assert.equal(store.readDraft(LEAD)?.status, "DRAFT");
-    assert.equal(store.isApprovedForOutreach(store.readDraft(LEAD), store.readResearch(LEAD)), false);
+    assert.equal(store.isApprovedForOutreach(store.readDraft(LEAD)), false);
     assert.deepEqual(db.approvalHistory(LEAD).map(e => e.action), ["INVALIDATED", "APPROVED"]);
   });
 
-  test("changed research evidence blocks approval", () => {
+  test("a rerun that still finds the quote keeps the draft valid", () => {
     draft();
     db.saveReview(LEAD, "SHORTLIST", "", "tester");
     db.getDb().prepare("UPDATE research_results SET data = ? WHERE lead_number = ?")
       .run(JSON.stringify({ ...research, updated_at: "2026-12-01T00:00:00.000Z" }), LEAD);
+    assert.equal(store.approvalBlocker(LEAD), null);
+  });
+
+  test("evidence that disappears from the website blocks approval", () => {
+    draft();
+    db.saveReview(LEAD, "SHORTLIST", "", "tester");
+    db.getDb().prepare("UPDATE research_results SET data = ? WHERE lead_number = ?")
+      .run(JSON.stringify({ ...research, pages: [{ url: "https://example.de/service", excerpt: "New text only." }] }), LEAD);
     assert.match(store.approvalBlocker(LEAD) || "", /evidence/);
+    assert.equal(store.saveDraftEdits(LEAD, { ...store.readDraft(LEAD)!, body: "Changed body text here" }, "t").code, 409);
+  });
+
+  test("the draft opens with the quote, asks one question and names no price", () => {
+    draft();
+    const proposal = store.readDraft(LEAD)!;
+    assert.equal(proposal.language, "de");
+    assert.equal(proposal.service_id, "ai_automation");
+    assert.ok(proposal.body.includes(`„${QUOTE}“`));
+    assert.equal(proposal.body.split("?").length - 1, 1);
+    assert.equal(proposal.price_eur, "");
+    assert.doesNotMatch(proposal.body, /€|EUR/);
+  });
+
+  test("a service without evidence is refused; regenerating replaces an unapproved draft", () => {
+    assert.equal(store.createDraft(LEAD, "ai_video_marketing").code, 409);
+    draft();
+    assert.equal(store.createDraft(LEAD, "ai_automation", "en", true).code, 200);
+    assert.equal(store.readDraft(LEAD)?.language, "en");
+    db.saveReview(LEAD, "SHORTLIST", "", "tester");
+    store.approveDraft(LEAD, store.contentHash(store.readDraft(LEAD)!), "tester", "");
+    assert.equal(store.createDraft(LEAD, "ai_automation", "de", true).code, 409, "approved drafts are never overwritten");
+  });
+
+  test("rejected prospects get no draft", () => {
+    db.saveReview(LEAD, "REJECTED", "", "tester");
+    assert.equal(store.createDraft(LEAD).code, 409);
   });
 
   test("revoking, or moving off the shortlist, withdraws approval", () => {
@@ -128,7 +171,7 @@ describe("outreach approval", () => {
 
   test("a second draft for the same prospect is refused", () => {
     draft();
-    assert.equal(store.createDraft(LEAD, "crm", "en").code, 409);
+    assert.equal(store.createDraft(LEAD, "ai_automation", "en").code, 409);
   });
 });
 

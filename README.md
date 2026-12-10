@@ -76,18 +76,45 @@ cd lead-hunter-dashboard; npm test
   .venv\Scripts\python lead_research_batch.py --rescore           # re-apply the rules to stored research, no web requests
   ```
 
+## Outreach drafts
+
+The Outreach page (and **Write drafts** on Top opportunities) writes a short first email for a researched prospect:
+
+- It opens with one piece of verified evidence: a sentence from their website or X post that describes how they work (quoted word for word), or a checkable fact (no website on Google Maps, no https, their Google rating).
+- It asks one insight question about their work, names the one matching service in a sentence, and offers an easy no. No prices.
+- German for German-speaking markets, English elsewhere; you can switch per draft. Signed with `OUTREACH_SENDER_NAME`.
+- Optional AI wording (needs `OPENROUTER_API_KEY`): the rewrite is thrown away if it drops the quote or adds numbers, links or email addresses.
+- A draft stays valid while its evidence is still found in the latest research; if the website changes, it must be rewritten before approval.
+
 ## Review and approval
 
 - **Review decision** (Prospects page): Pending, Shortlist, Needs research or Reject. Every change is kept in `review_events` and shown as a history.
-- **Outreach approval** (Proposal Studio): a shortlisted prospect's proposal can be approved for outreach. Approval is tied to the exact text: editing the proposal, changing the research evidence, or moving the prospect off the shortlist withdraws it. Every approve, revoke and withdrawal is logged in `approval_events`.
+- **Outreach approval** (Outreach page): a shortlisted prospect's draft can be approved for outreach. Approval is tied to the exact text: editing the draft, the evidence disappearing from the research, or moving the prospect off the shortlist withdraws it. Every approve, revoke and withdrawal is logged in `approval_events`.
 - Lead Hunter cannot send anything. A future sender must call `isApprovedForOutreach()` immediately before sending.
 
 The batch pipeline can also be run by hand from the repo root, for example `.venv\Scripts\python lead_research.py`. Batch scripts that call OpenRouter need the env vars set in your shell.
+
+## Roadmap
+
+Each phase ships as its own pull request. Nothing is ever sent or posted without a person approving that exact item.
+
+1. Lead discovery and qualification (done)
+2. SQLite storage, review and outreach approval (done)
+3. Website research, opportunity detection and ranking; Google Maps discovery for any location; read-only X leads (done)
+4. Personalised insight-question outreach drafts matched to the five services (done)
+5. Outlook sending (approved drafts only) and Google Sheets sync
+6. Follow-ups and response tracking
+7. Social media content and publishing for INTRIGUE Studios: create the content (post copy and images per platform, and short videos built with MoneyPrinterV2's Shorts pipeline: script, voice-over, stock footage, subtitles), then schedule it on YouTube, X, LinkedIn, Instagram, Facebook and TikTok through each platform's official API, with approval before every post
+8. Analytics and conversion learning
+9. SaaS-ready (accounts, hosting, billing)
+
+Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.
 
 ## Environment variables
 
 | Name | Used by | Notes |
 | --- | --- | --- |
+| `OUTREACH_SENDER_NAME` | Outreach drafts | Optional. The name that signs first emails, above "INTRIGUE Studios" |
 | `LEAD_HUNTER_REVIEWER` | Review and approval history | Your name, recorded on decisions. Defaults to `local reviewer` |
 | `LEAD_HUNTER_DB` | Dashboard, workers | Optional path to a different database file (useful for testing) |
 | `OPENROUTER_API_KEY` | AI analyst, single-lead research, discovery planner | Required for AI steps |

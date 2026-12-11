@@ -23,7 +23,7 @@ async function optionalCsv(rel: string): Promise<Row[]> {
   return content?.trim() ? parse(content, { columns: true, bom: true, skip_empty_lines: true }) as Row[] : [];
 }
 
-type Known = { company: string; earlier: boolean };
+type Known = { company: string; earlier: boolean; removed?: boolean };
 
 /**
  * The rows of one finished discovery run, each marked NEW, EXISTING or POSSIBLE_DUPLICATE.
@@ -41,10 +41,11 @@ export async function discoveryCandidates(jobId: string): Promise<Candidate[]> {
   const byHost = new Map<string, Known>();
   const byPhone = new Map<string, Known[]>();
   const byName = new Map<string, Known[]>();
-  const remember = (row: Row, earlier: boolean) => {
-    const known: Known = { company: (row.company || "").trim(), earlier };
+  const removed = (await database().all("SELECT company, phone, source_id, domain FROM removed_leads")) as Row[];
+  const remember = (row: Row, earlier: boolean, wasRemoved = false) => {
+    const known: Known = { company: (row.company || "").trim(), earlier, removed: wasRemoved };
     const cid = String(row.source_id || "").trim();
-    const host = domain(row.website || "");
+    const host = row.domain || domain(row.website || "");
     const phone = phoneKey(row.phone || "");
     const name = companyKey(row.company || "");
     if (cid && !byId.has(cid)) byId.set(cid, known);
@@ -53,7 +54,9 @@ export async function discoveryCandidates(jobId: string): Promise<Candidate[]> {
     if (name) byName.set(name, [...(byName.get(name) || []), known]);
   };
   for (const old of existing) remember(old, false);
-  const where = (known: Known) => known.earlier ? `${known.company} (listed twice in this search)` : known.company;
+  for (const old of removed) remember(old, false, true);
+  const where = (known: Known) => known.earlier ? `${known.company} (listed twice in this search)`
+    : known.removed ? `${known.company} (you deleted it before)` : known.company;
 
   const seenKeys = new Set<string>();
   const candidates: Candidate[] = [];
@@ -72,7 +75,7 @@ export async function discoveryCandidates(jobId: string): Promise<Candidate[]> {
     let match_reason = "Not in your list yet";
     if (sameBusiness) {
       import_status = "EXISTING";
-      match_reason = `Already in your list: ${where(sameBusiness)}`;
+      match_reason = sameBusiness.removed ? `You deleted this before: ${sameBusiness.company}` : `Already in your list: ${where(sameBusiness)}`;
     } else {
       const maybe = (phone && byPhone.get(phone)?.[0]) || (name && byName.get(name)?.[0]);
       if (maybe) {

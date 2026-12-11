@@ -342,3 +342,31 @@ export type Service = { id: string; en: string; de: string; summary: string };
 export function serviceCatalogue(): Service[] {
   return (SERVICES as { services: Service[] }).services;
 }
+
+// ------------------------------------------------------------ deleting leads
+
+export type DeleteResult = { deleted: string[]; kept: { lead_number: string; company: string; reason: string }[] };
+
+/**
+ * Delete prospects a person picked, with their research, scores, drafts and review.
+ * A lead that was already emailed for real is kept (its history matters, and deleting it could
+ * let a later search add it back and email it again): reject it instead. Each deleted business
+ * is remembered in removed_leads so later searches skip it.
+ */
+export async function deleteProspects(leadNumbers: string[], actor: string): Promise<DeleteResult> {
+  return tx(async db => {
+    const result: DeleteResult = { deleted: [], kept: [] };
+    const stamp = now();
+    for (const leadNumber of [...new Set(leadNumbers)]) {
+      const lead = await db.get<Record<string, string>>("SELECT lead_number, company, website, phone, source_id FROM prospects WHERE lead_number = ?", [leadNumber]);
+      if (!lead) continue;
+      const sent = await db.get("SELECT 1 AS yes FROM send_log WHERE lead_number = ? AND status = 'sent' AND mode = 'live' LIMIT 1", [leadNumber]);
+      if (sent) { result.kept.push({ lead_number: leadNumber, company: lead.company, reason: "already emailed" }); continue; }
+      await db.run("INSERT INTO removed_leads (company, source_id, domain, phone, actor, removed_at) VALUES (?, ?, ?, ?, ?, ?)",
+        [lead.company, lead.source_id || "", domainKey(lead.website || ""), lead.phone || "", actor, stamp]);
+      await db.run("DELETE FROM prospects WHERE lead_number = ?", [leadNumber]);
+      result.deleted.push(leadNumber);
+    }
+    return result;
+  });
+}

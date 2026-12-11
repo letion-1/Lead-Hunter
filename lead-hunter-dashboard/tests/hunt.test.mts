@@ -80,4 +80,25 @@ describe("client search plan", () => {
       ["EXISTING", "EXISTING", "EXISTING", "POSSIBLE_DUPLICATE", "NEW", "EXISTING"]);
     assert.match(candidates[5].match_reason, /listed twice in this search/);
   });
+
+  test("a deleted lead is gone, and a later search does not add it back; an emailed lead is kept", async () => {
+    const gone = "imp-" + "c".repeat(24), mailed = "imp-" + "d".repeat(24);
+    await db.insertImportedProspects([
+      { lead_number: gone, company: "Weg Damit GmbH", website: "https://weg-damit.de", phone: "0211 9988776", source_id: "cid-weg" },
+      { lead_number: mailed, company: "Schon Gemailt", website: "https://gemailt.de", source_id: "cid-mail" },
+    ]);
+    await db.database().run("INSERT INTO send_log (lead_number, to_email, subject, content_hash, mode, status, created_at) VALUES (?, 'a@gemailt.de', 's', 'h', 'live', 'sent', ?)", [mailed, db.now()]);
+    const result = await db.deleteProspects([gone, mailed], "tester");
+    assert.deepEqual(result.deleted, [gone]);
+    assert.deepEqual(result.kept.map(k => k.lead_number), [mailed]);
+    assert.equal(await db.getProspect(gone), null);
+    assert.ok(await db.getProspect(mailed));
+
+    const jobId = "33333333-4444-5555-6666-777777777777";
+    await files.writeStored(`discovery_jobs/${jobId}/leads.csv`,
+      "company,website,phone,address,source_id\r\n\"Weg Damit\",\"https://www.weg-damit.de/\",\"\",\"X\",\"cid-other\"\r\n");
+    const [again] = await imports.discoveryCandidates(jobId);
+    assert.equal(again.import_status, "EXISTING");
+    assert.match(again.match_reason, /deleted this before/);
+  });
 });

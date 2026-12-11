@@ -30,6 +30,17 @@ type SortKey = "company" | "review" | "decision";
 // INTRIGUE_DISCOVERY_EMAIL_V1
 type Contact = { lead_number: string; company: string; email: string; source_url: string; contact_type: string; status: string; checked_at: string; notes: string };
 
+// "Verified" here means: found on the company's own website, and the email's
+// domain matches the website's domain. Mailbox delivery is not tested.
+function isVerifiedEmail(contact: Contact): boolean {
+  return Boolean(contact.email) && contact.status === "published_unverified";
+}
+function emailCheckNote(contact: Contact): string {
+  if (contact.status === "external_domain_review") return "Different domain than the website";
+  if (contact.status === "scraper_discovered") return "Found by Maps scan, source page not confirmed";
+  return "Needs checking";
+}
+
 
 function safeUrl(value: string | undefined): string | undefined {
   try {
@@ -66,6 +77,9 @@ export default function Dashboard({ leads, error }: Props) {
   const [contactRows, setContactRows] = useState<Contact[]>([]);
   const [contactLoading, setContactLoading] = useState(false);
   const [contactError, setContactError] = useState("");
+  const [view, setView] = useState<"directory" | "verified">("directory");
+  const [includeUnchecked, setIncludeUnchecked] = useState(false);
+  const [copied, setCopied] = useState("");
 
   async function refreshContacts() {
     try {
@@ -102,6 +116,7 @@ export default function Dashboard({ leads, error }: Props) {
     deepLinkLoaded.current = true;
     const fromUrl = new URLSearchParams(window.location.search).get("lead");
     if (fromUrl && leads.some(lead => lead.lead_number === fromUrl)) setSelectedId(fromUrl);
+    if (new URLSearchParams(window.location.search).get("view") === "verified") setView("verified");
   }, [leads]);
   useEffect(() => {
     if (!selectedId) return;
@@ -110,17 +125,38 @@ export default function Dashboard({ leads, error }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId]);
 
+  // Emails per prospect, deduplicated, verified ones first.
+  const emailsByLead = useMemo(() => {
+    const map = new Map<string, Contact[]>();
+    for (const contact of contactRows) {
+      if (!contact.email) continue;
+      const list = map.get(contact.lead_number) || [];
+      const existing = list.findIndex(row => row.email.toLowerCase() === contact.email.toLowerCase());
+      if (existing === -1) list.push(contact);
+      else if (!isVerifiedEmail(list[existing]) && isVerifiedEmail(contact)) list[existing] = contact;
+      map.set(contact.lead_number, list);
+    }
+    for (const list of map.values()) list.sort((a, b) => Number(isVerifiedEmail(b)) - Number(isVerifiedEmail(a)) || Number(a.contact_type !== "generic") - Number(b.contact_type !== "generic"));
+    return map;
+  }, [contactRows]);
+  const verifiedCount = (id: string) => (emailsByLead.get(id) || []).filter(isVerifiedEmail).length;
+
   const counts = useMemo(() => ({
     total: leads.length,
     review: leads.filter(l => l.review_status === "MANUAL_REVIEW").length,
     verify: leads.filter(l => l.review_status === "VERIFY_EVIDENCE").length,
     research: leads.filter(l => l.review_status === "MORE_RESEARCH_NEEDED").length,
-  }), [leads]);
+    verifiedEmails: leads.filter(l => (emailsByLead.get(l.lead_number) || []).some(isVerifiedEmail)).length,
+    uncheckedEmails: leads.filter(l => {
+      const list = emailsByLead.get(l.lead_number) || [];
+      return list.length > 0 && !list.some(isVerifiedEmail);
+    }).length,
+  }), [leads, emailsByLead]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase();
     const rows = leads.filter(lead => {
-      const searchable = [lead.company, lead.website, lead.potential_opportunity, lead.phone];
+      const searchable = [lead.company, lead.website, lead.potential_opportunity, lead.phone, ...(emailsByLead.get(lead.lead_number) || []).map(row => row.email)];
       const termMatch = searchable.some(value => (value || "").toLocaleLowerCase().includes(term));
       const filterMatch = filter === "ALL" ||
         (filter === "SHORTLIST" ? lead.human_decision === "SHORTLIST" : lead.review_status === filter);
@@ -133,7 +169,23 @@ export default function Dashboard({ leads, error }: Props) {
       return descending ? -cmp : cmp;
     });
     return rows;
-  }, [leads, search, filter, sort, descending]);
+  }, [leads, search, filter, sort, descending, emailsByLead]);
+
+  const emailRows = useMemo(() => filtered.flatMap(lead => {
+    const list = (emailsByLead.get(lead.lead_number) || []).filter(row => includeUnchecked || isVerifiedEmail(row));
+    return list.length ? [{ lead, emails: list }] : [];
+  }), [filtered, emailsByLead, includeUnchecked]);
+
+  function chooseView(next: "directory" | "verified") {
+    setView(next);
+    const url = new URL(window.location.href);
+    if (next === "verified") url.searchParams.set("view", "verified"); else url.searchParams.delete("view");
+    window.history.replaceState(null, "", url);
+  }
+  async function copyEmail(email: string) {
+    try { await navigator.clipboard.writeText(email); setCopied(email); setTimeout(() => setCopied(current => current === email ? "" : current), 1600); }
+    catch { setCopied(""); }
+  }
 
   const selected = leads.find(l => l.lead_number === selectedId);
   const selectedWebsiteIdentity = siteIdentity(selected?.website);
@@ -160,10 +212,21 @@ export default function Dashboard({ leads, error }: Props) {
         <div><strong>{counts.review}</strong><span>Assessments to review</span></div>
         <div><strong>{counts.verify}</strong><span>Quotes to verify</span></div>
         <div><strong>{counts.research}</strong><span>More research</span></div>
+        <button type="button" className={`metric-button${view === "verified" ? " active" : ""}`} onClick={() => chooseView(view === "verified" ? "directory" : "verified")} aria-pressed={view === "verified"}>
+          <strong>{counts.verifiedEmails}</strong><span>Verified emails {view === "verified" ? "· showing" : "→"}</span>
+        </button>
       </section>
       <section className="prospects-table-panel" aria-label="Prospect directory">
         <div className="table-panel-top">
-          <div><h2>Business directory</h2><p>{filtered.length} of {leads.length} companies · Click a company to open its profile</p></div>
+          <div>
+            <div className="view-switch" role="tablist" aria-label="Prospect lists">
+              <button type="button" role="tab" aria-selected={view === "directory"} className={view === "directory" ? "active" : ""} onClick={() => chooseView("directory")}>Business directory</button>
+              <button type="button" role="tab" aria-selected={view === "verified"} className={view === "verified" ? "active" : ""} onClick={() => chooseView("verified")}>Verified emails <span className="view-switch-count">{counts.verifiedEmails}</span></button>
+            </div>
+            {view === "directory"
+              ? <p>{filtered.length} of {leads.length} companies · Click a company to open its profile</p>
+              : <p>{emailRows.length} {emailRows.length === 1 ? "company" : "companies"} {includeUnchecked ? "with a found email, verified or still to check" : "with an email found on their own website, matching their web address"} · Mailbox delivery is not tested</p>}
+          </div>
           <div className="table-panel-actions">
             <input aria-label="Search prospects" placeholder="Search company, website or opportunity" value={search} onChange={e => setSearch(e.target.value)} />
             <select aria-label="Filter prospects" value={filter} onChange={e => setFilter(e.target.value)}>
@@ -176,7 +239,36 @@ export default function Dashboard({ leads, error }: Props) {
             </select>
           </div>
         </div>
-        <div className="prospect-table-scroll">
+        {view === "verified" ? <div className="prospect-table-scroll">
+          <label className="verified-toggle">
+            <input type="checkbox" checked={includeUnchecked} onChange={e => setIncludeUnchecked(e.target.checked)} />
+            Also show emails that still need checking{counts.uncheckedEmails ? ` (${counts.uncheckedEmails} more ${counts.uncheckedEmails === 1 ? "company" : "companies"})` : ""}
+          </label>
+          <table className="prospect-table verified-table">
+            <thead><tr>
+              <th>Company</th>
+              <th>Email</th>
+              <th>Found on</th>
+              <th>Research</th>
+              <th>Human decision</th>
+              <th>Next step</th>
+            </tr></thead>
+            <tbody>{emailRows.map(({ lead, emails }) => <tr key={lead.lead_number} className={selectedId === lead.lead_number ? "table-selected" : ""}>
+              <td><button type="button" className="table-company" onClick={() => { selectLead(lead.lead_number); setTab("contacts"); }}>{lead.company}</button>{safeUrl(lead.website) && <span className="table-subline">{new URL(safeUrl(lead.website)!).hostname.replace(/^www\./, "")}</span>}</td>
+              <td><div className="verified-emails">{emails.map(row => <div className="verified-email" key={row.email}>
+                <div><strong>{row.email}</strong>
+                  <span className="table-subline">{row.contact_type === "generic" ? "General inbox" : "Named or department"}{isVerifiedEmail(row) ? <span className="email-badge email-badge-ok">✓ Verified</span> : <span className="email-badge email-badge-check">{emailCheckNote(row)}</span>}</span>
+                </div>
+                <button type="button" className="copy-email" onClick={() => void copyEmail(row.email)} aria-label={`Copy ${row.email}`}>{copied === row.email ? "Copied" : "Copy"}</button>
+              </div>)}</div></td>
+              <td>{(() => { const source = emails.map(row => safeUrl(row.source_url)).find(Boolean); return source ? <a className="table-site" href={source} target="_blank" rel="noopener noreferrer" title={source}>{new URL(source).pathname.replace(/\/+$/, "") || "Home page"} ↗</a> : <span className="muted">Not recorded</span>; })()}</td>
+              <td><span className={`status-pill status-${statusTone(lead.review_status)}`}>{statusLabel(lead.review_status)}</span></td>
+              <td><span className="table-decision">{statusLabel(lead.human_decision || "PENDING")}</span></td>
+              <td><a href={`/proposals?lead=${encodeURIComponent(lead.lead_number)}`} className="table-next" aria-label={`Write outreach for ${lead.company}`}>Write outreach →</a></td>
+            </tr>)}</tbody>
+          </table>
+          {emailRows.length === 0 && <div className="empty">{contactRows.length ? "No verified emails match this search or filter yet. Open a company and use Find published emails to scan its website." : "No email scans saved yet. Open a company and use Find published emails to scan its website."}</div>}
+        </div> : <div className="prospect-table-scroll">
           <table className="prospect-table">
             <thead><tr>
               <th><button type="button" onClick={() => changeSort("company")}>Company {sort === "company" ? (descending ? "↓" : "↑") : "↕"}</button></th>
@@ -192,7 +284,7 @@ export default function Dashboard({ leads, error }: Props) {
               return <tr key={lead.lead_number} className={selectedId === lead.lead_number ? "table-selected" : ""}>
                 <td><button type="button" className="table-company" onClick={() => selectLead(lead.lead_number)}>{lead.company}</button>{lead.phone && <span className="table-subline">{lead.phone}</span>}</td>
                 <td>{website ? <a className="table-site" href={website} target="_blank" rel="noopener noreferrer" title={lead.website}>{new URL(website).hostname.replace(/^www\./, "")} ↗</a> : <span className="muted">Not listed</span>}</td>
-                <td><button type="button" className="table-company" onClick={() => { selectLead(lead.lead_number); setTab("contacts"); }}>{contactRows.filter(row => row.lead_number === lead.lead_number && row.email).length ? `${contactRows.filter(row => row.lead_number === lead.lead_number && row.email).length} found` : "Find email"}</button></td>
+                <td><button type="button" className="table-company" onClick={() => { selectLead(lead.lead_number); setTab("contacts"); }}>{(emailsByLead.get(lead.lead_number) || []).length ? `${(emailsByLead.get(lead.lead_number) || []).length} found` : "Find email"}</button>{verifiedCount(lead.lead_number) > 0 && <span className="table-subline email-verified-note">✓ {verifiedCount(lead.lead_number)} verified</span>}</td>
                 <td><span className={`status-pill status-${statusTone(lead.review_status)}`}>
 {statusLabel(lead.review_status)}</span></td>
                 <td><span className="table-decision">{statusLabel(lead.human_decision || "PENDING")}</span></td>
@@ -201,7 +293,7 @@ export default function Dashboard({ leads, error }: Props) {
             })}</tbody>
           </table>
           {filtered.length === 0 && <div className="empty">No matching businesses. Clear the search or choose another filter.</div>}
-        </div>
+        </div>}
       </section>
       <p className="page-safety-line">Internal research only · Shortlisting is not authorization to contact a business.</p>
     </main>

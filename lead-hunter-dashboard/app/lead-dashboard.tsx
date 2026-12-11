@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import LeadReviewControls from "./lead-review-controls";
 import WorkspaceSidebar from "./components/workspace-sidebar";
 import { statusLabel, statusTone } from "./components/status-labels";
@@ -168,8 +168,20 @@ function deriveNextStep(lead: Lead): { label: string; href: string } {
   return { label: "Collect evidence", href: `/research?lead=${id}` };
 }
 
-export default function Dashboard({ leads, error }: Props) {
+export default function Dashboard({ leads: allLeads, error }: Props) {
   const router = useRouter();
+  // One search's batch: ?from=&to= (a client search's start and end) or ?job= (one Discover import).
+  const params = useSearchParams();
+  const batch = useMemo(() => {
+    const job = params.get("job") || "";
+    const from = params.get("from") || "";
+    const to = params.get("to") || "";
+    if (!job && !from) return null;
+    return { job, from, to, title: (params.get("title") || "").slice(0, 120) };
+  }, [params]);
+  const leads = useMemo(() => !batch ? allLeads : allLeads.filter(lead => batch.job
+    ? lead.discovery_job_id === batch.job
+    : Boolean(lead.created_at) && lead.created_at! >= batch.from && (!batch.to || lead.created_at! <= batch.to)), [allLeads, batch]);
   const [search, setSearch] = useState("");
   const [show, setShow] = useState<Show>("ACTIVE");
   const [groupBy, setGroupBy] = useState<"industry" | "date">("industry");
@@ -348,6 +360,14 @@ export default function Dashboard({ leads, error }: Props) {
         <a className="button-primary" href="/discovery">+ Find businesses</a>
       </header>
       {error && <div className="error" role="alert">Prospect data could not be loaded completely: {error}</div>}
+      {batch && <div className="pros-batch" role="status">
+        <span>Showing only the <strong>{leads.length}</strong> {leads.length === 1 ? "lead" : "leads"} from {batch.title ? <>your search &ldquo;{batch.title}&rdquo;</> : "this search"}
+          {batch.from ? ` (${dayLabel(batch.from)})` : ""} · <strong>{leads.filter(hasEmail).length}</strong> with an email.</span>
+        {leads.some(lead => !hasEmail(lead) && !isContacted(lead)) && <button type="button" className="button-secondary" onClick={() => {
+          setShow("EVERYTHING"); setPicked(new Set(leads.filter(lead => !hasEmail(lead) && !isContacted(lead)).map(lead => lead.lead_number)));
+        }}>Select the {leads.filter(lead => !hasEmail(lead) && !isContacted(lead)).length} without an email</button>}
+        <button type="button" className="button-secondary" onClick={() => router.push("/")}>Show all leads</button>
+      </div>}
       <div className="pros-tabs" role="tablist" aria-label="Which prospects to show">
         {SHOW_TABS.map(([key, label, n]) => <button key={key} type="button" role="tab" aria-selected={show === key}
           className={show === key ? "active" : ""} onClick={() => chooseShow(key)}>{label} <span className="pros-count">{n}</span></button>)}

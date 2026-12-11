@@ -167,3 +167,12 @@ describe("found emails", async () => {
     assert.equal(hunt.cleanPlan({ searches: [], emailOnly: false }).emailOnly, false);
   });
 });
+
+describe("search size", () => {
+  test("a client search can ask for up to 100 businesses per search", () => {
+    assert.equal(hunt.cleanPlan({ searches: [], perSearch: 100 }).perSearch, 100);
+    assert.equal(hunt.cleanPlan({ searches: [], perSearch: 50 }).perSearch, 50);
+    assert.equal(hunt.cleanPlan({ searches: [], perSearch: 101 }).perSearch, 20);
+    assert.equal(hunt.HUNT_VERSION, 2);
+  });
+});

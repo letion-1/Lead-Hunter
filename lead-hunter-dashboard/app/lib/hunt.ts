@@ -25,11 +25,14 @@ export type HuntPlan = { question: string; summary: string; service: ServiceId |
 export type SearchState = HuntSearch & { state: "waiting" | "searching" | "done" | "failed" | "skipped"; found: number; added: number; message: string };
 export type Hunt = {
   id: string; status: "queued" | "running" | "completed" | "failed" | "stopped"; plan: HuntPlan; searches: SearchState[];
-  step: string; added: number; known?: number; researched: number; queueId: number; startedAt: string; finishedAt: string; message: string;
+  step: string; added: number; known?: number; noEmail?: number; version?: number; researched: number; queueId: number; startedAt: string; finishedAt: string; message: string;
 };
 
 const FILE = "hunt_jobs/latest.json";
-export const PER_SEARCH = [10, 20, 30] as const;
+export const PER_SEARCH = [10, 20, 30, 50, 100] as const;
+// Bumped when the worker's part of a client search changes. The worker writes it into the
+// search it runs, so the dashboard can tell when the PC worker still runs older code.
+export const HUNT_VERSION = 2;
 export const MAX_SEARCHES = 6;
 const SERVICE_NAMES: Record<ServiceId, string> = {
   ai_receptionist: "AI receptionist (answers calls and enquiries)",
@@ -276,14 +279,15 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
   let noEmail = 0;
   let stopped = false;
   try {
-    await update({ status: "running", step: "Starting" });
+    await update({ status: "running", step: "Starting", version: HUNT_VERSION });
     for (let i = 0; i < hunt.searches.length; i++) {
       const search = hunt.searches[i];
       const mark = (patch: Partial<SearchState>) => hunt!.searches.map((s, j) => j === i ? { ...s, ...patch } : s);
       if (!(await update({ step: `Searching ${search.industry} in ${search.city} (${i + 1} of ${hunt.searches.length})`, searches: mark({ state: "searching" }) }))) break;
       const job: DiscoveryJob = {
         id: randomUUID(), status: "running", industry: search.industry, city: search.city, country: search.country,
-        target: hunt.plan.perSearch, collectEmails: true, providerRequested: "maps", startedAt: new Date().toISOString(),
+        // With "only businesses with an email" look at twice as many, since many have no email.
+        target: hunt.plan.emailOnly === false ? hunt.plan.perSearch : Math.min(hunt.plan.perSearch * 2, 200), collectEmails: true, providerRequested: "maps", startedAt: new Date().toISOString(),
       };
       await saveJob(job);
       const searchCity = search.city.normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -293,14 +297,15 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
         // Only businesses that are not in the list yet are added (see discoveryCandidates for how a match is found).
         const candidates = await discoveryCandidates(job.id);
         const fresh = candidates.filter(c => c.import_status === "NEW").map(c => prospectRow(c, job.id));
-        const rows = hunt.plan.emailOnly === false ? fresh : fresh.filter(row => row.email);
-        noEmail += fresh.length - rows.length;
+        const withEmail = hunt.plan.emailOnly === false ? fresh : fresh.filter(row => row.email);
+        const rows = withEmail.slice(0, hunt.plan.perSearch);
+        noEmail += fresh.length - withEmail.length;
         if (rows.length) await insertImportedProspects(rows);
         added.push(...rows.map(r => r.lead_number));
         known += candidates.length - fresh.length;
-        await update({ added: added.length, known, searches: mark({ state: "done", found: candidates.length, added: rows.length,
+        await update({ added: added.length, known, noEmail, searches: mark({ state: "done", found: candidates.length, added: rows.length,
           message: [candidates.length > fresh.length ? `${candidates.length - fresh.length} already in your list` : "",
-            fresh.length > rows.length ? `${fresh.length - rows.length} skipped, no email` : ""].filter(Boolean).join(" · ") }) });
+            fresh.length > withEmail.length ? `${fresh.length - withEmail.length} skipped, no email` : ""].filter(Boolean).join(" · ") }) });
       } catch (error) {
         await update({ searches: mark({ state: "failed", message: error instanceof Error ? error.message.slice(0, 240) : "Search failed" }) });
       }
@@ -325,7 +330,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
     await update({ step: `AI is reading the websites of ${added.length} new businesses and ranking them`, searches: skipped });
     for (let n = 0; n < 720 && isRunning(await readResearchJob()); n++) await wait(5000);
     const ai = Boolean(setting("OPENROUTER_API_KEY"));
-    const leads = added.slice(0, 200);
+    const leads = added.slice(0, 600);
     await runResearchBatch({ limit: leads.length, ai, leads });
     await update({ status: "completed", step: "", researched: leads.length, finishedAt: new Date().toISOString(),
       message: `Found ${added.length} new ${added.length === 1 ? "business" : "businesses"} and ranked them.` +

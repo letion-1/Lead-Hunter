@@ -110,10 +110,10 @@ export default function OpportunitiesPage() {
     <WorkspaceSidebar />
     <main className="main opportunities-main">
       <header className="topbar compact-topbar"><div>
-        <p className="eyebrow">INTRIGUE / OPPORTUNITY INTELLIGENCE</p>
+        <p className="eyebrow">Find</p>
         <h1>Top opportunities</h1>
         <p className="subtitle">The strongest researched prospects, ranked, with the reasons and the website evidence behind each one.</p>
-      </div><span className="mode-label">RESEARCH ONLY</span></header>
+      </div><span className="mode-label">Research only</span></header>
 
       <section className="compact-metrics">
         <div><strong>{data?.coverage.prospects ?? "…"}</strong><span>Prospects</span></div>

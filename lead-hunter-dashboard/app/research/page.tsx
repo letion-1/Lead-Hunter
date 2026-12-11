@@ -72,9 +72,9 @@ export default function ResearchPage() {
   return <div className="shell">
     <WorkspaceSidebar />
     <main className="main research-main">
-      <header className="topbar compact-topbar"><div><p className="eyebrow">INTRIGUE / EVIDENCE INTELLIGENCE</p>
+      <header className="topbar compact-topbar"><div><p className="eyebrow">Win</p>
         <h1>AI Research</h1><p className="subtitle">Collect website facts, verify citations and explore opportunities before proposing solutions.</p>
-      </div><span className="mode-label">MANUAL REVIEW</span></header>
+      </div><span className="mode-label">Manual review</span></header>
       {error && <div className="error" role="alert">{error}</div>}
       {message && <p className="research-success" role="status">{message}</p>}
       <section className="work-area research-work-area">
@@ -97,7 +97,7 @@ export default function ResearchPage() {
         </div>
         <aside className="detail-panel research-detail-panel">
           {selected ? <>
-            <p className="eyebrow">SELECTED BUSINESS</p><h2>{selected.company}</h2>
+            <p className="eyebrow">Selected business</p><h2>{selected.company}</h2>
             <p className="muted">{selected.website || "No website listed"}</p>
             <div className="profile-actions"><a className="button-secondary" href={`/proposals?lead=${encodeURIComponent(leadId)}`}>Open proposal workspace →</a><a className="button-quiet" href={`/?lead=${encodeURIComponent(leadId)}`}>Prospect profile</a></div>
             <div className="research-buttons">

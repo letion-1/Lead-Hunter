@@ -151,7 +151,7 @@ export default function Dashboard({ leads, error }: Props) {
     <WorkspaceSidebar />
     <main className="main prospects-main">
       <header className="topbar compact-topbar">
-        <div><p className="eyebrow">INTRIGUE / PROSPECT MANAGEMENT</p><h1>Prospects<span className="title-period">.</span></h1><p className="subtitle">Review business evidence, make decisions and move each prospect to its next step.</p></div>
+        <div><p className="eyebrow">Win</p><h1>Prospects<span className="title-period">.</span></h1><p className="subtitle">Review business evidence, make decisions and move each prospect to its next step.</p></div>
         <a className="button-primary" href="/discovery">+ Discover businesses</a>
       </header>
       {error && <div className="error" role="alert">Prospect data could not be loaded completely: {error}</div>}
@@ -208,7 +208,7 @@ export default function Dashboard({ leads, error }: Props) {
     {selected && <>
       <button className="profile-backdrop" aria-label="Close prospect profile" onClick={() => setSelectedId(null)} type="button" />
       <aside className="profile-drawer" aria-label={`Profile for ${selected.company}`} role="dialog" aria-modal="true">
-        <div className="drawer-head"><div><p className="eyebrow">PROSPECT PROFILE</p><h2>{selected.company}</h2></div><button className="drawer-close" type="button" onClick={() => setSelectedId(null)} aria-label="Close prospect profile">✕</button></div>
+        <div className="drawer-head"><div><p className="eyebrow">Prospect profile</p><h2>{selected.company}</h2></div><button className="drawer-close" type="button" onClick={() => setSelectedId(null)} aria-label="Close prospect profile">✕</button></div>
         <div className="drawer-actions">
           <a className="button-primary" href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Open AI Research →</a>
           <a className="button-secondary" href={`/proposals?lead=${encodeURIComponent(selected.lead_number)}`}>Proposal Studio</a>

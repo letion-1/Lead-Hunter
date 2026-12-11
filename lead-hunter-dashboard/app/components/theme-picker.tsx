@@ -1,17 +1,10 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-
-export const THEME_KEY = "lh-theme";
-const THEMES = [
-  { id: "midnight", name: "Midnight", note: "Navy glass sidebar, warm canvas, gold. The INTRIGUE look.", side: "#0f1b2f", canvas: "#f3f1ec", card: "#ffffff", accent: "#c3a46a" },
-  { id: "porcelain", name: "Porcelain", note: "All light and airy, frosted white sidebar, gold accents.", side: "#ffffff", canvas: "#f5f5f7", card: "#ffffff", accent: "#c3a46a" },
-  { id: "night", name: "Night", note: "Dark mode with champagne gold. Easy on the eyes at night.", side: "#060c17", canvas: "#0b1424", card: "#1a2840", accent: "#d6b97f" },
-] as const;
-type ThemeId = (typeof THEMES)[number]["id"];
+import { DEFAULT_THEME, THEME_KEY, THEMES, isThemeId, type ThemeId } from "./themes";
 
 function apply(id: ThemeId) {
-  if (id === "midnight") document.documentElement.removeAttribute("data-theme");
+  if (id === DEFAULT_THEME) document.documentElement.removeAttribute("data-theme");
   else document.documentElement.setAttribute("data-theme", id);
 }
 
@@ -19,11 +12,11 @@ const listeners = new Set<() => void>();
 function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 function readTheme(): ThemeId {
   const current = document.documentElement.getAttribute("data-theme");
-  return current === "porcelain" || current === "night" ? current : "midnight";
+  return isThemeId(current) ? current : DEFAULT_THEME;
 }
 
 export default function ThemePicker() {
-  const theme = useSyncExternalStore(subscribe, readTheme, () => "midnight" as ThemeId);
+  const theme = useSyncExternalStore(subscribe, readTheme, () => DEFAULT_THEME as ThemeId);
   function choose(id: ThemeId) {
     apply(id);
     try { localStorage.setItem(THEME_KEY, id); } catch { /* private mode: still applies for this visit */ }

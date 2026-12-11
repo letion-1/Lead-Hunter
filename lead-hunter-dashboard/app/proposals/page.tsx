@@ -209,7 +209,7 @@ export default function ProposalPage() {
     if (action === "approve") {
       const ok = window.confirm(
         `Approve this exact proposal for outreach to ${selected.company}?\n\n` +
-        "This records your approval of the current text. It does not send anything. " +
+        "This records your approval of the current text and adds the prospect to your shortlist. It does not send anything. " +
         "Any later edit, or moving the prospect off the shortlist, withdraws the approval."
       );
       if (!ok) return;

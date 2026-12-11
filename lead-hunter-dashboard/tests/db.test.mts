@@ -84,11 +84,15 @@ describe("outreach approval", () => {
     return (created as { proposal: { title: string } }).proposal;
   }
 
-  test("cannot approve before the prospect is shortlisted", async () => {
+  test("approving a draft shortlists the prospect; a rejected prospect cannot be approved", async () => {
     await draft();
-    assert.match((await store.approvalBlocker(LEAD)) || "", /Shortlist/);
-    const result = (await store.approveDraft(LEAD, store.contentHash((await store.readDraft(LEAD))!), "tester", ""));
-    assert.equal(result.code, 409);
+    assert.equal(await store.approvalBlocker(LEAD), null);
+    assert.equal((await store.approveDraft(LEAD, store.contentHash((await store.readDraft(LEAD))!), "tester", "")).code, 200);
+    assert.equal((await db.getReview(LEAD))?.decision, "SHORTLIST");
+    await store.revokeApproval(LEAD, "tester", "");
+    await db.saveReview(LEAD, "REJECTED", "", "tester");
+    assert.match((await store.approvalBlocker(LEAD)) || "", /rejected/);
+    assert.equal((await store.approveDraft(LEAD, store.contentHash((await store.readDraft(LEAD))!), "tester", "")).code, 409);
   });
 
   test("approval pins the exact content; an edit voids it", async () => {

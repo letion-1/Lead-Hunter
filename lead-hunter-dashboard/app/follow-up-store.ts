@@ -12,7 +12,7 @@ import { blockedBy } from "./lib/do-not-contact";
 import { displayName, hasOptOut, OPT_OUT, signatureLines } from "./lib/outreach";
 import { readDraft, senderName, type Language } from "./proposal-store";
 import { readDeal, STOPS_FOLLOW_UPS, DEAL_LABELS } from "./deal-store";
-import { servicePage } from "./lib/business-profile";
+import { emailLink, signatureWebsite } from "./lib/business-profile";
 import { findSent, replyInThread } from "./lib/outlook";
 import { replies, type ReplyRow } from "./reply-store";
 import { dailyLimit, deliver, inFlight, sendMode, sentToday, testRecipient, type SendLogRow, type SendOutcome } from "./send-store";
@@ -92,10 +92,10 @@ export function firstQuestion(body: string): string {
 }
 
 export function composeFollowUp(company: string, step: Step, language: Language, firstSubject: string, firstBody: string,
-  sender: string, pageUrl = ""): Pick<FollowUp, "title" | "body"> {
+  sender: string, pageUrl = "", website = ""): Pick<FollowUp, "title" | "body"> {
   const name = displayName(company) || (language === "de" ? "Ihr Unternehmen" : "your business");
   const question = firstQuestion(firstBody);
-  const signature = signatureLines(sender);
+  const signature = signatureLines(sender, undefined, website);
   const title = /^(re|aw):/i.test(firstSubject) ? firstSubject : `${language === "de" ? "AW" : "Re"}: ${firstSubject}`;
   const body = language === "de"
     ? step === 1
@@ -164,8 +164,8 @@ export async function createFollowUp(leadNumber: string, step: Step): Promise<Ou
   const first = (await pipeline(leadNumber)).first as SendLogRow;
   const proposal = await readDraft(leadNumber);
   const language: Language = proposal?.language || "de";
-  const page = proposal?.service_id ? await servicePage(proposal.service_id) : "";
-  const text = composeFollowUp(lead?.company || "", step, language, first.subject, proposal?.body || "", senderName(), page);
+  const text = composeFollowUp(lead?.company || "", step, language, first.subject, proposal?.body || "", senderName(),
+    await emailLink(), await signatureWebsite());
   const stamp = now();
   const next: FollowUp = { lead_number: leadNumber, step, language, ...text, status: "DRAFT", approved_hash: "", approved_by: "",
     approved_at: "", created_at: prior?.created_at || stamp, updated_at: stamp };

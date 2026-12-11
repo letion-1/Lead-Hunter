@@ -198,9 +198,12 @@ export const hasOptOut = (body: string) => /abmelden|unsubscribe/i.test(body);
  * The signature: sender name, then OUTREACH_SIGNATURE (company details such as the address,
  * written with \n between lines) or just "INTRIGUE Studios".
  */
-export function signatureLines(sender: string, extra = setting("OUTREACH_SIGNATURE") || ""): string[] {
+export function signatureLines(sender: string, extra = setting("OUTREACH_SIGNATURE") || "", website = ""): string[] {
   const company = extra.trim() ? extra.split(/\\n|\n/).map(line => line.trim()).filter(Boolean) : ["INTRIGUE Studios"];
-  return [...(sender.trim() ? [sender.trim()] : []), ...company];
+  // The homepage (My business > website) closes the signature, unless the signature already has it.
+  const host = website ? new URL(website).hostname.replace(/^www\./, "") : "";
+  const site = host && !company.some(line => line.toLowerCase().includes(host.toLowerCase())) ? [website] : [];
+  return [...(sender.trim() ? [sender.trim()] : []), ...company, ...site];
 }
 
 /** The line that links to the service's page with examples (My business), or nothing. */
@@ -211,12 +214,12 @@ export function examplesLine(pageUrl: string, language: Language): string[] {
 
 /**
  * `ownOffer` is the business's own sentence for this service (My business), used instead of the default.
- * `pageUrl` is the business's page about the service; the email links to it.
+ * `pageUrl` is the one examples page the email links to; `website` closes the signature.
  */
-export function composeOutreach(lead: Lead, e: Evidence, language: Language, sender: string, ownOffer = "", pageUrl = ""): Draft {
+export function composeOutreach(lead: Lead, e: Evidence, language: Language, sender: string, ownOffer = "", pageUrl = "", website = ""): Draft {
   const company = displayName(lead.company || "") || (language === "de" ? "Ihr Unternehmen" : "your business");
   const copy = e.signal === "no_website" ? NO_WEBSITE[language] : SERVICES[e.service][language];
-  const signature = signatureLines(sender);
+  const signature = signatureLines(sender, undefined, website);
   const body = language === "de" ? [
     "Guten Tag,", "",
     observation(lead, e, language), "",

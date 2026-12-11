@@ -71,7 +71,7 @@ export default function BusinessProfile() {
     </div>
 
     <h3>Services</h3>
-    <p className="muted">Pick the one to <strong>lead with</strong>. The sentence you write is used as the offer line in first emails (German and English). Add the link to the page on your website that explains the service and shows examples: first emails and follow-ups link to it.</p>
+    <p className="muted">Pick the one to <strong>lead with</strong>. The sentence you write is used as the offer line in first emails (German and English). Add the link to each service&apos;s page on your website. Emails link only the page of the service you <strong>lead with</strong>, and your website address above goes in the signature.</p>
     <div className="stack">
       {profile.services.map(s => <div key={s.id} className={`sub-card${s.offered ? "" : " is-off"}`}>
         <div className="inline-row">

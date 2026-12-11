@@ -140,3 +140,30 @@ describe("client search plan", () => {
     assert.match(again.match_reason, /deleted this before/);
   });
 });
+
+describe("found emails", async () => {
+  const quality = await import("../app/lib/email-quality.ts");
+  test("website-software and placeholder addresses are dropped; the business's own domain comes first", () => {
+    assert.deepEqual(quality.usableEmails("bugreport@moatable.com; jenna@gmail.com; info@chariff.com; abc@example.com", "https://www.chariff.com/"),
+      ["info@chariff.com", "jenna@gmail.com"]);
+    assert.ok(quality.isJunkEmail("noreply@makler.de"));
+    assert.ok(quality.isJunkEmail("605a7baede844d278b89dc95ae0a9123@sentry-next.wixpress.com"));
+    assert.equal(quality.matchesWebsite("team@mail.makler.de", "https://makler.de"), true);
+  });
+
+  test("an imported lead keeps its usable emails and loses junk ones", () => {
+    const row = imports.prospectRow({ key: "e".repeat(24), company: "Chariff", website: "https://chariff.com", email: "bugreport@moatable.com",
+      emails: "bugreport@moatable.com; jenna@chariff.com", import_status: "NEW", match_reason: "" }, "job");
+    assert.equal(row.email, "jenna@chariff.com");
+    assert.equal(row.emails, "jenna@chariff.com");
+    const junkOnly = imports.prospectRow({ key: "f".repeat(24), company: "Miami Realty", website: "https://mrsg.com", email: "bugreport@moatable.com",
+      emails: "bugreport@moatable.com", import_status: "NEW", match_reason: "" }, "job");
+    assert.equal(junkOnly.email, "");
+    assert.equal(junkOnly.email_status, "not_found");
+  });
+
+  test("a client search adds only businesses with an email unless switched off", () => {
+    assert.equal(hunt.cleanPlan({ searches: [] }).emailOnly, true);
+    assert.equal(hunt.cleanPlan({ searches: [], emailOnly: false }).emailOnly, false);
+  });
+});

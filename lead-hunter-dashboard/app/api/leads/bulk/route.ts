@@ -1,6 +1,11 @@
-// Prospects page, with several leads ticked: reject them all, or delete them.
-// POST /api/leads/bulk  { action: "reject" | "delete", lead_numbers: string[] }
-import { deleteProspects, getProspect, reviewerName, saveReview } from "../../../lib/db";
+// Prospects page, with several leads ticked: pick them for drafting, reject them, or delete them.
+// POST /api/leads/bulk  { action: "draft" | "reject" | "delete", lead_numbers: string[] }
+// "draft" shortlists them (they show under "Picked on Prospects" in Outreach) and starts
+// website research for the ones not researched yet, so a draft can open with evidence.
+// Nothing is written to or sent to anyone.
+import { deleteProspects, getProspect, getResearchData, reviewerName, saveReview } from "../../../lib/db";
+import { startResearch } from "../../../lib/research-runner";
+import { setting } from "../../../lib/settings";
 import { isLocalWrite, localOnly, readJsonObject } from "../../../lib/local-request";
 import { revokeIfRejected } from "../../../proposal-store";
 
@@ -14,13 +19,28 @@ export async function POST(request: Request) {
     if (!input) return Response.json({ error: "Invalid request." }, { status: 400 });
     const action = String(input.action ?? "");
     const leads = Array.isArray(input.lead_numbers) ? input.lead_numbers.map(String) : [];
-    if (!["reject", "delete"].includes(action) || !leads.length || leads.length > MAX || leads.some(id => !LEAD_ID.test(id))) {
+    if (!["draft", "reject", "delete"].includes(action) || !leads.length || leads.length > MAX || leads.some(id => !LEAD_ID.test(id))) {
       return Response.json({ error: `Pick between 1 and ${MAX} leads.` }, { status: 400 });
     }
     const actor = reviewerName();
     if (action === "delete") {
       const result = await deleteProspects(leads, actor);
       return Response.json({ ok: true, ...result });
+    }
+    if (action === "draft") {
+      const picked: string[] = [];
+      const unresearched: string[] = [];
+      for (const id of new Set(leads)) {
+        const lead = await getProspect(id);
+        if (!lead) continue;
+        if (lead.human_decision !== "SHORTLIST") await saveReview(id, "SHORTLIST", lead.reviewer_notes || "", actor);
+        picked.push(id);
+        if (!(await getResearchData(id))) unresearched.push(id);
+      }
+      const research = unresearched.length
+        ? await startResearch({ limit: unresearched.length, ai: Boolean(setting("OPENROUTER_API_KEY")), leads: unresearched.slice(0, 200) })
+        : "none";
+      return Response.json({ ok: true, picked: picked.length, researching: research === "started" ? unresearched.length : 0, research });
     }
     let rejected = 0;
     for (const id of new Set(leads)) {

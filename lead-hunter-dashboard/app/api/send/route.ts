@@ -1,6 +1,7 @@
 // Sending one approved draft, and the state the Send panel needs. See send-store.ts
 // for every check made before an email leaves.
 import { getProspect } from "../../lib/db";
+import { usableEmails } from "../../lib/email-quality";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { outlookConfigured, readToken } from "../../lib/outlook";
 import { dailyLimit, sendApproved, sendBlocker, sendLog, sendMode, sentAt, sentToday, testRecipient } from "../../send-store";
@@ -13,11 +14,13 @@ export async function GET(request: Request) {
   if (!LEAD_ID.test(lead)) return Response.json({ error: "Invalid lead" }, { status: 400 });
   const prospect = await getProspect(lead);
   if (!prospect) return Response.json({ error: "Prospect not found" }, { status: 404 });
-  const to = new URL(request.url).searchParams.get("to") ?? prospect.email ?? "";
+  // Suggest the best usable address (not a website-software address the scan picked up).
+  const suggested = usableEmails([prospect.email, prospect.emails].filter(Boolean).join("; "), prospect.website)[0] || "";
+  const to = new URL(request.url).searchParams.get("to") ?? suggested;
   return Response.json({
     mode: sendMode(), testRecipient: testRecipient(), dailyLimit: dailyLimit(), sentToday: (await sentToday()),
     outlook: { configured: outlookConfigured(), account: readToken()?.account || "" },
-    email: prospect.email || "", sentAt: (await sentAt(lead)), blocker: (await sendBlocker(lead, to)), log: (await sendLog(lead, 20)),
+    email: suggested, sentAt: (await sentAt(lead)), blocker: (await sendBlocker(lead, to)), log: (await sendLog(lead, 20)),
   }, { headers: { "Cache-Control": "no-store" } });
 }
 

@@ -78,6 +78,8 @@ export default function ProposalPage() {
     const response = await fetch("/api/proposals", { cache: "no-store" });
     const json: Payload & { error?: string } = await response.json();
     if (!response.ok) throw new Error(json.error || "Could not read proposals");
+    // ?filter=PICKED (from "Ready for draft" on Prospects) opens the picked leads, once.
+    if (!payload && new URLSearchParams(window.location.search).get("filter") === "PICKED") setFilter("PICKED");
     setPayload(json);
     setSelectedId(previous => {
       if (previous && json.records.some(row => row.lead_number === previous)) return previous;
@@ -137,6 +139,7 @@ export default function ProposalPage() {
   const filtered = useMemo(() => (payload?.records || []).filter(row => {
     const matches = row.company.toLowerCase().includes(search.trim().toLowerCase());
     if (filter === "READY") return matches && row.eligible && !row.draft;
+    if (filter === "PICKED") return matches && row.human_decision === "SHORTLIST" && row.stage === "not_contacted";
     if (filter === "DRAFT") return matches && Boolean(row.draft);
     if (filter === "APPROVED") return matches && row.approved;
     if (filter === "RESEARCH") return matches && !row.eligible;
@@ -283,6 +286,7 @@ export default function ProposalPage() {
             <input aria-label="Search companies" value={search} placeholder="Search prospects..." onChange={e => setSearch(e.target.value)} />
             <select aria-label="Filter proposals" value={filter} onChange={e => setFilter(e.target.value)}>
               <option value="ALL">All prospects</option>
+              <option value="PICKED">Picked on Prospects</option>
               <option value="READY">Ready for draft</option>
               <option value="DRAFT">Saved drafts</option>
               <option value="APPROVED">Approved for outreach</option>

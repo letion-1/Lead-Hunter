@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Icon } from "./icons";
 
 type Search = { industry: string; city: string; country: string; why: string };
-type Plan = { question: string; summary: string; service: string; perSearch: number; searches: Search[]; source: "ai" | "starter" };
+type Plan = { question: string; summary: string; service: string; perSearch: number; searches: Search[]; source: "ai" | "starter"; emailOnly?: boolean };
 type SearchState = Search & { state: "waiting" | "searching" | "done" | "failed" | "skipped"; found: number; added: number; message: string };
 type Hunt = { id: string; status: "queued" | "running" | "completed" | "failed" | "stopped"; plan: Plan; searches: SearchState[];
   step: string; added: number; known?: number; researched: number; startedAt: string; finishedAt: string; message: string };
@@ -115,12 +115,13 @@ export default function AskBox({ compact = false }: { compact?: boolean }) {
         {plan.searches.length < 6 && <button type="button" className="button-secondary" onClick={add}>+ Add a search</button>}
         <label className="ask-per">Businesses per search<select value={plan.perSearch} onChange={e => setPlan({ ...plan, perSearch: Number(e.target.value) })}>
           {[10, 20, 30].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+        <label className="ask-per ask-email-only"><input type="checkbox" checked={plan.emailOnly !== false} onChange={e => setPlan({ ...plan, emailOnly: e.target.checked })} /> Only businesses with an email</label>
         <span className="ask-spacer" />
         <button type="button" className="button-secondary" onClick={() => setPlan(null)}>Cancel</button>
         <button type="button" className="button-gold" onClick={() => void start()} disabled={busy !== "" || !plan.searches.length}>
           {busy === "start" ? "Starting…" : <>Find these clients <Icon name="arrow" size={15} /></>}</button>
       </div>
-      <p className="ask-hint">Up to {total} businesses. Each search takes a few minutes. New businesses are added to your list and the AI reads their websites to rank them. Ones already in your list are skipped. No emails are written or sent until you do it in Outreach.</p>
+      <p className="ask-hint">Up to {total} businesses. Each search takes a few minutes. New businesses are added to your list{plan.emailOnly !== false ? " (only those with an email)" : ""} and the AI reads their websites to rank them. Ones already in your list are skipped. No emails are written or sent until you do it in Outreach.</p>
     </div>}
 
     {hunt && (active || showLast) && !plan && <div className={`ask-run ask-run-${hunt.status}`} aria-live="polite">

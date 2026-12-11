@@ -1,5 +1,6 @@
 // Outreach drafts: list, create from evidence, regenerate, and save edits. Nothing is ever sent here.
 import { allProposals, listProspects, reviewerName } from "../../lib/db";
+import { usableEmails } from "../../lib/email-quality";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { isServiceId, polishOutreach } from "../../lib/outreach";
 import { pipeline } from "../../follow-up-store";
@@ -25,7 +26,8 @@ export async function GET(request: Request) {
         lead_number: lead.lead_number,
         company: lead.company,
         website: lead.website || "",
-        email: lead.email || "",
+        // The best usable address (website-software addresses the scan picked up are skipped).
+        email: usableEmails([lead.email, lead.emails].filter(Boolean).join("; "), lead.website)[0] || "",
         human_decision: lead.human_decision,
         eligible: evidence.length > 0,
         // Services that verified evidence supports, best first; the first one is the suggestion.

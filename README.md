@@ -111,10 +111,16 @@ After a first email, the Outreach page shows each prospect's stage: waiting, fol
 
 ### Connect Outlook (one time)
 
-1. In the Microsoft Entra admin center (entra.microsoft.com), go to **App registrations > New registration**. Name it "Lead Hunter" and choose **Accounts in any organizational directory and personal Microsoft accounts**. No redirect URI is needed.
-2. Under **Authentication**, set **Allow public client flows** to **Yes**.
-3. Under **API permissions**, add Microsoft Graph delegated permissions **Mail.Send**, **Mail.Read** (to find replies) and **User.Read**.
-4. Copy the **Application (client) ID** into `.env.local` as `MS_CLIENT_ID`, restart the dashboard, and click **Connect Outlook** on the Connections page. You sign in on Microsoft's own page with a short code; Lead Hunter never sees your password. The sign-in is kept in `lead_data/connections/` (git-ignored).
+Lead Hunter signs in on Microsoft's own page and never sees your password. Every email still needs your approval and a click on **Send**.
+
+1. In the Microsoft Entra admin center (entra.microsoft.com), go to **App registrations > New registration**. (With a personal Outlook.com account and no "App registrations" menu, first sign up for a free Azure account with the same login; that creates the directory the app lives in.)
+2. Name it "Lead Hunter" and choose **Accounts in any organizational directory and personal Microsoft accounts**. Under **Redirect URI**, pick **Web** and enter your dashboard's address followed by `/api/connections/outlook/callback`, for example `https://lead-hunter-liart-mu.vercel.app/api/connections/outlook/callback` (locally `http://localhost:3000/api/connections/outlook/callback`). The Connections page shows the exact address.
+3. Under **Certificates & secrets > Client secrets > New client secret**, make a secret and copy its **Value** (shown only once).
+4. Under **API permissions**, add Microsoft Graph delegated permissions **Mail.Send**, **Mail.Read** (to find replies) and **User.Read**.
+5. Put the **Application (client) ID** in `MS_CLIENT_ID` and the secret value in `MS_CLIENT_SECRET`: on the **Settings** page (Outlook group, stored encrypted), or in Vercel's environment variables / `.env.local`.
+6. Click **Connect Outlook** on the Connections page, sign in, and click **Send me a test email** to check it works.
+
+Without `MS_CLIENT_SECRET`, Lead Hunter falls back to a device code (enter a short code at microsoft.com/devicelogin); that needs **Allow public client flows** set to **Yes** under Authentication, and some companies block it. Client secrets expire (at most after 24 months): make a new one and update `MS_CLIENT_SECRET` when Outlook sign-in starts failing.
 
 ### Connect Google Sheets (one time)
 
@@ -296,6 +302,7 @@ Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.
 | `OUTREACH_DAILY_LIMIT` | Sending | Optional. First emails per day in live mode. Defaults to 20 |
 | `FOLLOW_UP_DAYS` | Follow-ups | Optional. Days after the first email when follow-ups 1 and 2 are due. Defaults to `4,9` |
 | `MS_CLIENT_ID` | Outlook | Application (client) ID of your app registration |
+| `MS_CLIENT_SECRET` | Outlook | Client secret value of your app registration (browser sign-in, needed on a hosted dashboard) |
 | `MS_TENANT` | Outlook | Optional. Your tenant id or domain to allow only work accounts. Defaults to `common` |
 | `GOOGLE_SERVICE_ACCOUNT_FILE` | Google Sheets | Path to the service account's JSON key |
 | `GOOGLE_SHEET_ID` | Google Sheets | The sheet's link or id |

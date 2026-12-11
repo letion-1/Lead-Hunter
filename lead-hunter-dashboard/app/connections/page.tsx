@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 
 type Status = {
-  outlook: { configured: boolean; account: string; connected: boolean };
+  outlook: { configured: boolean; account: string; connected: boolean; browser: boolean; redirectUri: string };
   sheets: { configured: boolean; serviceAccount: string; sheetId: string };
   sending: { mode: "live" | "test"; dailyLimit: number; testRecipient: string };
 };
@@ -38,6 +38,26 @@ export default function ConnectionsPage() {
   }
   // eslint-disable-next-line react-hooks/set-state-in-effect -- loading data once on mount
   useEffect(() => { void load().catch(e => setError(String(e))); }, []);
+
+  // Back from Microsoft's sign-in page: show how it went, then tidy the address bar.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const ok = params.get("outlook");
+    const failed = params.get("outlook_error");
+    if (!ok && !failed) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time message from the sign-in redirect
+    if (ok) setNote(`Outlook connected as ${ok}.`); else setError(`Outlook was not connected: ${failed}`);
+    window.history.replaceState(null, "", "/connections");
+  }, []);
+
+  async function connectOutlook() {
+    const json = await post("/api/connections", { action: "outlook_start" });
+    if (json.kind === "redirect" && typeof json.url === "string" && json.url.startsWith("https://login.microsoftonline.com/")) {
+      window.location.assign(json.url);
+      return;
+    }
+    setSignIn(json);
+  }
 
   // While a Microsoft sign-in is open, ask every few seconds whether it has finished.
   useEffect(() => {
@@ -74,24 +94,30 @@ export default function ConnectionsPage() {
         <div>
           <h2>Outlook</h2>
           {!status ? <p className="muted">Loading…</p> : !status.outlook.configured
-            ? <p className="muted">Not set up. Add <code>MS_CLIENT_ID</code> (an Azure app registration with public client flows allowed) to <code>.env.local</code>, then restart the dashboard. See the README.</p>
+            ? <p className="muted">Not set up yet. Add the <strong>Microsoft app (client) id</strong> and <strong>Microsoft client secret</strong> from your Azure app registration on the <a href="/settings">Settings</a> page (or in the server&apos;s environment). In Azure, add this redirect URI under Authentication, platform Web: <code>{status.outlook.redirectUri}</code></p>
             : status.outlook.connected
-              ? <p className="muted">Connected as <strong>{status.outlook.account || "your account"}</strong>. Emails go out from this mailbox and appear in Sent Items.</p>
-              : <p className="muted">Not connected. You sign in on Microsoft&apos;s own page; Lead Hunter never sees your password and can only send mail and read your name.</p>}
+              ? <p className="muted">Connected as <strong>{status.outlook.account || "your account"}</strong>. Emails go out from this mailbox and appear in Sent Items. Nothing is sent unless you approve a draft and click Send on it.</p>
+              : <p className="muted">Not connected. You sign in on Microsoft&apos;s own page; Lead Hunter never sees your password. It can send mail you approve, read replies to find answers and opt-outs, and read your name.
+                {status.outlook.browser && <> Azure needs this redirect URI (Authentication, platform Web): <code>{status.outlook.redirectUri}</code></>}</p>}
           {signIn && <p>Open <a href={signIn.verification_uri} target="_blank" rel="noreferrer">{signIn.verification_uri}</a> and enter the code <strong className="big-code">{signIn.user_code}</strong>. This page updates when you are done.</p>}
         </div>
         <div className="opp-run-controls">
           {status?.outlook.configured && !status.outlook.connected && !signIn &&
-            <button type="button" className="button-gold" disabled={busy} onClick={() => void run(async () => setSignIn(await post("/api/connections", { action: "outlook_start" })))}>Connect Outlook</button>}
+            <button type="button" className="button-gold" disabled={busy} onClick={() => void run(connectOutlook)}>Connect Outlook</button>}
+          {status?.outlook.connected &&
+            <button type="button" className="button-secondary" disabled={busy} onClick={() => {
+              if (!window.confirm(`Send one test email to your own mailbox ${status.outlook.account}? Nobody else receives it.`)) return;
+              void run(async () => { const json = await post("/api/connections", { action: "outlook_test" }); setStatus(json); setNote(`Test email sent to ${json.tested}. Check your inbox.`); });
+            }}>Send me a test email</button>}
           {status?.outlook.connected &&
             <button type="button" className="button-secondary" disabled={busy} onClick={() => void run(async () => { setStatus(await post("/api/connections", { action: "outlook_disconnect" })); setNote("Outlook disconnected."); })}>Disconnect</button>}
         </div>
         {status && <small className="muted">
           {status.sending.mode === "live"
-            ? `Live sending is on (OUTREACH_SEND_MODE=live). At most ${status.sending.dailyLimit} first emails a day.`
+            ? `Live sending is on. Each email still goes out only when you click Send on it. At most ${status.sending.dailyLimit} emails a day.`
             : status.sending.testRecipient
               ? `Test mode: Send delivers only to your test address ${status.sending.testRecipient}.`
-              : "Test mode: Send only writes to the log. Set OUTREACH_SEND_MODE=live to send for real."}
+              : "Test mode: Send only writes to the log. To email prospects for real, set Send mode to live on the Settings page."}
         </small>}
       </section>
 

@@ -88,7 +88,7 @@ export default function SendPanel({ leadNumber, company, subject, approved, dirt
     {message && <p className="approval-state approval-ok">{message}</p>}
     {error && <p className="proposal-warning">{error}</p>}
     <small>
-      {state.mode === "live" ? `Live sending from Outlook. ${state.sentToday} of ${state.dailyLimit} sent today. ` : "Set OUTREACH_SEND_MODE=live to send for real. "}
+      {state.mode === "live" ? `Live sending from Outlook. ${state.sentToday} of ${state.dailyLimit} sent today. ` : "Test mode: set Send mode to live on the Settings page to send for real. "}
       Each prospect gets one first email; follow-ups come later. Every attempt is logged.
     </small>
     {state.log.length > 0 && <ol className="approval-history">

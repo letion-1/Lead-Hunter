@@ -1,7 +1,9 @@
 // Follow-ups after a first email: at most two, a few days apart (FOLLOW_UP_DAYS, default
-// "4,9" days after the first email). Each is a short draft that a person approves and
-// sends with a click, exactly like a first email. A reply, an opt-out, a bounce or the
-// do-not-contact list stops them.
+// "3,7" days after the first email). When one is due, its draft is written automatically
+// (draftDueFollowUps); a person still approves and sends each one with a click, exactly
+// like a first email. It goes out as a reply in the same Outlook conversation when the
+// first email can be found in Sent Items. A reply, an opt-out, a bounce, the
+// do-not-contact list or a pipeline stage from Interested on stops them.
 //
 // In test mode, test sends count as "contacted", so the whole flow can be tried safely.
 import { createHash } from "node:crypto";
@@ -9,8 +11,11 @@ import { database, getProspect, getReview, now, reviewerName } from "./lib/db";
 import { blockedBy } from "./lib/do-not-contact";
 import { displayName, hasOptOut, OPT_OUT, signatureLines } from "./lib/outreach";
 import { readDraft, senderName, type Language } from "./proposal-store";
+import { readDeal, STOPS_FOLLOW_UPS, DEAL_LABELS } from "./deal-store";
+import { servicePage } from "./lib/business-profile";
+import { findSent, replyInThread } from "./lib/outlook";
 import { replies, type ReplyRow } from "./reply-store";
-import { dailyLimit, deliver, inFlight, sendMode, sentToday, type SendLogRow, type SendOutcome } from "./send-store";
+import { dailyLimit, deliver, inFlight, sendMode, sentToday, testRecipient, type SendLogRow, type SendOutcome } from "./send-store";
 import { setting } from "./lib/settings";
 
 type Fetch = typeof fetch;
@@ -19,15 +24,15 @@ export type FollowUp = {
   lead_number: string; step: Step; language: Language; title: string; body: string; status: "DRAFT" | "APPROVED";
   approved_hash: string; approved_by: string; approved_at: string; created_at: string; updated_at: string;
 };
-export type Stage = "not_contacted" | "waiting" | "due" | "finished" | "replied" | "opted_out" | "bounced";
+export type Stage = "not_contacted" | "waiting" | "due" | "finished" | "replied" | "opted_out" | "bounced" | "stopped";
 export type Pipeline = {
   stage: Stage; first: SendLogRow | null; sent_steps: number; next_step: Step | null; due_at: string;
   replies: ReplyRow[]; interested: boolean;
 };
 
 export function followUpDays(): number[] {
-  const days = (setting("FOLLOW_UP_DAYS") || "4,9").split(",").map(Number).filter(n => Number.isFinite(n) && n >= 1 && n <= 60);
-  return days.length === 2 && days[1] > days[0] ? days : [4, 9];
+  const days = (setting("FOLLOW_UP_DAYS") || "3,7").split(",").map(Number).filter(n => Number.isFinite(n) && n >= 1 && n <= 60);
+  return days.length === 2 && days[1] > days[0] ? days : [3, 7];
 }
 
 /** The successful send of a step: live sends in live mode; test or live sends in test mode. */
@@ -49,6 +54,8 @@ export async function pipeline(leadNumber: string, at = new Date()): Promise<Pip
     : stopped.some(row => row.kind === "opt_out") || (await blockedBy(first.to_email)) ? "opted_out"
       : stopped.length ? "replied" : null;
   if (stage) return { ...base, sent_steps, stage };
+  const deal = await readDeal(leadNumber);
+  if (deal && STOPS_FOLLOW_UPS.includes(deal.stage)) return { ...base, sent_steps, stage: "stopped" };
   if (sent_steps >= 2) return { ...base, sent_steps, stage: "finished" };
   const next_step = (sent_steps + 1) as Step;
   const due = new Date(new Date(first.created_at).getTime() + followUpDays()[next_step - 1] * 86_400_000);
@@ -85,7 +92,7 @@ export function firstQuestion(body: string): string {
 }
 
 export function composeFollowUp(company: string, step: Step, language: Language, firstSubject: string, firstBody: string,
-  sender: string): Pick<FollowUp, "title" | "body"> {
+  sender: string, pageUrl = ""): Pick<FollowUp, "title" | "body"> {
   const name = displayName(company) || (language === "de" ? "Ihr Unternehmen" : "your business");
   const question = firstQuestion(firstBody);
   const signature = signatureLines(sender);
@@ -94,16 +101,42 @@ export function composeFollowUp(company: string, step: Step, language: Language,
     ? step === 1
       ? ["Guten Tag,", "", "ich wollte kurz an meine E-Mail von letzter Woche erinnern.",
         ...(question ? ["", `Meine Frage war: ${question}`] : []), "",
+        ...(pageUrl ? [`Falls Sie sich vorab ein Bild machen möchten: Beispiele unserer Arbeit finden Sie hier: ${pageUrl}`, ""] : []),
         "Eine kurze Antwort genügt, auch wenn es gerade kein Thema ist.", "", "Viele Grüße", ...signature, "", OPT_OUT.de]
       : ["Guten Tag,", "", `ich melde mich ein letztes Mal zu meiner Nachricht. Falls ${name} sich das später einmal ansehen möchte, antworten Sie einfach auf diese E-Mail.`,
-        "", "Viele Grüße", ...signature, "", OPT_OUT.de]
+        "", ...(pageUrl ? [`Unsere Beispiele bleiben hier für Sie abrufbar: ${pageUrl}`, ""] : []), "Viele Grüße", ...signature, "", OPT_OUT.de]
     : step === 1
       ? ["Hello,", "", "I wanted to follow up briefly on my email from last week.",
         ...(question ? ["", `My question was: ${question}`] : []), "",
+        ...(pageUrl ? [`In case it helps to see what this looks like, here are examples of our work: ${pageUrl}`, ""] : []),
         "A short reply is enough, even if it isn't a priority right now.", "", "Best regards", ...signature, "", OPT_OUT.en]
       : ["Hello,", "", `This is my last note on this. If ${name} would like to look at it later, just reply to this email.`,
-        "", "Best regards", ...signature, "", OPT_OUT.en];
+        "", ...(pageUrl ? [`Our examples stay available here: ${pageUrl}`, ""] : []), "Best regards", ...signature, "", OPT_OUT.en];
   return { title: title.slice(0, 200), body: body.join("\n") };
+}
+
+/**
+ * Write the draft for every follow-up that is due and has none yet, so they wait in the
+ * queue for approval. Never approves or sends anything. Returns how many were written.
+ */
+export async function draftDueFollowUps(at = new Date()): Promise<number> {
+  const leads = await database().all<{ lead_number: string }>("SELECT DISTINCT lead_number FROM send_log WHERE step = 0 AND status = 'sent'");
+  let written = 0;
+  for (const { lead_number } of leads) {
+    const state = await pipeline(lead_number, at);
+    if (state.stage !== "due" || !state.next_step) continue;
+    if (await readFollowUp(lead_number, state.next_step)) continue;
+    if ((await createFollowUp(lead_number, state.next_step)).code === 200) written++;
+  }
+  return written;
+}
+
+/** The first email, quoted under a follow-up the way mail programs do. */
+export function quoteFirst(first: SendLogRow, firstBody: string, language: Language): string {
+  if (!firstBody.trim()) return "";
+  const date = new Date(first.created_at).toLocaleDateString(language === "de" ? "de-DE" : "en-GB");
+  const head = language === "de" ? `Am ${date} schrieb ich:` : `On ${date} I wrote:`;
+  return `\n\n${head}\n${firstBody.split("\n").map(line => `> ${line}`).join("\n")}`;
 }
 
 type Outcome = { code: 200; followUp: FollowUp } | { code: number; error: string };
@@ -113,6 +146,10 @@ async function draftBlocker(leadNumber: string, step: Step): Promise<string | nu
   const state = await pipeline(leadNumber);
   if (state.stage === "not_contacted") return "Send the first email before writing a follow-up.";
   if (["replied", "opted_out", "bounced"].includes(state.stage)) return "This prospect replied, opted out or bounced, so follow-ups have stopped.";
+  if (state.stage === "stopped") {
+    const deal = await readDeal(leadNumber);
+    return `This prospect is at "${deal ? DEAL_LABELS[deal.stage] : "a later stage"}" in your pipeline, so follow-ups have stopped.`;
+  }
   if (state.stage === "finished" || state.next_step !== step) return `Follow-up ${step} is not the next one.`;
   return null;
 }
@@ -127,7 +164,8 @@ export async function createFollowUp(leadNumber: string, step: Step): Promise<Ou
   const first = (await pipeline(leadNumber)).first as SendLogRow;
   const proposal = await readDraft(leadNumber);
   const language: Language = proposal?.language || "de";
-  const text = composeFollowUp(lead?.company || "", step, language, first.subject, proposal?.body || "", senderName());
+  const page = proposal?.service_id ? await servicePage(proposal.service_id) : "";
+  const text = composeFollowUp(lead?.company || "", step, language, first.subject, proposal?.body || "", senderName(), page);
   const stamp = now();
   const next: FollowUp = { lead_number: leadNumber, step, language, ...text, status: "DRAFT", approved_hash: "", approved_by: "",
     approved_at: "", created_at: prior?.created_at || stamp, updated_at: stamp };
@@ -193,8 +231,16 @@ export async function sendFollowUp(leadNumber: string, step: Step, expectedHash:
       || (f && followUpHash(f) !== expectedHash ? "The follow-up changed since you opened it. Reload and review it again." : null);
     if (blocker || !f) return { code: 409, error: blocker || "No follow-up draft." };
     const first = (await pipeline(leadNumber)).first as SendLogRow;
+    const mode = sendMode();
+    const body = f.body + quoteFirst(first, (await readDraft(leadNumber))?.body || "", f.language);
+    // Reply inside the first email's conversation when it can be found in Sent Items.
+    // (A first email sent in test mode went to the test address, with [TEST ...] in front.)
+    const recipient = mode === "live" ? first.to_email : testRecipient();
+    const firstSubject = first.mode === "test" ? `[TEST for ${first.to_email}] ${first.subject}` : first.subject;
+    const sent = recipient && (mode === "live" || first.mode === "test") ? await findSent(recipient, firstSubject, post) : null;
+    const thread = sent ? (to: string, subject: string, text: string, fetcher: Fetch) => replyInThread(sent.id, to, subject, text, fetcher) : undefined;
     return await deliver({ lead_number: leadNumber, to_email: first.to_email, subject: f.title, content_hash: expectedHash,
-      mode: sendMode(), actor: reviewerName(), step }, f.body, post);
+      mode, actor: reviewerName(), step }, body, post, thread);
   } finally {
     inFlight.delete(key);
   }

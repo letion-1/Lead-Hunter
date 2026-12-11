@@ -12,7 +12,9 @@ import { setting } from "./settings";
 const FILE = "profile/business.json";
 type Fetch = typeof fetch;
 
-export type ProfileService = { id: ServiceId; offered: boolean; pitch_de: string; pitch_en: string };
+// page_url: the page on the business's own website that explains this service with examples.
+// First emails and follow-ups link to it.
+export type ProfileService = { id: ServiceId; offered: boolean; pitch_de: string; pitch_en: string; page_url: string };
 export type BusinessProfile = {
   website: string; name: string; summary: string; ideal_clients: string; tone: string; proof_points: string;
   focus_service: ServiceId | ""; services: ProfileService[]; analyzed_at: string; updated_at: string;
@@ -23,7 +25,7 @@ const text = (value: unknown, max: number) => String(value ?? "").replace(/\s+/g
 
 export function emptyProfile(): BusinessProfile {
   return { website: "", name: "", summary: "", ideal_clients: "", tone: "", proof_points: "", focus_service: "",
-    services: SERVICE_IDS.map(id => ({ id, offered: true, pitch_de: "", pitch_en: "" })), analyzed_at: "", updated_at: "" };
+    services: SERVICE_IDS.map(id => ({ id, offered: true, pitch_de: "", pitch_en: "", page_url: "" })), analyzed_at: "", updated_at: "" };
 }
 
 /** Accept only known fields, trimmed to their limits. */
@@ -31,9 +33,11 @@ export function cleanProfile(input: unknown, base: BusinessProfile = emptyProfil
   const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const given = Array.isArray(raw.services) ? raw.services as Record<string, unknown>[] : [];
   const services = SERVICE_IDS.map(id => {
-    const prior = base.services.find(s => s.id === id) || { id, offered: true, pitch_de: "", pitch_en: "" };
+    const found = base.services.find(s => s.id === id);
+    const prior: ProfileService = { id, offered: found?.offered ?? true, pitch_de: found?.pitch_de || "", pitch_en: found?.pitch_en || "", page_url: found?.page_url || "" };
     const next = given.find(s => s && s.id === id);
-    return next ? { id, offered: next.offered !== false, pitch_de: text(next.pitch_de, LIMITS.pitch), pitch_en: text(next.pitch_en, LIMITS.pitch) } : prior;
+    return next ? { id, offered: next.offered !== false, pitch_de: text(next.pitch_de, LIMITS.pitch), pitch_en: text(next.pitch_en, LIMITS.pitch),
+      page_url: next.page_url === undefined ? prior.page_url : pageUrl(next.page_url) } : prior;
   });
   const focus = String(raw.focus_service ?? base.focus_service);
   return {
@@ -43,6 +47,21 @@ export function cleanProfile(input: unknown, base: BusinessProfile = emptyProfil
     focus_service: (SERVICE_IDS as readonly string[]).includes(focus) ? focus as ServiceId : "",
     services, analyzed_at: String(raw.analyzed_at ?? base.analyzed_at).slice(0, 40), updated_at: String(base.updated_at).slice(0, 40),
   };
+}
+
+/** A public https link (http is upgraded), or "" when the value is not a usable web address. */
+export function pageUrl(value: unknown): string {
+  const raw = text(value, LIMITS.website);
+  if (!raw) return "";
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || !url.hostname.includes(".")) return "";
+    url.protocol = "https:";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return "";
+  }
 }
 
 export async function readProfile(): Promise<BusinessProfile> {
@@ -65,6 +84,12 @@ export async function focusService(): Promise<ServiceId | null> {
 export async function ownPitch(service: string, language: "de" | "en"): Promise<string> {
   const entry = (await readProfile()).services.find(s => s.id === service);
   return entry ? (language === "de" ? entry.pitch_de : entry.pitch_en) : "";
+}
+
+/** The page about this service on the business's website, if one was given and the service is offered. */
+export async function servicePage(service: string): Promise<string> {
+  const entry = (await readProfile()).services.find(s => s.id === service);
+  return entry?.offered ? entry.page_url : "";
 }
 
 // ------------------------------------------------------------------ reading the website
@@ -149,8 +174,9 @@ export async function analyzeWebsite(address: string, get: Fetch = fetch): Promi
           `Return ONLY JSON: {"name": string, "summary": string (2-3 sentences: what they do and for whom), ` +
           `"ideal_clients": string (which businesses would buy, as the site suggests), "tone": string (a few words: how the site speaks), ` +
           `"proof_points": string (clients, results, awards or numbers the site states), "focus_service": one of [${services}] or "" (the offer the site puts first), ` +
-          `"services": [{"id": one of [${services}], "offered": boolean, "pitch_de": string, "pitch_en": string}] ` +
-          "(one per id; offered = the site offers it; pitch = one sentence, in the site's own terms, of what they do for a client in that area; formal Sie in German)}" },
+          `"services": [{"id": one of [${services}], "offered": boolean, "pitch_de": string, "pitch_en": string, "page_url": string}] ` +
+          "(one per id; offered = the site offers it; pitch = one sentence, in the site's own terms, of what they do for a client in that area; formal Sie in German; " +
+          "page_url = the address of the page about that service, only if it is one of the page urls given, else \"\")}" },
         { role: "user", content: JSON.stringify(site) },
       ],
     }),
@@ -159,6 +185,15 @@ export async function analyzeWebsite(address: string, get: Fetch = fetch): Promi
   const content = (await response.json())?.choices?.[0]?.message?.content;
   let parsed: unknown;
   try { parsed = JSON.parse(String(content)); } catch { throw new Error("The AI answer could not be read. Try again."); }
-  return cleanProfile({ ...(parsed as object), website: site.url, analyzed_at: new Date().toISOString() }, await readProfile());
+  // Only links to pages that were actually read, and never over a link the person already set.
+  const current = await readProfile();
+  const read = new Set(site.pages.map(page => page.url));
+  const raw = parsed as { services?: { id?: string; page_url?: string }[] };
+  for (const service of Array.isArray(raw.services) ? raw.services : []) {
+    if (!service || typeof service !== "object") continue;
+    const own = current.services.find(s => s.id === service.id)?.page_url;
+    service.page_url = own || (read.has(pageUrl(service.page_url)) || read.has(String(service.page_url)) ? pageUrl(service.page_url) : "");
+  }
+  return cleanProfile({ ...(parsed as object), website: site.url, analyzed_at: new Date().toISOString() }, current);
 }
 

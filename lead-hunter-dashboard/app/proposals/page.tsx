@@ -193,7 +193,8 @@ export default function ProposalPage() {
         body: JSON.stringify({ action: "check_replies" }) });
       const json = await response.json();
       if (!response.ok) { setError(json.error || "Could not check replies."); return; }
-      setMessage(`Checked ${json.checked} inbox messages: ${json.found} new from prospects (${json.opt_outs} opt-outs, ${json.bounces} bounces).`);
+      setMessage(`Checked ${json.checked} inbox messages: ${json.found} new from prospects (${json.opt_outs} opt-outs, ${json.bounces} bounces).` +
+        (json.drafted ? ` ${json.drafted} follow-up draft${json.drafted > 1 ? "s" : ""} written for your approval.` : ""));
       await refresh();
     } finally {
       setBusy(false);

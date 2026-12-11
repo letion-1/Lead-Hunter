@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '6');
-UPDATE schema_meta SET value = '6' WHERE key = 'schema_version' AND value < '6';
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '7');
+UPDATE schema_meta SET value = '7' WHERE key = 'schema_version' AND value < '7';
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -219,6 +219,17 @@ CREATE TABLE IF NOT EXISTS replies (
   created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS replies_lead ON replies (lead_number, received_at);
+
+-- Schema 7: where each contacted prospect stands in the sales pipeline, when a person
+-- set it by hand. No row means it follows the emails and replies automatically
+-- (contacted, replied, interested). A stage from interested on stops follow-ups.
+CREATE TABLE IF NOT EXISTS deals (
+  lead_number TEXT PRIMARY KEY REFERENCES prospects (lead_number) ON DELETE CASCADE,
+  stage       TEXT NOT NULL CHECK (stage IN ('contacted', 'replied', 'interested', 'call_booked', 'won', 'lost')),
+  note        TEXT NOT NULL DEFAULT '',
+  actor       TEXT NOT NULL DEFAULT '',
+  updated_at  TEXT NOT NULL
+);
 
 -- Phase 7: social media posts. One row per platform; each is approved and published
 -- by a person, once. media_path is relative to lead_data/social/.

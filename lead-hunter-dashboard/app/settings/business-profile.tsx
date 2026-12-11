@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 
 type ServiceId = "ai_receptionist" | "ai_automation" | "ai_video_marketing" | "web_development" | "custom_app";
-type Service = { id: ServiceId; offered: boolean; pitch_de: string; pitch_en: string };
+type Service = { id: ServiceId; offered: boolean; pitch_de: string; pitch_en: string; page_url: string };
 type Profile = { website: string; name: string; summary: string; ideal_clients: string; tone: string; proof_points: string;
   focus_service: ServiceId | ""; services: Service[]; analyzed_at: string; updated_at: string };
 
@@ -71,7 +71,7 @@ export default function BusinessProfile() {
     </div>
 
     <h3>Services</h3>
-    <p className="muted">Pick the one to <strong>lead with</strong>. The sentence you write is used as the offer line in first emails (German and English).</p>
+    <p className="muted">Pick the one to <strong>lead with</strong>. The sentence you write is used as the offer line in first emails (German and English). Add the link to the page on your website that explains the service and shows examples: first emails and follow-ups link to it.</p>
     <div className="stack">
       {profile.services.map(s => <div key={s.id} className={`sub-card${s.offered ? "" : " is-off"}`}>
         <div className="inline-row">
@@ -85,6 +85,8 @@ export default function BusinessProfile() {
         {s.offered && <div className="stack stack-tight">
           <input placeholder="Offer sentence in German (optional)" value={s.pitch_de} disabled={ro} onChange={e => setService(s.id, { pitch_de: e.target.value })} />
           <input placeholder="Offer sentence in English (optional)" value={s.pitch_en} disabled={ro} onChange={e => setService(s.id, { pitch_en: e.target.value })} />
+          <input type="url" placeholder="Link to this service's page with examples, e.g. https://intriguestudios.de/ai-video" value={s.page_url || ""} disabled={ro}
+            aria-label={`Page about ${LABELS[s.id]}`} onChange={e => setService(s.id, { page_url: e.target.value })} />
         </div>}
       </div>)}
       <label><input type="radio" name="focus" checked={!profile.focus_service} disabled={ro} onChange={() => set({ focus_service: "" })} /> No lead service: rank by overall fit</label>

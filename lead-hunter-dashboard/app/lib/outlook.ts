@@ -177,7 +177,65 @@ export async function sendMail(to: string, subject: string, body: string, post: 
   }
 }
 
-export type InboxMessage = { id: string; from: string; subject: string; preview: string; received: string };
+/**
+ * The sent email to this address with this subject, from Sent Items, or null.
+ * Used to send a follow-up as a reply in the same conversation. Needs Mail.Read.
+ */
+export async function findSent(to: string, subject: string, post: Fetch = fetch): Promise<{ id: string; conversationId: string } | null> {
+  const token = await accessToken(post);
+  if (!token || !canReadMail()) return null;
+  const query = `$search=${encodeURIComponent(`"to:${to.replace(/"/g, "")}"`)}&$select=id,subject,sentDateTime,conversationId&$top=25`;
+  try {
+    const response = await post(`${GRAPH}/me/mailFolders/sentitems/messages?${query}`, {
+      headers: { Authorization: `Bearer ${token.access_token}` }, signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) return null;
+    const json = await response.json().catch(() => ({})) as { value?: { id: string; subject?: string; sentDateTime?: string; conversationId?: string }[] };
+    const same = (json.value || []).filter(m => (m.subject || "").trim() === subject.trim())
+      .sort((a, b) => String(a.sentDateTime).localeCompare(String(b.sentDateTime)));
+    return same[0] ? { id: same[0].id, conversationId: same[0].conversationId || "" } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The reply could not be prepared, so nothing was sent and a plain email may go instead. */
+export class ThreadSetupError extends Error { name = "ThreadSetupError"; }
+
+/**
+ * Send a reply to one of our own sent emails, so it lands in the same conversation
+ * (with In-Reply-To headers). The text replaces Outlook's default reply body.
+ */
+export async function replyInThread(sentId: string, to: string, subject: string, body: string, post: Fetch = fetch): Promise<void> {
+  const token = await accessToken(post);
+  if (!token) throw new Error("Outlook is not connected, or the sign-in expired. Connect it again on the Connections page.");
+  const auth = { Authorization: `Bearer ${token.access_token}`, "Content-Type": "application/json" };
+  const id = encodeURIComponent(sentId);
+  const created = await post(`${GRAPH}/me/messages/${id}/createReply`, {
+    method: "POST", headers: auth, signal: AbortSignal.timeout(30000),
+    body: JSON.stringify({ message: { toRecipients: [{ emailAddress: { address: to } }] } }),
+  });
+  const draft = await created.json().catch(() => ({})) as { id?: string; error?: { message?: string } };
+  if (created.status !== 201 || !draft.id) throw new ThreadSetupError(`Outlook could not start the reply (${created.status}): ${draft.error?.message || "no detail"}`);
+  const draftId = encodeURIComponent(draft.id);
+  const patched = await post(`${GRAPH}/me/messages/${draftId}`, {
+    method: "PATCH", headers: auth, signal: AbortSignal.timeout(30000),
+    body: JSON.stringify({ subject, body: { contentType: "Text", content: body }, toRecipients: [{ emailAddress: { address: to } }] }),
+  });
+  if (!patched.ok) {
+    await post(`${GRAPH}/me/messages/${draftId}`, { method: "DELETE", headers: auth, signal: AbortSignal.timeout(20000) }).catch(() => undefined);
+    throw new ThreadSetupError(`Outlook could not write the reply (${patched.status}).`);
+  }
+  const sent = await post(`${GRAPH}/me/messages/${draftId}/send`, { method: "POST", headers: auth, signal: AbortSignal.timeout(30000) });
+  if (sent.status !== 202) {
+    const json = await sent.json().catch(() => ({})) as { error?: { message?: string } };
+    throw new Error(`Outlook refused the email (${sent.status}): ${json.error?.message || "no detail"}`);
+  }
+}
+
+// preview: the reply's own words (Outlook's uniqueBody, without the quoted history) when
+// available, else the short preview Outlook shows in the list.
+export type InboxMessage = { id: string; from: string; subject: string; preview: string; received: string; conversationId?: string };
 
 /** True when the sign-in includes reading mail (sign-ins from before Phase 6 do not). */
 export function canReadMail(): boolean {
@@ -191,21 +249,24 @@ export async function inboxSince(since: string, limit = 500, post: Fetch = fetch
   // Spaces as %20, not "+": OData query options are not form-encoded.
   const query = Object.entries({
     $filter: `receivedDateTime ge ${new Date(since).toISOString()}`, $orderby: "receivedDateTime desc",
-    $select: "id,from,subject,bodyPreview,receivedDateTime", $top: "50",
+    $select: "id,from,subject,bodyPreview,uniqueBody,receivedDateTime,conversationId", $top: "50",
   }).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&");
   let url: string | undefined = `${GRAPH}/me/mailFolders/inbox/messages?${query}`;
   const found: InboxMessage[] = [];
   while (url && found.length < limit) {
-    const response: Response = await post(url, { headers: { Authorization: `Bearer ${token.access_token}` }, signal: AbortSignal.timeout(30000) });
+    const response: Response = await post(url, { headers: { Authorization: `Bearer ${token.access_token}`, Prefer: 'outlook.body-content-type="text"' },
+      signal: AbortSignal.timeout(30000) });
     const json = await response.json().catch(() => ({})) as {
-      value?: { id: string; subject?: string; bodyPreview?: string; receivedDateTime: string; from?: { emailAddress?: { address?: string } } }[];
+      value?: { id: string; subject?: string; bodyPreview?: string; receivedDateTime: string; conversationId?: string;
+        uniqueBody?: { content?: string }; from?: { emailAddress?: { address?: string } } }[];
       "@odata.nextLink"?: string; error?: { message?: string };
     };
     if (response.status === 403) throw new Error("Outlook does not allow reading mail yet. Disconnect and connect Outlook again to grant it.");
     if (!response.ok) throw new Error(`Outlook returned ${response.status}: ${json.error?.message || "no detail"}`);
     for (const m of json.value || []) {
+      const own = (m.uniqueBody?.content || "").replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
       found.push({ id: m.id, from: (m.from?.emailAddress?.address || "").toLowerCase(), subject: m.subject || "",
-        preview: m.bodyPreview || "", received: m.receivedDateTime });
+        preview: (own || m.bodyPreview || "").slice(0, 4000), received: m.receivedDateTime, conversationId: m.conversationId || "" });
     }
     // Only follow Graph's own paging links.
     const next = json["@odata.nextLink"];

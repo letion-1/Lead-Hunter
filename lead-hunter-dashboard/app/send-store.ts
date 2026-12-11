@@ -14,7 +14,7 @@
 // to that address (your own), with [TEST] in the subject.
 import { database, getProspect, getReview, now, reviewerName } from "./lib/db";
 import { blockedBy, isEmail, normalEmail } from "./lib/do-not-contact";
-import { outlookConfigured, readToken, sendMail } from "./lib/outlook";
+import { outlookConfigured, readToken, sendMail, ThreadSetupError } from "./lib/outlook";
 import { hasOptOut } from "./lib/outreach";
 import { contentHash, isApprovedForOutreach, readDraft } from "./proposal-store";
 import { setting } from "./lib/settings";
@@ -101,16 +101,26 @@ const log = logAttempt;
  * recipient); in live mode send it from Outlook. Logs the outcome either way.
  */
 export async function deliver(base: Omit<SendLogRow, "id" | "created_at" | "status" | "detail" | "step"> & { step: number },
-  body: string, post: Fetch): Promise<SendOutcome> {
+  body: string, post: Fetch, thread?: (to: string, subject: string, body: string, post: Fetch) => Promise<void>): Promise<SendOutcome> {
   if (base.mode === "test" && !testRecipient()) {
     return { code: 200, entry: await log({ ...base, status: "sent", detail: "Test mode: nothing was sent." }) };
   }
   const recipient = base.mode === "live" ? base.to_email : testRecipient();
   const subject = base.mode === "live" ? base.subject : `[TEST for ${base.to_email}] ${base.subject}`;
   try {
-    await sendMail(recipient, subject, body, post);
+    // A follow-up goes as a reply in the same conversation when possible; if Outlook
+    // refuses that, it goes as a new email with the same "Re:" subject instead.
+    let threaded = false;
+    if (thread) {
+      try { await thread(recipient, subject, body, post); threaded = true; } catch (error) {
+        // Only fall back when nothing was sent; any other failure is reported as is.
+        if (!(error instanceof ThreadSetupError)) throw error;
+      }
+    }
+    if (!threaded) await sendMail(recipient, subject, body, post);
+    const how = threaded ? " as a reply in the same conversation" : "";
     return { code: 200, entry: await log({ ...base, status: "sent",
-      detail: base.mode === "live" ? "Sent from Outlook." : `Test mode: sent to your test address ${recipient} only.` }) };
+      detail: base.mode === "live" ? `Sent from Outlook${how}.` : `Test mode: sent to your test address ${recipient} only${how}.` }) };
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Sending failed.";
     return { code: 502, error: detail, entry: await log({ ...base, status: "failed", detail }) };

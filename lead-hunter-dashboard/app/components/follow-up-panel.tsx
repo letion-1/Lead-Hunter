@@ -3,7 +3,7 @@
 // person writes, approves and sends one at a time.
 import { useEffect, useState } from "react";
 
-type Stage = "not_contacted" | "waiting" | "due" | "finished" | "replied" | "opted_out" | "bounced";
+type Stage = "not_contacted" | "waiting" | "due" | "finished" | "replied" | "opted_out" | "bounced" | "stopped";
 type Reply = { id: number; kind: "reply" | "opt_out" | "bounce" | "auto_reply"; outcome: string; from_email: string; subject: string; snippet: string; received_at: string; source: string };
 type FollowUp = { step: 1 | 2; title: string; body: string; status: "DRAFT" | "APPROVED"; approved_by: string; approved_at: string; content_hash: string; send_blocker: string | null };
 type Detail = {
@@ -14,7 +14,7 @@ type Detail = {
 const headers = { "Content-Type": "application/json", "x-intrigue-local": "1" };
 export const STAGE_LABELS: Record<Stage, string> = {
   not_contacted: "Not emailed yet", waiting: "Waiting for a reply", due: "Follow-up due", finished: "Follow-ups done",
-  replied: "Replied", opted_out: "Opted out", bounced: "Bounced",
+  replied: "Replied", opted_out: "Opted out", bounced: "Bounced", stopped: "Follow-ups stopped (in pipeline)",
 };
 const KIND_LABELS = { reply: "Reply", opt_out: "Opt-out", bounce: "Bounce", auto_reply: "Auto-reply" };
 
@@ -63,7 +63,7 @@ export default function FollowUpPanel({ leadNumber, company }: { leadNumber: str
   const step = pipeline.next_step;
   const current = detail.followUps.find(f => f.step === step) || null;
   const dirty = Boolean(current && (title !== current.title || body !== current.body));
-  const stopped = ["replied", "opted_out", "bounced"].includes(pipeline.stage);
+  const stopped = ["replied", "opted_out", "bounced", "stopped"].includes(pipeline.stage);
 
   return <section className="approval-panel" aria-label="Follow-ups and replies">
     <h3>Follow-ups and replies <span className="status-pill status-evidence_only">{STAGE_LABELS[pipeline.stage]}</span></h3>

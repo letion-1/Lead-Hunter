@@ -29,7 +29,7 @@ export const usePostgres = () => Boolean(process.env.DATABASE_URL);
 // Tables that live in each workspace's schema (keep in step with db/schema.sql).
 export const WORKSPACE_TABLES = [
   "schema_meta", "prospects", "reviews", "review_events", "research_results", "proposals", "approval_events", "opportunities",
-  "prospect_scores", "legacy_imports", "do_not_contact", "send_log", "follow_ups", "replies", "social_posts", "social_events",
+  "prospect_scores", "legacy_imports", "do_not_contact", "send_log", "follow_ups", "replies", "deals", "social_posts", "social_events",
   "workspace_settings", "workspace_files",
 ];
 export const CONTROL_TABLES = ["workspaces", "users", "memberships", "sessions", "invites", "audit_log", "login_attempts", "jobs"];

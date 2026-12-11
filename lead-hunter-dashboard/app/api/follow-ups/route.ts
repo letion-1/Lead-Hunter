@@ -7,7 +7,8 @@ import {
   approveFollowUp, createFollowUp, followUpDays, followUpHash, followUpSendBlocker, followUps, pipeline, revokeFollowUp,
   saveFollowUp, sendFollowUp, type Step,
 } from "../../follow-up-store";
-import { checkReplies, logReply, OUTCOMES, REPLY_KINDS, setOutcome, type ReplyKind, type ReplyOutcome } from "../../reply-store";
+import { sweepInbox } from "../../inbox-sweep";
+import { logReply, OUTCOMES, REPLY_KINDS, setOutcome, type ReplyKind, type ReplyOutcome } from "../../reply-store";
 
 const LEAD_ID = /^(?:[0-9]{1,5}|imp-[a-f0-9]{24})$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -46,9 +47,9 @@ export async function POST(request: Request) {
   if (!body) return Response.json({ error: "Invalid JSON" }, { status: 400 });
   try {
     if (body.action === "check_replies") {
-      const result = await checkReplies();
-      return Response.json({ checked: result.checked, found: result.found.length,
-        opt_outs: result.found.filter(r => r.kind === "opt_out").length, bounces: result.found.filter(r => r.kind === "bounce").length });
+      const result = await sweepInbox();
+      if (result.error && !result.checked) return Response.json({ error: result.error }, { status: 409 });
+      return Response.json(result);
     }
     if (body.action === "set_outcome") {
       if (typeof body.id !== "number" || !OUTCOMES.includes(body.outcome as ReplyOutcome)) return Response.json({ error: "Invalid request" }, { status: 400 });
@@ -85,8 +86,8 @@ export async function POST(request: Request) {
           return Response.json({ error: "Confirm the exact text you are sending." }, { status: 400 });
         }
         const sent = await sendFollowUp(lead, step, body.content_hash);
-        if ("error" in sent) return Response.json({ error: sent.error, ...detail(lead) }, { status: sent.code });
-        return Response.json({ entry: sent.entry, ...detail(lead) });
+        if ("error" in sent) return Response.json({ error: sent.error, ...(await detail(lead)) }, { status: sent.code });
+        return Response.json({ entry: sent.entry, ...(await detail(lead)) });
       }
       default: return Response.json({ error: "Unknown action" }, { status: 400 });
     }

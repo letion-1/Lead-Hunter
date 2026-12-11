@@ -7,7 +7,7 @@ import {
   composeOutreach, currentEvidenceKeys, defaultLanguage, draftingEvidence, isServiceId, type Draft,
   type Evidence, type ServiceId,
 } from "./lib/outreach";
-import { focusService, ownPitch, servicePage } from "./lib/business-profile";
+import { emailLink, focusService, ownPitch, signatureWebsite } from "./lib/business-profile";
 import { setting } from "./lib/settings";
 
 export type { Lead } from "./lib/db";
@@ -139,14 +139,13 @@ export async function prepareDraft(leadNumber: string, service?: ServiceId, lang
   if (!evidence) {
     return { code: 409, error: service
       ? "No verified evidence supports this service yet. Pick another service or research the prospect again."
-      : "Research this prospect first: a draft needs verified evidence from its website, listing or X post." };
+      : "Research this prospect first: Lead Hunter needs something specific from their website, listing or X post to open the email with." };
   }
   const lang = language || defaultLanguage(lead);
   const offer = evidence.signal === "no_website" ? "" : await ownPitch(evidence.service, lang);
-  // Without a website the pitch is a website, so link the web development page.
-  const page = await servicePage(evidence.signal === "no_website" ? "web_development" : evidence.service);
+  // Every email links the same examples page (the lead service's) and signs off with the homepage.
   return { code: 200, lead, service: evidence.service, language: lang,
-    draft: composeOutreach(lead, evidence, lang, senderName(), offer, page) };
+    draft: composeOutreach(lead, evidence, lang, senderName(), offer, await emailLink(), await signatureWebsite()) };
 }
 
 /** Save a new draft. `replace` overwrites an unapproved draft (for example after choosing another service). */

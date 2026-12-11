@@ -86,6 +86,22 @@ export async function ownPitch(service: string, language: "de" | "en"): Promise<
   return entry ? (language === "de" ? entry.pitch_de : entry.pitch_en) : "";
 }
 
+/**
+ * The one link every email carries: the page of the service you lead with (My business),
+ * whatever service the email pitches. "" when no lead service or no page is set.
+ */
+export async function emailLink(): Promise<string> {
+  const profile = await readProfile();
+  const focus = profile.services.find(s => s.id === profile.focus_service);
+  return focus?.offered ? focus.page_url : "";
+}
+
+/** The business's homepage for the email signature, or "". */
+export async function signatureWebsite(): Promise<string> {
+  const site = pageUrl((await readProfile()).website);
+  return site ? site.replace(/\/$/, "/") : "";
+}
+
 /** The page about this service on the business's website, if one was given and the service is offered. */
 export async function servicePage(service: string): Promise<string> {
   const entry = (await readProfile()).services.find(s => s.id === service);

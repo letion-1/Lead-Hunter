@@ -220,14 +220,24 @@ describe("automatic drafts, threading and the pipeline", () => {
     assert.equal(deals.derivedStage([], true), "lost");
   });
 
-  test("the service page from My business is linked in the first email and the follow-up", async () => {
-    await profile.saveProfile({ services: [{ id: "ai_automation", offered: true, pitch_de: "", pitch_en: "", page_url: "intriguestudios.de/automation" }] });
-    assert.equal((await profile.readProfile()).services.find(s => s.id === "ai_automation")!.page_url, "https://intriguestudios.de/automation");
+  test("every email links only the lead service's page, and the homepage closes the signature", async () => {
+    await profile.saveProfile({ website: "intriguestudios.de", focus_service: "ai_video_marketing", services: [
+      { id: "ai_video_marketing", offered: true, pitch_de: "", pitch_en: "", page_url: "intriguestudios.de/ai" },
+      { id: "ai_automation", offered: true, pitch_de: "", pitch_en: "", page_url: "https://intriguestudios.de/Bahari-OS.html" }] });
     assert.equal(profile.pageUrl("javascript:alert(1)"), "");
     await emailed(4);
-    assert.match((await store.readDraft(LEAD))!.body, /Beispiele unserer Arbeit sehen Sie hier: https:\/\/intriguestudios.de\/automation/);
+    const first = (await store.readDraft(LEAD))!.body;
+    // The draft pitches automation, but links the AI films page only.
+    assert.match(first, /Beispiele unserer Arbeit sehen Sie hier: https:\/\/intriguestudios.de\/ai\n/);
+    assert.doesNotMatch(first, /Bahari/);
+    assert.match(first, /INTRIGUE Studios\nhttps:\/\/intriguestudios.de\/\n/);
     await follow.createFollowUp(LEAD, 1);
-    assert.match((await follow.readFollowUp(LEAD, 1))!.body, /https:\/\/intriguestudios.de\/automation/);
-    await profile.saveProfile({ services: [{ id: "ai_automation", offered: true, pitch_de: "", pitch_en: "", page_url: "" }] });
+    const next = (await follow.readFollowUp(LEAD, 1))!.body;
+    assert.match(next, /https:\/\/intriguestudios.de\/ai\n/);
+    assert.match(next, /INTRIGUE Studios\nhttps:\/\/intriguestudios.de\/\n/);
+    assert.doesNotMatch(next, /Bahari/);
+    await profile.saveProfile({ website: "", focus_service: "", services: [
+      { id: "ai_video_marketing", offered: true, pitch_de: "", pitch_en: "", page_url: "" },
+      { id: "ai_automation", offered: true, pitch_de: "", pitch_en: "", page_url: "" }] });
   });
 });

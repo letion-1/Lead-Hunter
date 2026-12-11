@@ -323,7 +323,7 @@ export default function ProposalPage() {
             </div>}
             <p className="muted">{selected.email ? `Email on file: ${selected.email}` : "No email address on file yet"}</p>
             {!selected.eligible && !selected.draft && <div className="proposal-warning">
-              A draft needs verified evidence. <a href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Research this prospect</a> first.
+              Lead Hunter hasn&apos;t read this business&apos;s website yet, so it has nothing specific to open the email with. <a href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Research this prospect</a> first (it takes about a minute).
             </div>}
             {(selected.draft || selected.evidence) && <details className="proposal-source" open>
               <summary>{selected.draft ? "Evidence this draft opens with" : "Best evidence for a first email"}</summary>
@@ -340,7 +340,7 @@ export default function ProposalPage() {
                 <select value={service} onChange={e => setService(e.target.value as OfferId)} disabled={busy || selected.draft?.status === "APPROVED"}>
                   {legacyLabels[service] && <option value={service}>{legacyLabels[service]}</option>}
                   {options.map(opt => <option key={opt.id} value={opt.id} disabled={!selected.services.includes(opt.id)}>
-                    {opt.label}{selected.services[0] === opt.id ? " (best match)" : selected.services.includes(opt.id) ? "" : " (no evidence yet)"}
+                    {opt.label}{selected.services[0] === opt.id ? " (best match)" : selected.services.includes(opt.id) ? "" : selected.services.length ? " (nothing on their site points to this)" : " (research the prospect first)"}
                   </option>)}
                 </select>
               </label>

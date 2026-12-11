@@ -30,3 +30,16 @@ export function domainKey(value: string): string {
     return "";
   }
 }
+
+// Legal forms and filler words that do not tell two businesses apart
+// ("Autohaus Müller GmbH & Co. KG" and "Autohaus Müller" are the same business).
+const LEGAL_WORDS = new Set([
+  "gmbh", "mbh", "ug", "haftungsbeschrankt", "ag", "kg", "ohg", "gbr", "ek", "e", "k", "eg", "ev", "v",
+  "co", "und", "and", "ltd", "llc", "inc", "sa", "sarl", "bv", "nv", "srl", "the", "inh", "inhaber",
+]);
+
+/** A business name for comparison: lower case, no accents, without legal forms such as GmbH or & Co. KG. */
+export function companyKey(value: string): string {
+  const words = normalizeName(value).split(" ").filter(word => word && !LEGAL_WORDS.has(word));
+  return words.join(" ");
+}

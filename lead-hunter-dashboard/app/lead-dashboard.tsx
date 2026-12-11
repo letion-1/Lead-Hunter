@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import LeadReviewControls from "./lead-review-controls";
 import WorkspaceSidebar from "./components/workspace-sidebar";
 import { statusLabel, statusTone } from "./components/status-labels";
@@ -23,10 +23,37 @@ export type Lead = {
   human_decision: string;
   contact_permission: string;
   reviewer_notes?: string;
+  category?: string;
+  address?: string;
+  discovery_job_id?: string;
+  created_at?: string;
+  contacted_at?: string;
+  deal_stage?: string;
 };
 
 type Props = { leads: Lead[]; error: string };
-type SortKey = "company" | "review" | "decision";
+type SortKey = "found" | "company" | "review" | "decision";
+type Show = "ACTIVE" | "NEW" | "CONTACTED" | "REJECTED" | "EVERYTHING";
+const LAST_VISIT = "lh_prospects_last_visit";
+const VISIT_SINCE = "lh_prospects_new_since";
+
+let cachedSince = "";
+const noSubscribe = () => () => {};
+/** The previous visit to Prospects (a day ago on the first visit). Read once per page load; records this visit. */
+function readNewSince(): string {
+  if (cachedSince) return cachedSince;
+  const dayAgo = new Date(Date.now() - 24 * 3600_000).toISOString();
+  try {
+    let since = sessionStorage.getItem(VISIT_SINCE);
+    if (!since) {
+      since = localStorage.getItem(LAST_VISIT) || dayAgo;
+      sessionStorage.setItem(VISIT_SINCE, since);
+    }
+    localStorage.setItem(LAST_VISIT, new Date().toISOString());
+    cachedSince = since;
+  } catch { cachedSince = dayAgo; }
+  return cachedSince;
+}
 // INTRIGUE_DISCOVERY_EMAIL_V1
 type Contact = { lead_number: string; company: string; email: string; source_url: string; contact_type: string; status: string; checked_at: string; notes: string };
 
@@ -59,8 +86,57 @@ function siteIdentity(value: string | undefined): string | null {
   return `${host}${path}`;
 }
 
+const COUNTRIES = /^(germany|deutschland|austria|österreich|switzerland|schweiz|netherlands|nederland|belgium|belgien|france|united kingdom|uk|usa|united states)$/i;
+
+// "Königsallee 1, 40212 Düsseldorf, Germany" -> "Düsseldorf".
+export function cityOf(address: string | undefined): string {
+  const text = (address || "").trim();
+  if (!text) return "";
+  const postal = text.match(/\b\d{4,5}\s+([^,\d]+?)\s*(?:,|$)/u);
+  if (postal) return postal[1].trim();
+  const parts = text.split(",").map(part => part.trim()).filter(part => part && !COUNTRIES.test(part));
+  const last = parts.length >= 2 ? parts[parts.length - 1].replace(/^\d+\s*/, "") : "";
+  return /\d/.test(last) ? "" : last;
+}
+
+/** Contacted (a real email went out, or it is on the sales pipeline). */
+function isContacted(lead: Lead): boolean {
+  return Boolean(lead.contacted_at || lead.deal_stage);
+}
+
+const dayLabel = (iso: string) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+};
+
+function mostCommon(values: string[]): string {
+  const counts = new Map<string, number>();
+  for (const value of values) if (value) counts.set(value, (counts.get(value) || 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+}
+
+type Batch = { id: string; label: string; count: number; foundAt: string };
+
+/** One entry per search that added leads: "11 Dec · Car dealer · Düsseldorf (18)". */
+function searchBatches(leads: Lead[]): Batch[] {
+  const groups = new Map<string, Lead[]>();
+  for (const lead of leads) {
+    const id = lead.discovery_job_id || "earlier";
+    groups.set(id, [...(groups.get(id) || []), lead]);
+  }
+  return [...groups.entries()].map(([id, rows]) => {
+    const foundAt = rows.map(row => row.created_at || "").sort()[0] || "";
+    const what = [mostCommon(rows.map(row => row.category || "")), mostCommon(rows.map(row => cityOf(row.address)))].filter(Boolean).join(" · ");
+    const label = id === "earlier" ? "Original list" : `${dayLabel(foundAt)}${what ? ` · ${what}` : ""}`;
+    return { id, label, count: rows.length, foundAt };
+  }).sort((a, b) => (a.id === "earlier" ? 1 : 0) - (b.id === "earlier" ? 1 : 0) || b.foundAt.localeCompare(a.foundAt));
+}
+
 function deriveNextStep(lead: Lead): { label: string; href: string } {
   const id = encodeURIComponent(lead.lead_number);
+  if (lead.deal_stage === "won") return { label: "Won", href: "/replies" };
+  if (lead.deal_stage === "lost") return { label: "Lost", href: "/replies" };
+  if (isContacted(lead)) return { label: "In pipeline", href: "/replies" };
   if (lead.human_decision === "REJECTED") return { label: "Rejected", href: `/research?lead=${id}` };
   if (lead.review_status === "MANUAL_REVIEW") return { label: "Review assessment", href: `/research?lead=${id}` };
   if (lead.review_status === "VERIFY_EVIDENCE") return { label: "Verify source", href: `/research?lead=${id}` };
@@ -70,8 +146,14 @@ function deriveNextStep(lead: Lead): { label: string; href: string } {
 export default function Dashboard({ leads, error }: Props) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("ALL");
-  const [sort, setSort] = useState<SortKey>("company");
-  const [descending, setDescending] = useState(false);
+  const [sort, setSort] = useState<SortKey>("found");
+  const [descending, setDescending] = useState(true);
+  const [show, setShow] = useState<Show>("ACTIVE");
+  const [batch, setBatch] = useState("ALL");
+  const [city, setCity] = useState("ALL");
+  const [industry, setIndustry] = useState("ALL");
+  // Leads found after this moment count as new: the previous visit, kept for this whole browser session.
+  const newSince = useSyncExternalStore(noSubscribe, readNewSince, () => "");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<"research" | "review" | "contacts">("research");
   const [contactRows, setContactRows] = useState<Contact[]>([]);
@@ -109,6 +191,12 @@ export default function Dashboard({ leads, error }: Props) {
     finally { setContactLoading(false); }
   }
 
+  const isNew = (lead: Lead) => Boolean(newSince && lead.created_at && lead.created_at > newSince);
+
+  const batches = useMemo(() => searchBatches(leads), [leads]);
+  const cities = useMemo(() => [...new Set(leads.map(lead => cityOf(lead.address)).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [leads]);
+  const industries = useMemo(() => [...new Set(leads.map(lead => (lead.category || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [leads]);
+
   const deepLinkLoaded = useRef(false);
 
   useEffect(() => {
@@ -143,6 +231,9 @@ export default function Dashboard({ leads, error }: Props) {
 
   const counts = useMemo(() => ({
     total: leads.length,
+    fresh: leads.filter(l => isNew(l) && l.human_decision !== "REJECTED" && !isContacted(l)).length,
+    contacted: leads.filter(isContacted).length,
+    rejected: leads.filter(l => l.human_decision === "REJECTED").length,
     review: leads.filter(l => l.review_status === "MANUAL_REVIEW").length,
     verify: leads.filter(l => l.review_status === "VERIFY_EVIDENCE").length,
     research: leads.filter(l => l.review_status === "MORE_RESEARCH_NEEDED").length,
@@ -151,7 +242,14 @@ export default function Dashboard({ leads, error }: Props) {
       const list = emailsByLead.get(l.lead_number) || [];
       return list.length > 0 && !list.some(isVerifiedEmail);
     }).length,
-  }), [leads, emailsByLead]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [leads, emailsByLead, newSince]);
+
+  // Worked leads (contacted or rejected) stay out of the way unless asked for.
+  const shown = (lead: Lead) => show === "EVERYTHING" ? true
+    : show === "CONTACTED" ? isContacted(lead)
+    : show === "REJECTED" ? lead.human_decision === "REJECTED"
+    : lead.human_decision !== "REJECTED" && !isContacted(lead) && (show !== "NEW" || isNew(lead));
 
   const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase();
@@ -160,16 +258,27 @@ export default function Dashboard({ leads, error }: Props) {
       const termMatch = searchable.some(value => (value || "").toLocaleLowerCase().includes(term));
       const filterMatch = filter === "ALL" ||
         (filter === "SHORTLIST" ? lead.human_decision === "SHORTLIST" : lead.review_status === filter);
-      return termMatch && filterMatch;
+      const placeMatch = (batch === "ALL" || (lead.discovery_job_id || "earlier") === batch)
+        && (city === "ALL" || cityOf(lead.address) === city)
+        && (industry === "ALL" || (lead.category || "").trim() === industry);
+      return termMatch && filterMatch && placeMatch && shown(lead);
     });
     rows.sort((a, b) => {
+      if (sort === "found") {
+        const cmp = (a.created_at || "").localeCompare(b.created_at || "");
+        return (descending ? -cmp : cmp) || a.company.localeCompare(b.company, undefined, { sensitivity: "base" });
+      }
       const left = sort === "company" ? a.company : sort === "review" ? statusLabel(a.review_status) : statusLabel(a.human_decision || "PENDING");
       const right = sort === "company" ? b.company : sort === "review" ? statusLabel(b.review_status) : statusLabel(b.human_decision || "PENDING");
       const cmp = left.localeCompare(right, undefined, { sensitivity: "base" });
       return descending ? -cmp : cmp;
     });
     return rows;
-  }, [leads, search, filter, sort, descending, emailsByLead]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leads, search, filter, sort, descending, emailsByLead, show, batch, city, industry, newSince]);
+  const hiddenCount = show === "ACTIVE" ? counts.contacted + counts.rejected - leads.filter(l => isContacted(l) && l.human_decision === "REJECTED").length : 0;
+  const narrowed = batch !== "ALL" || city !== "ALL" || industry !== "ALL" || filter !== "ALL" || search.trim() !== "" || show !== "ACTIVE";
+  function clearFilters() { setBatch("ALL"); setCity("ALL"); setIndustry("ALL"); setFilter("ALL"); setSearch(""); setShow("ACTIVE"); }
 
   const emailRows = useMemo(() => filtered.flatMap(lead => {
     const list = (emailsByLead.get(lead.lead_number) || []).filter(row => includeUnchecked || isVerifiedEmail(row));
@@ -195,7 +304,7 @@ export default function Dashboard({ leads, error }: Props) {
 
   function changeSort(key: SortKey) {
     if (sort === key) setDescending(value => !value);
-    else { setSort(key); setDescending(false); }
+    else { setSort(key); setDescending(key === "found"); }
   }
   function selectLead(id: string) { setSelectedId(id); setTab("research"); }
 
@@ -209,6 +318,9 @@ export default function Dashboard({ leads, error }: Props) {
       {error && <div className="error" role="alert">Prospect data could not be loaded completely: {error}</div>}
       <section className="compact-metrics" aria-label="Prospect status totals">
         <div><strong>{counts.total}</strong><span>All prospects</span></div>
+        <button type="button" className={`metric-button${show === "NEW" ? " active" : ""}`} onClick={() => { setShow(show === "NEW" ? "ACTIVE" : "NEW"); chooseView("directory"); }} aria-pressed={show === "NEW"}>
+          <strong>{counts.fresh}</strong><span>New since last visit {show === "NEW" ? "· showing" : "→"}</span>
+        </button>
         <div><strong>{counts.review}</strong><span>Assessments to review</span></div>
         <div><strong>{counts.verify}</strong><span>Quotes to verify</span></div>
         <div><strong>{counts.research}</strong><span>More research</span></div>
@@ -224,11 +336,30 @@ export default function Dashboard({ leads, error }: Props) {
               <button type="button" role="tab" aria-selected={view === "verified"} className={view === "verified" ? "active" : ""} onClick={() => chooseView("verified")}>Verified emails <span className="view-switch-count">{counts.verifiedEmails}</span></button>
             </div>
             {view === "directory"
-              ? <p>{filtered.length} of {leads.length} companies · Click a company to open its profile</p>
+              ? <p>{filtered.length} of {leads.length} companies{hiddenCount > 0 ? <> · {hiddenCount} contacted or rejected are hidden · <button type="button" className="link-button" onClick={() => setShow("EVERYTHING")}>Show them</button></> : ""}{narrowed ? <> · <button type="button" className="link-button" onClick={clearFilters}>Clear filters</button></> : ""}</p>
               : <p>{emailRows.length} {emailRows.length === 1 ? "company" : "companies"} {includeUnchecked ? "with a found email, verified or still to check" : "with an email found on their own website, matching their web address"} · Mailbox delivery is not tested</p>}
           </div>
           <div className="table-panel-actions">
             <input aria-label="Search prospects" placeholder="Search company, website or opportunity" value={search} onChange={e => setSearch(e.target.value)} />
+            <select aria-label="Which prospects to show" value={show} onChange={e => setShow(e.target.value as Show)}>
+              <option value="ACTIVE">To work on</option>
+              <option value="NEW">New since last visit ({counts.fresh})</option>
+              <option value="CONTACTED">Already contacted ({counts.contacted})</option>
+              <option value="REJECTED">Rejected ({counts.rejected})</option>
+              <option value="EVERYTHING">Everything ({counts.total})</option>
+            </select>
+            <select aria-label="Found by which search" value={batch} onChange={e => setBatch(e.target.value)}>
+              <option value="ALL">Every search</option>
+              {batches.map(item => <option key={item.id} value={item.id}>{item.label} ({item.count})</option>)}
+            </select>
+            {cities.length > 1 && <select aria-label="City" value={city} onChange={e => setCity(e.target.value)}>
+              <option value="ALL">Every city</option>
+              {cities.map(name => <option key={name} value={name}>{name}</option>)}
+            </select>}
+            {industries.length > 1 && <select aria-label="Industry" value={industry} onChange={e => setIndustry(e.target.value)}>
+              <option value="ALL">Every industry</option>
+              {industries.map(name => <option key={name} value={name}>{name}</option>)}
+            </select>}
             <select aria-label="Filter prospects" value={filter} onChange={e => setFilter(e.target.value)}>
               <option value="ALL">All research stages</option>
               <option value="MANUAL_REVIEW">Review assessment</option>
@@ -271,7 +402,7 @@ export default function Dashboard({ leads, error }: Props) {
         </div> : <div className="prospect-table-scroll">
           <table className="prospect-table">
             <thead><tr>
-              <th><button type="button" onClick={() => changeSort("company")}>Company {sort === "company" ? (descending ? "↓" : "↑") : "↕"}</button></th>
+              <th><button type="button" onClick={() => changeSort("company")}>Company {sort === "company" ? (descending ? "↓" : "↑") : "↕"}</button> <button type="button" onClick={() => changeSort("found")} title="Sort by when the business was found">· Found {sort === "found" ? (descending ? "newest first" : "oldest first") : "↕"}</button></th>
               <th>Website</th>
               <th>Published emails</th>
               <th><button type="button" onClick={() => changeSort("review")}>Research {sort === "review" ? (descending ? "↓" : "↑") : "↕"}</button></th>
@@ -282,7 +413,8 @@ export default function Dashboard({ leads, error }: Props) {
               const next = deriveNextStep(lead);
               const website = safeUrl(lead.website);
               return <tr key={lead.lead_number} className={selectedId === lead.lead_number ? "table-selected" : ""}>
-                <td><button type="button" className="table-company" onClick={() => selectLead(lead.lead_number)}>{lead.company}</button>{lead.phone && <span className="table-subline">{lead.phone}</span>}</td>
+                <td><button type="button" className="table-company" onClick={() => selectLead(lead.lead_number)}>{lead.company}</button>{isNew(lead) && <span className="new-badge">New</span>}
+                  <span className="table-subline">{[lead.category, cityOf(lead.address), lead.created_at ? `found ${dayLabel(lead.created_at)}` : ""].filter(Boolean).join(" · ") || lead.phone}</span></td>
                 <td>{website ? <a className="table-site" href={website} target="_blank" rel="noopener noreferrer" title={lead.website}>{new URL(website).hostname.replace(/^www\./, "")} ↗</a> : <span className="muted">Not listed</span>}</td>
                 <td><button type="button" className="table-company" onClick={() => { selectLead(lead.lead_number); setTab("contacts"); }}>{(emailsByLead.get(lead.lead_number) || []).length ? `${(emailsByLead.get(lead.lead_number) || []).length} found` : "Find email"}</button>{verifiedCount(lead.lead_number) > 0 && <span className="table-subline email-verified-note">✓ {verifiedCount(lead.lead_number)} verified</span>}</td>
                 <td><span className={`status-pill status-${statusTone(lead.review_status)}`}>
@@ -292,7 +424,7 @@ export default function Dashboard({ leads, error }: Props) {
               </tr>;
             })}</tbody>
           </table>
-          {filtered.length === 0 && <div className="empty">No matching businesses. Clear the search or choose another filter.</div>}
+          {filtered.length === 0 && <div className="empty">{show === "NEW" && !narrowed ? "Nothing new since your last visit. Ask Lead Hunter or Discover businesses to find more." : "No matching businesses. Clear the search or choose another filter."}</div>}
         </div>}
       </section>
       <p className="page-safety-line">Internal research only · Shortlisting is not authorization to contact a business.</p>

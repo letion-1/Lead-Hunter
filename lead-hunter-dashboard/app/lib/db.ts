@@ -117,10 +117,16 @@ function plain<T>(row: unknown): T {
 
 // ---------------------------------------------------------------- prospects
 
+// contacted_at: when the first real (live) email went out; deal_stage: a stage set by hand on
+// Replies & pipeline. The Prospects page uses both to keep worked leads out of the way.
 const PROSPECT_VIEW = `
   SELECT p.*, COALESCE(r.decision, 'PENDING') AS human_decision,
-         COALESCE(r.notes, '') AS reviewer_notes, COALESCE(r.updated_at, '') AS reviewed_at
-  FROM prospects p LEFT JOIN reviews r ON r.lead_number = p.lead_number`;
+         COALESCE(r.notes, '') AS reviewer_notes, COALESCE(r.updated_at, '') AS reviewed_at,
+         COALESCE((SELECT MIN(s.created_at) FROM send_log s WHERE s.lead_number = p.lead_number
+                   AND s.status = 'sent' AND s.mode = 'live'), '') AS contacted_at,
+         COALESCE(d.stage, '') AS deal_stage
+  FROM prospects p LEFT JOIN reviews r ON r.lead_number = p.lead_number
+  LEFT JOIN deals d ON d.lead_number = p.lead_number`;
 
 function asLead(row: unknown): Lead {
   const lead: Lead = {};

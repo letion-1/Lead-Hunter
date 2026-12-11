@@ -5,9 +5,12 @@
 // scraper, if you use them), with the same DATABASE_URL and SUPABASE_* keys as Vercel:
 //   cd lead-hunter-dashboard && npm run worker
 // Stop it with Ctrl+C; a job it was running is marked failed after an hour.
+// Every 30 minutes it also checks each workspace's Outlook inbox for replies and writes
+// drafts for follow-ups that are due (see app/inbox-sweep.ts).
 // It never sends emails or publishes posts: those stay a person's click in the dashboard.
 import { hostname } from "node:os";
-import { workspaceById, tenantFor } from "../app/lib/control";
+import { listWorkspaces, workspaceById, tenantFor } from "../app/lib/control";
+import { sweepInbox } from "../app/inbox-sweep";
 import { claimJob, finishJob, requeueStale, runHandler, type JobKind } from "../app/lib/jobs";
 import { loadSettings } from "../app/lib/settings";
 import { usePostgres } from "../app/lib/sql";
@@ -27,12 +30,30 @@ process.on("SIGTERM", () => { stopping = true; });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 console.log(`Lead Hunter worker ${name} is waiting for jobs.`);
 let lastCleanup = 0;
+let lastSweep = 0;
+
+/** Replies and due follow-up drafts for every workspace. Never sends anything. */
+async function sweepAll(): Promise<void> {
+  for (const workspace of await listWorkspaces()) {
+    try {
+      const tenant = tenantFor(workspace, { id: 0, email: "worker", name: "Worker" }, "owner");
+      const result = await runAs(tenant, async () => { await loadSettings(); return sweepInbox(); });
+      if (result.found || result.drafted) console.log(`Inbox ${workspace.slug}: ${result.found} new replies, ${result.drafted} follow-up drafts.`);
+    } catch (error) {
+      console.error(`Inbox check for ${workspace.slug} failed:`, error instanceof Error ? error.message : error);
+    }
+  }
+}
 
 while (!stopping) {
   if (Date.now() - lastCleanup > 10 * 60_000) {
     const stale = await requeueStale().catch(() => 0);
     if (stale) console.log(`Marked ${stale} stuck job(s) as failed.`);
     lastCleanup = Date.now();
+  }
+  if (!once && Date.now() - lastSweep > 30 * 60_000) {
+    lastSweep = Date.now();
+    await sweepAll().catch(error => console.error("Inbox check failed:", error instanceof Error ? error.message : error));
   }
   const job = await claimJob(name).catch(error => { console.error("Could not read the queue:", error instanceof Error ? error.message : error); return null; });
   if (!job) {

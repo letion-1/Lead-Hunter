@@ -105,7 +105,9 @@ Every attempt, including test sends and refused ones, is written to the send log
 
 After a first email, the Outreach page shows each prospect's stage: waiting, follow-up due, replied, opted out or bounced.
 
-- **Follow-ups:** at most two, due 4 and 9 days after the first email (`FOLLOW_UP_DAYS`). **Write follow-up** drafts a short note in the same language. The first repeats the question from the first email; the second is a polite last note. Both keep the opt-out line. Each one is approved and sent with a click, like a first email, to the same address, and counts toward the daily limit.
+- **Follow-ups:** at most two, due 3 and 7 days after the first email (`FOLLOW_UP_DAYS`). When one comes due, Lead Hunter writes the draft by itself (on the **Replies & pipeline** page, and every 30 minutes on the PC worker) in the same language. The first repeats the question from the first email and links the service's page; the second is a polite last note. Both keep the opt-out line. Each one is still approved and sent with a click, and goes as a reply in the first email's Outlook conversation (first email quoted below) when that email is found in Sent Items; otherwise as a new email with the same "Re:" subject. It counts toward the daily limit.
+- **Replies & pipeline** (`/replies`): every reply next to the email it answers, the follow-ups waiting for approval, and a pipeline per prospect: Contacted, Replied, Interested, Call booked, Won, Lost. The first three move on their own; any stage can be set by hand. From Interested on, follow-ups stop. Opt-outs and bounces go on the do-not-contact list at once.
+- **Service pages:** in Settings > My business, each service can have the link to its page on your website. First emails and follow-ups link to it.
 - **Replies:** **Check replies** reads your Outlook inbox since the first email and matches messages to prospects by address (or company domain, except free-mail providers). Opt-out replies and bounces put the address on the do-not-contact list at once. Out-of-office replies are recorded but don't stop follow-ups. Any other reply stops them; mark it Interested or Not interested. Replies that came in elsewhere can be logged by hand.
 - In test mode, test sends count as contacted, so you can try the whole flow without emailing anyone.
 
@@ -300,7 +302,7 @@ Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.
 | `OUTREACH_SEND_MODE` | Sending | `live` to send to prospects. Anything else is test mode |
 | `OUTREACH_TEST_RECIPIENT` | Sending | Optional. In test mode, emails go only to this address |
 | `OUTREACH_DAILY_LIMIT` | Sending | Optional. First emails per day in live mode. Defaults to 20 |
-| `FOLLOW_UP_DAYS` | Follow-ups | Optional. Days after the first email when follow-ups 1 and 2 are due. Defaults to `4,9` |
+| `FOLLOW_UP_DAYS` | Follow-ups | Optional. Days after the first email when follow-ups 1 and 2 are due. Defaults to `3,7` |
 | `MS_CLIENT_ID` | Outlook | Application (client) ID of your app registration |
 | `MS_CLIENT_SECRET` | Outlook | Client secret value of your app registration (browser sign-in, needed on a hosted dashboard) |
 | `MS_TENANT` | Outlook | Optional. Your tenant id or domain to allow only work accounts. Defaults to `common` |

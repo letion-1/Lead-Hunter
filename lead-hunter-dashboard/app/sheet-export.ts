@@ -42,5 +42,5 @@ export async function sheetTables(): Promise<Table[]> {
 
 const STAGES: Record<Stage, string> = {
   not_contacted: "", waiting: "Waiting", due: "Follow-up due", finished: "Follow-ups done",
-  replied: "Replied", opted_out: "Opted out", bounced: "Bounced",
+  replied: "Replied", opted_out: "Opted out", bounced: "Bounced", stopped: "In pipeline",
 };

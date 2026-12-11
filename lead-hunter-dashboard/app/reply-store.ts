@@ -76,7 +76,7 @@ async function insert(row: Omit<ReplyRow, "id" | "created_at">): Promise<ReplyRo
   const created_at = now();
   const result = await database().get<{ id: number }>(`INSERT INTO replies (lead_number, kind, outcome, from_email, subject, snippet, received_at, source, message_id, actor, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(message_id) DO NOTHING RETURNING id`,
-  [row.lead_number, row.kind, row.outcome, row.from_email, row.subject.slice(0, 300), row.snippet.slice(0, 1000),
+  [row.lead_number, row.kind, row.outcome, row.from_email, row.subject.slice(0, 300), row.snippet.slice(0, 4000),
     row.received_at, row.source, row.message_id, row.actor, created_at]);
   if (!result) return null;
   return { ...row, id: Number(result.id), created_at };

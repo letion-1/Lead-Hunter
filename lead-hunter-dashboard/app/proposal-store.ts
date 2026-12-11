@@ -7,7 +7,7 @@ import {
   composeOutreach, currentEvidenceKeys, defaultLanguage, draftingEvidence, isServiceId, type Draft,
   type Evidence, type ServiceId,
 } from "./lib/outreach";
-import { focusService, ownPitch } from "./lib/business-profile";
+import { focusService, ownPitch, servicePage } from "./lib/business-profile";
 import { setting } from "./lib/settings";
 
 export type { Lead } from "./lib/db";
@@ -143,7 +143,10 @@ export async function prepareDraft(leadNumber: string, service?: ServiceId, lang
   }
   const lang = language || defaultLanguage(lead);
   const offer = evidence.signal === "no_website" ? "" : await ownPitch(evidence.service, lang);
-  return { code: 200, lead, service: evidence.service, language: lang, draft: composeOutreach(lead, evidence, lang, senderName(), offer) };
+  // Without a website the pitch is a website, so link the web development page.
+  const page = await servicePage(evidence.signal === "no_website" ? "web_development" : evidence.service);
+  return { code: 200, lead, service: evidence.service, language: lang,
+    draft: composeOutreach(lead, evidence, lang, senderName(), offer, page) };
 }
 
 /** Save a new draft. `replace` overwrites an unapproved draft (for example after choosing another service). */

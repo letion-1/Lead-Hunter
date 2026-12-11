@@ -15,6 +15,8 @@ const send = await import("../app/send-store.ts");
 const follow = await import("../app/follow-up-store.ts");
 const reply = await import("../app/reply-store.ts");
 const dnc = await import("../app/lib/do-not-contact.ts");
+const deals = await import("../app/deal-store.ts");
+const profile = await import("../app/lib/business-profile.ts");
 
 const LEAD = "imp-" + "d".repeat(24);
 const QUOTE = "Senden Sie uns Schadensbilder und wir ermitteln die anfallenden Kosten.";
@@ -31,7 +33,7 @@ function writeToken(scope = "Mail.Send Mail.Read User.Read") {
 /** A prospect whose first email went out live `daysAgo` days ago. */
 async function emailed(daysAgo: number) {
   const conn = db.openSqlite();
-  conn.exec("DELETE FROM replies; DELETE FROM follow_ups; DELETE FROM send_log; DELETE FROM do_not_contact; DELETE FROM approval_events; DELETE FROM opportunities; DELETE FROM proposals; DELETE FROM research_results; DELETE FROM review_events; DELETE FROM reviews; DELETE FROM prospects;");
+  conn.exec("DELETE FROM deals; DELETE FROM replies; DELETE FROM follow_ups; DELETE FROM send_log; DELETE FROM do_not_contact; DELETE FROM approval_events; DELETE FROM opportunities; DELETE FROM proposals; DELETE FROM research_results; DELETE FROM review_events; DELETE FROM reviews; DELETE FROM prospects;");
   await db.insertImportedProspects([{ lead_number: LEAD, company: "Beispiel Karosserie GmbH", website: "https://karosserie-beispiel.de/" }]);
   conn.prepare("INSERT INTO research_results (lead_number, data, ai_status, updated_at) VALUES (?, ?, 'evidence_only', ?)")
     .run(LEAD, JSON.stringify({ evidence_status: "read", pages: [{ url: "https://karosserie-beispiel.de/s", excerpt: QUOTE }] }), db.now());
@@ -70,7 +72,11 @@ describe("follow-ups", () => {
     assert.equal((await follow.pipeline(LEAD)).stage, "due");
     assert.equal((await follow.followUpSendBlocker(LEAD, 1)), null);
     const calls: string[] = [];
-    const recorder = (async (_url: string, init: RequestInit) => { calls.push(String(init.body)); return new Response(null, { status: 202 }); }) as unknown as typeof fetch;
+    // No first email in Sent Items here, so the follow-up goes as a new email with the same subject.
+    const recorder = (async (_url: string, init: RequestInit) => {
+      if (!init.method || init.method === "GET") return new Response(JSON.stringify({ value: [] }));
+      calls.push(String(init.body)); return new Response(null, { status: 202 });
+    }) as unknown as typeof fetch;
     assert.equal((await follow.sendFollowUp(LEAD, 1, "0".repeat(64), recorder)).code, 409);
     assert.equal((await follow.sendFollowUp(LEAD, 1, follow.followUpHash(draft), recorder)).code, 200);
     const message = JSON.parse(calls[0]).message;
@@ -154,5 +160,74 @@ describe("reply tracking", () => {
     await reply.checkReplies(inbox);
     assert.equal((await dnc.blockedBy(TO))?.reason, "Replied to opt out");
     assert.equal((await follow.pipeline(LEAD)).stage, "opted_out");
+  });
+});
+
+describe("automatic drafts, threading and the pipeline", () => {
+  test("due follow-ups get a draft on their own, once, and nothing is approved or sent", async () => {
+    await emailed(2);
+    assert.equal(await follow.draftDueFollowUps(), 0);
+    db.openSqlite().prepare("UPDATE send_log SET created_at = ?").run(new Date(Date.now() - 4 * DAY).toISOString());
+    assert.equal(await follow.draftDueFollowUps(), 1);
+    assert.equal((await follow.readFollowUp(LEAD, 1))!.status, "DRAFT");
+    assert.equal(await follow.draftDueFollowUps(), 0);
+    assert.equal((await send.sendLog(LEAD)).length, 1);
+  });
+
+  test("the default is 3 and 7 days", () => {
+    assert.deepEqual(follow.followUpDays(), [3, 7]);
+  });
+
+  test("a follow-up is sent as a reply in the first email's conversation, with the first email quoted", async () => {
+    await emailed(4);
+    await follow.createFollowUp(LEAD, 1);
+    const draft = (await follow.readFollowUp(LEAD, 1))!;
+    await follow.approveFollowUp(LEAD, 1, follow.followUpHash(draft));
+    const first = (await store.readDraft(LEAD))!;
+    const calls: { url: string; method: string; body: string }[] = [];
+    const graph = (async (url: string, init: RequestInit = {}) => {
+      const method = init.method || "GET";
+      calls.push({ url: String(url), method, body: String(init.body || "") });
+      if (method === "GET") return new Response(JSON.stringify({ value: [{ id: "SENT1", subject: first.title, sentDateTime: "2026-12-01T10:00:00Z", conversationId: "C1" }] }));
+      if (String(url).endsWith("/createReply")) return new Response(JSON.stringify({ id: "DRAFT1" }), { status: 201 });
+      if (method === "PATCH") return new Response("{}", { status: 200 });
+      return new Response(null, { status: 202 });
+    }) as unknown as typeof fetch;
+    const sent = await follow.sendFollowUp(LEAD, 1, follow.followUpHash(draft), graph);
+    assert.equal(sent.code, 200);
+    assert.match(decodeURIComponent(calls[0].url), /sentitems\/messages\?\$search="to:info@karosserie-beispiel.de"/);
+    assert.match(calls[1].url, /\/me\/messages\/SENT1\/createReply$/);
+    const patch = JSON.parse(calls[2].body);
+    assert.equal(patch.subject, draft.title);
+    assert.ok(patch.body.content.startsWith(draft.body));
+    assert.match(patch.body.content, /schrieb ich:\n> Guten Tag,/);
+    assert.match(calls[3].url, /\/me\/messages\/DRAFT1\/send$/);
+    assert.equal(calls.length, 4);
+    assert.match((sent as { entry: { detail: string } }).entry.detail, /same conversation/);
+  });
+
+  test("setting a pipeline stage from Interested on stops follow-ups; Automatic brings them back", async () => {
+    await emailed(4);
+    assert.equal(deals.effectiveStage(await deals.readDeal(LEAD), [], false), "contacted");
+    await deals.setDeal(LEAD, "call_booked", "Thursday 10:00");
+    assert.equal((await follow.pipeline(LEAD)).stage, "stopped");
+    assert.match(String((await follow.createFollowUp(LEAD, 1) as { error: string }).error), /Call booked/);
+    assert.equal(await follow.draftDueFollowUps(), 0);
+    await deals.setDeal(LEAD, "");
+    assert.equal((await follow.pipeline(LEAD)).stage, "due");
+    assert.equal(deals.derivedStage([{ kind: "reply", outcome: "" }], false), "replied");
+    assert.equal(deals.derivedStage([{ kind: "reply", outcome: "interested" }], false), "interested");
+    assert.equal(deals.derivedStage([], true), "lost");
+  });
+
+  test("the service page from My business is linked in the first email and the follow-up", async () => {
+    await profile.saveProfile({ services: [{ id: "ai_automation", offered: true, pitch_de: "", pitch_en: "", page_url: "intriguestudios.de/automation" }] });
+    assert.equal((await profile.readProfile()).services.find(s => s.id === "ai_automation")!.page_url, "https://intriguestudios.de/automation");
+    assert.equal(profile.pageUrl("javascript:alert(1)"), "");
+    await emailed(4);
+    assert.match((await store.readDraft(LEAD))!.body, /Beispiele unserer Arbeit sehen Sie hier: https:\/\/intriguestudios.de\/automation/);
+    await follow.createFollowUp(LEAD, 1);
+    assert.match((await follow.readFollowUp(LEAD, 1))!.body, /https:\/\/intriguestudios.de\/automation/);
+    await profile.saveProfile({ services: [{ id: "ai_automation", offered: true, pitch_de: "", pitch_en: "", page_url: "" }] });
   });
 });

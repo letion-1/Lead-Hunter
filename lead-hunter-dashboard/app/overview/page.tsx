@@ -6,6 +6,7 @@ import WorkspaceSidebar from "../components/workspace-sidebar";
 import { useMode } from "../components/use-mode";
 import { statusLabel } from "../components/status-labels";
 import { Icon, type IconName } from "../components/icons";
+import AskBox from "../components/ask-box";
 
 const FLOW: { href: string; title: string; body: string; icon: IconName }[] = [
   { href: "/discovery", title: "Discover", body: "Find businesses by industry and place", icon: "compass" },
@@ -96,6 +97,7 @@ export default function OverviewPage() {
             : <><strong>{loading ? "Checking your pipeline…" : "Pipeline unavailable"}</strong><p>{loading ? "One moment." : "Press Refresh to try again."}</p></>}
         </div>
       </section>
+      <AskBox />
       {data?.errors.length ? <div className="error" role="alert">Some information could not be loaded: {data.errors.join(" · ")}. The other sections can still be used.</div> : null}
       <section className="metrics overview-metrics" aria-label="Pipeline statistics">
         <div className="metric"><span>Prospects</span><strong>{value(stats.total)}</strong><small>In your database</small></div>

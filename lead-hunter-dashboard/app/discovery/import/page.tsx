@@ -30,6 +30,7 @@ export default function DiscoveryImportPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [importedJob, setImportedJob] = useState("");
   // On by default: most people only want businesses they can email.
   const [emailOnly, setEmailOnly] = useState(true);
   const bestEmail = (row: Candidate) => usableEmails([row.email, row.emails].filter(Boolean).join("; "), row.website)[0] || "";
@@ -77,6 +78,7 @@ export default function DiscoveryImportPage() {
           ? " A research run is already going; start another from Top opportunities when it finishes."
           : " Run research from Top opportunities to rank them.";
       setMessage(`Imported ${result.imported} new leads.` + next);
+      setImportedJob(preview.job.id);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Import failed");
@@ -95,7 +97,7 @@ export default function DiscoveryImportPage() {
           <p className="subtitle">Review the latest discoveries, exclude duplicates and add only the businesses you choose.</p>
         </div><div className="mode-label">Manual import</div></header>
         {error && <div className="error" role="alert">{error}</div>}
-        {message && <p className="import-success" role="status">{message} <a href="/">Open Lead Intelligence</a></p>}
+        {message && <p className="import-success" role="status">{message} <a href={importedJob ? `/?job=${encodeURIComponent(importedJob)}` : "/"}>See the leads you imported →</a></p>}
         {!preview ? <section className="discovery-card">Loading the latest successful discovery export...</section> : <>
           <section className="metrics import-metrics">
             <div className="metric"><span>Export candidates</span><strong>{preview.candidates.length}</strong><small>Latest discovery search</small></div>

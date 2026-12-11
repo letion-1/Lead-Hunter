@@ -866,3 +866,11 @@ blockquote{margin:0;border-left:3px solid var(--accent);padding:14px 16px;backgr
 .pros-email-addr{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .pros-find-email{color:var(--text-2);font-weight:600}
 .import-email-only{display:flex;align-items:center;gap:8px;font-weight:600}
+.ask-run-actions{display:flex;gap:10px;flex-wrap:wrap}
+.ask-outdated{margin:12px 0;padding:12px 14px;border-radius:12px;background:var(--warning-soft);border:1px solid var(--warning-line);font-size:13.5px;line-height:1.5}
+.ask-outdated pre{margin:8px 0;padding:8px 10px;border-radius:8px;background:var(--glass-solid);font-size:12.5px;white-space:pre-wrap}
+.pros-batch{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 14px;padding:12px 16px;border-radius:14px;background:var(--accent-soft);border:1px solid var(--accent-line);font-size:14px}
+.pros-batch>span{flex:1;min-width:240px}
+.overview-grid.overview-grid-single{grid-template-columns:1fr}
+a.metric-link{text-decoration:none;color:inherit;transition:transform .12s,border-color .12s}
+a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}

@@ -9,7 +9,7 @@ type Search = { industry: string; city: string; country: string; why: string };
 type Plan = { question: string; summary: string; service: string; perSearch: number; searches: Search[]; source: "ai" | "starter"; emailOnly?: boolean };
 type SearchState = Search & { state: "waiting" | "searching" | "done" | "failed" | "skipped"; found: number; added: number; message: string };
 type Hunt = { id: string; status: "queued" | "running" | "completed" | "failed" | "stopped"; plan: Plan; searches: SearchState[];
-  step: string; added: number; known?: number; researched: number; startedAt: string; finishedAt: string; message: string };
+  step: string; added: number; known?: number; noEmail?: number; version?: number; researched: number; startedAt: string; finishedAt: string; message: string };
 type Status = { hunt: Hunt | null; active: boolean; aiConfigured: boolean; profileReady: boolean; worker: boolean; workerSeen: string };
 
 const EXAMPLES = [
@@ -19,6 +19,17 @@ const EXAMPLES = [
   "Find real estate agents in the USA who would need AI videos",
 ];
 const STATE_LABEL: Record<SearchState["state"], string> = { waiting: "Waiting", searching: "Searching…", done: "Done", failed: "Failed", skipped: "Skipped" };
+// Keep in step with HUNT_VERSION in app/lib/hunt.ts (that file is server-only).
+const CURRENT_HUNT = 2;
+
+/** Prospects showing only the businesses this search added. */
+export function batchHref(hunt: { startedAt: string; finishedAt: string; plan: { question: string } }): string {
+  // A little slack either side: the PC that adds the leads may have a clock a minute or two off.
+  const shift = (iso: string, minutes: number) => new Date(Date.parse(iso) + minutes * 60_000).toISOString();
+  const query = new URLSearchParams({ from: shift(hunt.startedAt, -2), ...(hunt.finishedAt ? { to: shift(hunt.finishedAt, 2) } : {}), title: hunt.plan.question.slice(0, 120) });
+  return `/?${query}`;
+}
+
 const headers = { "Content-Type": "application/json", "X-Intrigue-Local": "1" };
 
 async function post(body: unknown) {
@@ -114,7 +125,7 @@ export default function AskBox({ compact = false }: { compact?: boolean }) {
       <div className="ask-plan-foot">
         {plan.searches.length < 6 && <button type="button" className="button-secondary" onClick={add}>+ Add a search</button>}
         <label className="ask-per">Businesses per search<select value={plan.perSearch} onChange={e => setPlan({ ...plan, perSearch: Number(e.target.value) })}>
-          {[10, 20, 30].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+          {[10, 20, 30, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
         <label className="ask-per ask-email-only"><input type="checkbox" checked={plan.emailOnly !== false} onChange={e => setPlan({ ...plan, emailOnly: e.target.checked })} /> Only businesses with an email</label>
         <span className="ask-spacer" />
         <button type="button" className="button-secondary" onClick={() => setPlan(null)}>Cancel</button>
@@ -133,6 +144,12 @@ export default function AskBox({ compact = false }: { compact?: boolean }) {
       </div>
       {active && hunt.step && <p className="ask-step"><span className="ask-pulse" />{hunt.step}</p>}
       {active && hunt.status === "queued" && status?.worker && <p className="ask-hint">This runs on your PC. Make sure the Lead Hunter worker window is open there.</p>}
+      {status?.worker && hunt.status !== "queued" && (hunt.version || 0) < CURRENT_HUNT && <div className="ask-outdated" role="alert">
+        <strong>Your PC worker is out of date.</strong> It ran this search with older code, so it did not apply the newest settings
+        {hunt.plan.emailOnly !== false ? <> (such as &ldquo;Only businesses with an email&rdquo;)</> : null}. On your PC, close the worker window, open PowerShell and run:
+        <pre>{"cd C:\\Users\\HP\\Projects\\Lead-Hunter\ngit pull\ncd lead-hunter-dashboard\nnpm run worker"}</pre>
+        Then search again. In Prospects, the &ldquo;With email&rdquo; tab shows only the leads that have one.
+      </div>}
       <ul className="ask-searches">{hunt.searches.map((s, i) => <li key={i} className={`ask-s-${s.state}`}>
         <span className="ask-badge">{STATE_LABEL[s.state]}</span>
         <span><strong>{s.industry}</strong> in {s.city}</span>
@@ -140,8 +157,11 @@ export default function AskBox({ compact = false }: { compact?: boolean }) {
       </li>)}</ul>
       {hunt.message && <p className={hunt.status === "failed" ? "error" : "ask-result"}>{hunt.message}</p>}
       {(hunt.added > 0 || hunt.status === "completed") && <div className="ask-run-foot">
-        <span><strong>{hunt.added}</strong> new businesses added{hunt.known ? <> · <strong>{hunt.known}</strong> already known, skipped</> : null}</span>
-        <Link className="button-gold" href="/opportunities">See top opportunities <Icon name="arrow" size={15} /></Link>
+        <span><strong>{hunt.added}</strong> new businesses added{hunt.known ? <> · <strong>{hunt.known}</strong> already known, skipped</> : null}{hunt.noEmail ? <> · <strong>{hunt.noEmail}</strong> without an email, skipped</> : null}</span>
+        <span className="ask-run-actions">
+          <Link className="button-secondary" href="/opportunities">Top opportunities</Link>
+          {hunt.added > 0 && <Link className="button-gold" href={batchHref(hunt)}>See these {hunt.added} leads <Icon name="arrow" size={15} /></Link>}
+        </span>
       </div>}
     </div>}
   </section>;

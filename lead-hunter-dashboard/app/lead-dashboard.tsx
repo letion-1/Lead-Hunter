@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import LeadReviewControls from "./lead-review-controls";
 import WorkspaceSidebar from "./components/workspace-sidebar";
 import { statusLabel, statusTone } from "./components/status-labels";
@@ -23,10 +24,36 @@ export type Lead = {
   human_decision: string;
   contact_permission: string;
   reviewer_notes?: string;
+  category?: string;
+  address?: string;
+  discovery_job_id?: string;
+  created_at?: string;
+  contacted_at?: string;
+  deal_stage?: string;
 };
 
 type Props = { leads: Lead[]; error: string };
-type SortKey = "company" | "review" | "decision";
+type Show = "ACTIVE" | "NEW" | "CONTACTED" | "REJECTED" | "EVERYTHING";
+const LAST_VISIT = "lh_prospects_last_visit";
+const VISIT_SINCE = "lh_prospects_new_since";
+
+let cachedSince = "";
+const noSubscribe = () => () => {};
+/** The previous visit to Prospects (a day ago on the first visit). Read once per page load; records this visit. */
+function readNewSince(): string {
+  if (cachedSince) return cachedSince;
+  const dayAgo = new Date(Date.now() - 24 * 3600_000).toISOString();
+  try {
+    let since = sessionStorage.getItem(VISIT_SINCE);
+    if (!since) {
+      since = localStorage.getItem(LAST_VISIT) || dayAgo;
+      sessionStorage.setItem(VISIT_SINCE, since);
+    }
+    localStorage.setItem(LAST_VISIT, new Date().toISOString());
+    cachedSince = since;
+  } catch { cachedSince = dayAgo; }
+  return cachedSince;
+}
 // INTRIGUE_DISCOVERY_EMAIL_V1
 type Contact = { lead_number: string; company: string; email: string; source_url: string; contact_type: string; status: string; checked_at: string; notes: string };
 
@@ -59,8 +86,82 @@ function siteIdentity(value: string | undefined): string | null {
   return `${host}${path}`;
 }
 
+const COUNTRIES = /^(germany|deutschland|austria|österreich|switzerland|schweiz|netherlands|nederland|belgium|belgien|france|united kingdom|uk|usa|united states)$/i;
+
+// "Königsallee 1, 40212 Düsseldorf, Germany" -> "Düsseldorf".
+export function cityOf(address: string | undefined): string {
+  const text = (address || "").trim();
+  if (!text) return "";
+  const postal = text.match(/\b\d{4,5}\s+([^,\d]+?)\s*(?:,|$)/u);
+  if (postal) return postal[1].trim();
+  const parts = text.split(",").map(part => part.trim()).filter(part => part && !COUNTRIES.test(part));
+  const last = parts.length >= 2 ? parts[parts.length - 1].replace(/^\d+\s*/, "") : "";
+  return /\d/.test(last) ? "" : last;
+}
+
+/** Contacted (a real email went out, or it is on the sales pipeline). */
+function isContacted(lead: Lead): boolean {
+  return Boolean(lead.contacted_at || lead.deal_stage);
+}
+
+const dayLabel = (iso: string) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+};
+
+type Group = { key: string; title: string; when: string; fresh: number; leads: Lead[] };
+
+function dayTitle(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "Date unknown";
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const day = new Date(date); day.setHours(0, 0, 0, 0);
+  const diff = Math.round((today.getTime() - day.getTime()) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  return date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
+/** Leads (already newest first) in groups: by industry, biggest first, or by the day they were found. */
+function groupLeads(leads: Lead[], by: "industry" | "date"): Group[] {
+  const map = new Map<string, Group>();
+  for (const lead of leads) {
+    const industry = (lead.category || "").trim();
+    const key = by === "industry" ? industry.toLocaleLowerCase() || "~" : (lead.created_at || "").slice(0, 10) || "~";
+    const title = by === "industry" ? industry || "No industry listed" : lead.created_at ? dayTitle(lead.created_at) : "Date unknown";
+    const group = map.get(key) || { key, title, when: "", fresh: 0, leads: [] };
+    group.leads.push(lead);
+    map.set(key, group);
+  }
+  const groups = [...map.values()];
+  for (const group of groups) {
+    const dates = group.leads.map(lead => lead.created_at || "").filter(Boolean).sort();
+    if (by === "industry" && dates.length) {
+      const first = dayLabel(dates[0]), last = dayLabel(dates[dates.length - 1]);
+      group.when = first === last ? `found ${first}` : `found ${first} – ${last}`;
+    }
+    if (by === "date") group.when = [...new Set(group.leads.map(lead => lead.category).filter(Boolean))].slice(0, 3).join(", ");
+  }
+  if (by === "industry") groups.sort((a, b) => (a.key === "~" ? 1 : 0) - (b.key === "~" ? 1 : 0) || b.leads.length - a.leads.length || a.title.localeCompare(b.title));
+  else groups.sort((a, b) => (a.key === "~" ? 1 : 0) - (b.key === "~" ? 1 : 0) || b.key.localeCompare(a.key));
+  return groups;
+}
+
+/** One plain status per lead: the pipeline or the decision first, then the research stage. */
+function leadStatus(lead: Lead): { label: string; tone: string } {
+  if (lead.deal_stage === "won") return { label: "Won", tone: "success" };
+  if (lead.deal_stage === "lost") return { label: "Lost", tone: "danger" };
+  if (isContacted(lead)) return { label: "Contacted", tone: "success" };
+  if (lead.human_decision === "REJECTED") return { label: "Rejected", tone: "danger" };
+  if (lead.human_decision === "SHORTLIST") return { label: "Shortlisted", tone: "success" };
+  return { label: statusLabel(lead.review_status), tone: statusTone(lead.review_status) };
+}
+
 function deriveNextStep(lead: Lead): { label: string; href: string } {
   const id = encodeURIComponent(lead.lead_number);
+  if (lead.deal_stage === "won") return { label: "Won", href: "/replies" };
+  if (lead.deal_stage === "lost") return { label: "Lost", href: "/replies" };
+  if (isContacted(lead)) return { label: "In pipeline", href: "/replies" };
   if (lead.human_decision === "REJECTED") return { label: "Rejected", href: `/research?lead=${id}` };
   if (lead.review_status === "MANUAL_REVIEW") return { label: "Review assessment", href: `/research?lead=${id}` };
   if (lead.review_status === "VERIFY_EVIDENCE") return { label: "Verify source", href: `/research?lead=${id}` };
@@ -68,10 +169,16 @@ function deriveNextStep(lead: Lead): { label: string; href: string } {
 }
 
 export default function Dashboard({ leads, error }: Props) {
+  const router = useRouter();
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("ALL");
-  const [sort, setSort] = useState<SortKey>("company");
-  const [descending, setDescending] = useState(false);
+  const [show, setShow] = useState<Show>("ACTIVE");
+  const [groupBy, setGroupBy] = useState<"industry" | "date">("industry");
+  const [city, setCity] = useState("ALL");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [working, setWorking] = useState("");
+  const [notice, setNotice] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<"research" | "review" | "contacts">("research");
   const [contactRows, setContactRows] = useState<Contact[]>([]);
@@ -80,6 +187,9 @@ export default function Dashboard({ leads, error }: Props) {
   const [view, setView] = useState<"directory" | "verified">("directory");
   const [includeUnchecked, setIncludeUnchecked] = useState(false);
   const [copied, setCopied] = useState("");
+  // Leads found after this moment count as new: the previous visit, kept for this whole browser session.
+  const newSince = useSyncExternalStore(noSubscribe, readNewSince, () => "");
+  const isNew = (lead: Lead) => Boolean(newSince && lead.created_at && lead.created_at > newSince);
 
   async function refreshContacts() {
     try {
@@ -108,6 +218,8 @@ export default function Dashboard({ leads, error }: Props) {
     } catch (error) { setContactError(error instanceof Error ? error.message : String(error)); }
     finally { setContactLoading(false); }
   }
+
+  const cities = useMemo(() => [...new Set(leads.map(lead => cityOf(lead.address)).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [leads]);
 
   const deepLinkLoaded = useRef(false);
 
@@ -141,40 +253,38 @@ export default function Dashboard({ leads, error }: Props) {
   }, [contactRows]);
   const verifiedCount = (id: string) => (emailsByLead.get(id) || []).filter(isVerifiedEmail).length;
 
-  const counts = useMemo(() => ({
+  const isRejected = (lead: Lead) => lead.human_decision === "REJECTED";
+  const counts = {
     total: leads.length,
-    review: leads.filter(l => l.review_status === "MANUAL_REVIEW").length,
-    verify: leads.filter(l => l.review_status === "VERIFY_EVIDENCE").length,
-    research: leads.filter(l => l.review_status === "MORE_RESEARCH_NEEDED").length,
+    active: leads.filter(l => !isRejected(l) && !isContacted(l)).length,
+    fresh: leads.filter(l => isNew(l) && !isRejected(l) && !isContacted(l)).length,
+    contacted: leads.filter(isContacted).length,
+    rejected: leads.filter(isRejected).length,
     verifiedEmails: leads.filter(l => (emailsByLead.get(l.lead_number) || []).some(isVerifiedEmail)).length,
     uncheckedEmails: leads.filter(l => {
       const list = emailsByLead.get(l.lead_number) || [];
       return list.length > 0 && !list.some(isVerifiedEmail);
     }).length,
-  }), [leads, emailsByLead]);
+  };
 
-  const filtered = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase();
-    const rows = leads.filter(lead => {
-      const searchable = [lead.company, lead.website, lead.potential_opportunity, lead.phone, ...(emailsByLead.get(lead.lead_number) || []).map(row => row.email)];
-      const termMatch = searchable.some(value => (value || "").toLocaleLowerCase().includes(term));
-      const filterMatch = filter === "ALL" ||
-        (filter === "SHORTLIST" ? lead.human_decision === "SHORTLIST" : lead.review_status === filter);
-      return termMatch && filterMatch;
-    });
-    rows.sort((a, b) => {
-      const left = sort === "company" ? a.company : sort === "review" ? statusLabel(a.review_status) : statusLabel(a.human_decision || "PENDING");
-      const right = sort === "company" ? b.company : sort === "review" ? statusLabel(b.review_status) : statusLabel(b.human_decision || "PENDING");
-      const cmp = left.localeCompare(right, undefined, { sensitivity: "base" });
-      return descending ? -cmp : cmp;
-    });
-    return rows;
-  }, [leads, search, filter, sort, descending, emailsByLead]);
+  // Worked leads (contacted or rejected) stay out of the way unless asked for.
+  const shown = (lead: Lead) => show === "EVERYTHING" ? true
+    : show === "CONTACTED" ? isContacted(lead)
+    : show === "REJECTED" ? isRejected(lead)
+    : !isRejected(lead) && !isContacted(lead) && (show !== "NEW" || isNew(lead));
 
-  const emailRows = useMemo(() => filtered.flatMap(lead => {
+  const term = search.trim().toLocaleLowerCase();
+  const filtered = leads.filter(lead => {
+    const searchable = [lead.company, lead.website, lead.category, lead.address, lead.phone, ...(emailsByLead.get(lead.lead_number) || []).map(row => row.email)];
+    return (!term || searchable.some(value => (value || "").toLocaleLowerCase().includes(term)))
+      && (city === "ALL" || cityOf(lead.address) === city) && shown(lead);
+  }).sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "") || a.company.localeCompare(b.company, undefined, { sensitivity: "base" }));
+  const groups = groupLeads(filtered, groupBy).map(group => ({ ...group, fresh: group.leads.filter(isNew).length }));
+
+  const emailRows = filtered.flatMap(lead => {
     const list = (emailsByLead.get(lead.lead_number) || []).filter(row => includeUnchecked || isVerifiedEmail(row));
     return list.length ? [{ lead, emails: list }] : [];
-  }), [filtered, emailsByLead, includeUnchecked]);
+  });
 
   function chooseView(next: "directory" | "verified") {
     setView(next);
@@ -182,9 +292,43 @@ export default function Dashboard({ leads, error }: Props) {
     if (next === "verified") url.searchParams.set("view", "verified"); else url.searchParams.delete("view");
     window.history.replaceState(null, "", url);
   }
+  function chooseShow(next: Show) { setShow(next); setPicked(new Set()); setConfirmDelete(false); chooseView("directory"); }
   async function copyEmail(email: string) {
     try { await navigator.clipboard.writeText(email); setCopied(email); setTimeout(() => setCopied(current => current === email ? "" : current), 1600); }
     catch { setCopied(""); }
+  }
+
+  // ---- ticking leads
+  const visibleIds = filtered.map(lead => lead.lead_number);
+  const pickedVisible = visibleIds.filter(id => picked.has(id));
+  const toggle = (ids: string[], on: boolean) => setPicked(current => {
+    const next = new Set(current);
+    for (const id of ids) { if (on) next.add(id); else next.delete(id); }
+    return next;
+  });
+  const allPicked = visibleIds.length > 0 && pickedVisible.length === visibleIds.length;
+
+  async function bulk(action: "reject" | "delete") {
+    const ids = pickedVisible;
+    if (!ids.length || working) return;
+    setWorking(action); setNotice("");
+    try {
+      const response = await fetch("/api/leads/bulk", {
+        method: "POST", headers: { "Content-Type": "application/json", "x-intrigue-local": "1" },
+        body: JSON.stringify({ action, lead_numbers: ids }),
+      });
+      const data: { error?: string; rejected?: number; deleted?: string[]; kept?: { company: string }[] } = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      if (action === "reject") setNotice(`${data.rejected} ${data.rejected === 1 ? "lead" : "leads"} rejected. Find them under Rejected.`);
+      else {
+        const kept = data.kept || [];
+        setNotice(`${data.deleted?.length || 0} ${data.deleted?.length === 1 ? "lead" : "leads"} deleted. Future searches won't add ${data.deleted?.length === 1 ? "it" : "them"} again.` +
+          (kept.length ? ` ${kept.length} already emailed ${kept.length === 1 ? "was" : "were"} kept (${kept.slice(0, 3).map(k => k.company).join(", ")}${kept.length > 3 ? "…" : ""}): reject those instead.` : ""));
+      }
+      setPicked(new Set()); setConfirmDelete(false);
+      router.refresh();
+    } catch (e) { setNotice(e instanceof Error ? e.message : "Something went wrong."); }
+    finally { setWorking(""); }
   }
 
   const selected = leads.find(l => l.lead_number === selectedId);
@@ -193,52 +337,41 @@ export default function Dashboard({ leads, error }: Props) {
     ? leads.filter(other => other.lead_number !== selected.lead_number && siteIdentity(other.website) === selectedWebsiteIdentity)
     : [];
 
-  function changeSort(key: SortKey) {
-    if (sort === key) setDescending(value => !value);
-    else { setSort(key); setDescending(false); }
-  }
   function selectLead(id: string) { setSelectedId(id); setTab("research"); }
+
+  const SHOW_TABS: [Show, string, number][] = [
+    ["ACTIVE", "To work on", counts.active], ["NEW", "New", counts.fresh], ["CONTACTED", "Contacted", counts.contacted],
+    ["REJECTED", "Rejected", counts.rejected], ["EVERYTHING", "All", counts.total],
+  ];
 
   return <div className="shell">
     <WorkspaceSidebar />
     <main className="main prospects-main">
       <header className="topbar compact-topbar">
-        <div><p className="eyebrow">Win</p><h1>Prospects<span className="title-period">.</span></h1><p className="subtitle">Review business evidence, make decisions and move each prospect to its next step.</p></div>
-        <a className="button-primary" href="/discovery">+ Discover businesses</a>
+        <div><p className="eyebrow">Win</p><h1>Prospects<span className="title-period">.</span></h1><p className="subtitle">Every business you found, grouped by industry and newest first. Tick leads to reject or delete them.</p></div>
+        <a className="button-primary" href="/discovery">+ Find businesses</a>
       </header>
       {error && <div className="error" role="alert">Prospect data could not be loaded completely: {error}</div>}
-      <section className="compact-metrics" aria-label="Prospect status totals">
-        <div><strong>{counts.total}</strong><span>All prospects</span></div>
-        <div><strong>{counts.review}</strong><span>Assessments to review</span></div>
-        <div><strong>{counts.verify}</strong><span>Quotes to verify</span></div>
-        <div><strong>{counts.research}</strong><span>More research</span></div>
-        <button type="button" className={`metric-button${view === "verified" ? " active" : ""}`} onClick={() => chooseView(view === "verified" ? "directory" : "verified")} aria-pressed={view === "verified"}>
-          <strong>{counts.verifiedEmails}</strong><span>Verified emails {view === "verified" ? "· showing" : "→"}</span>
-        </button>
-      </section>
+      <div className="pros-tabs" role="tablist" aria-label="Which prospects to show">
+        {SHOW_TABS.map(([key, label, n]) => <button key={key} type="button" role="tab" aria-selected={view === "directory" && show === key}
+          className={view === "directory" && show === key ? "active" : ""} onClick={() => chooseShow(key)}>{label} <span className="pros-count">{n}</span></button>)}
+        <span className="pros-tabs-gap" />
+        <button type="button" role="tab" aria-selected={view === "verified"} className={view === "verified" ? "active" : ""} onClick={() => chooseView("verified")}>Verified emails <span className="pros-count">{counts.verifiedEmails}</span></button>
+      </div>
       <section className="prospects-table-panel" aria-label="Prospect directory">
-        <div className="table-panel-top">
-          <div>
-            <div className="view-switch" role="tablist" aria-label="Prospect lists">
-              <button type="button" role="tab" aria-selected={view === "directory"} className={view === "directory" ? "active" : ""} onClick={() => chooseView("directory")}>Business directory</button>
-              <button type="button" role="tab" aria-selected={view === "verified"} className={view === "verified" ? "active" : ""} onClick={() => chooseView("verified")}>Verified emails <span className="view-switch-count">{counts.verifiedEmails}</span></button>
-            </div>
-            {view === "directory"
-              ? <p>{filtered.length} of {leads.length} companies · Click a company to open its profile</p>
-              : <p>{emailRows.length} {emailRows.length === 1 ? "company" : "companies"} {includeUnchecked ? "with a found email, verified or still to check" : "with an email found on their own website, matching their web address"} · Mailbox delivery is not tested</p>}
-          </div>
-          <div className="table-panel-actions">
-            <input aria-label="Search prospects" placeholder="Search company, website or opportunity" value={search} onChange={e => setSearch(e.target.value)} />
-            <select aria-label="Filter prospects" value={filter} onChange={e => setFilter(e.target.value)}>
-              <option value="ALL">All research stages</option>
-              <option value="MANUAL_REVIEW">Review assessment</option>
-              <option value="VERIFY_EVIDENCE">Verify source</option>
-              <option value="MORE_RESEARCH_NEEDED">Needs research</option>
-              <option value="CHECK_POSSIBLE_DUPLICATE">Potential duplicates</option>
-              <option value="SHORTLIST">Shortlisted</option>
-            </select>
-          </div>
+        <div className="pros-toolbar">
+          <input aria-label="Search prospects" placeholder="Search name, website, city or industry" value={search} onChange={e => setSearch(e.target.value)} />
+          {view === "directory" && <div className="pros-group" role="group" aria-label="Group by">
+            <span>Group by</span>
+            <button type="button" className={groupBy === "industry" ? "active" : ""} onClick={() => setGroupBy("industry")}>Industry</button>
+            <button type="button" className={groupBy === "date" ? "active" : ""} onClick={() => setGroupBy("date")}>Date found</button>
+          </div>}
+          {cities.length > 1 && <select aria-label="City" value={city} onChange={e => setCity(e.target.value)}>
+            <option value="ALL">All cities</option>
+            {cities.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>}
         </div>
+        {notice && <p className="pros-notice" role="status">{notice}</p>}
         {view === "verified" ? <div className="prospect-table-scroll">
           <label className="verified-toggle">
             <input type="checkbox" checked={includeUnchecked} onChange={e => setIncludeUnchecked(e.target.checked)} />
@@ -249,8 +382,7 @@ export default function Dashboard({ leads, error }: Props) {
               <th>Company</th>
               <th>Email</th>
               <th>Found on</th>
-              <th>Research</th>
-              <th>Human decision</th>
+              <th>Status</th>
               <th>Next step</th>
             </tr></thead>
             <tbody>{emailRows.map(({ lead, emails }) => <tr key={lead.lead_number} className={selectedId === lead.lead_number ? "table-selected" : ""}>
@@ -262,40 +394,70 @@ export default function Dashboard({ leads, error }: Props) {
                 <button type="button" className="copy-email" onClick={() => void copyEmail(row.email)} aria-label={`Copy ${row.email}`}>{copied === row.email ? "Copied" : "Copy"}</button>
               </div>)}</div></td>
               <td>{(() => { const source = emails.map(row => safeUrl(row.source_url)).find(Boolean); return source ? <a className="table-site" href={source} target="_blank" rel="noopener noreferrer" title={source}>{new URL(source).pathname.replace(/\/+$/, "") || "Home page"} ↗</a> : <span className="muted">Not recorded</span>; })()}</td>
-              <td><span className={`status-pill status-${statusTone(lead.review_status)}`}>{statusLabel(lead.review_status)}</span></td>
-              <td><span className="table-decision">{statusLabel(lead.human_decision || "PENDING")}</span></td>
+              <td>{(() => { const st = leadStatus(lead); return <span className={`status-pill status-${st.tone}`}>{st.label}</span>; })()}</td>
               <td><a href={`/proposals?lead=${encodeURIComponent(lead.lead_number)}`} className="table-next" aria-label={`Write outreach for ${lead.company}`}>Write outreach →</a></td>
             </tr>)}</tbody>
           </table>
-          {emailRows.length === 0 && <div className="empty">{contactRows.length ? "No verified emails match this search or filter yet. Open a company and use Find published emails to scan its website." : "No email scans saved yet. Open a company and use Find published emails to scan its website."}</div>}
+          {emailRows.length === 0 && <div className="empty">{contactRows.length ? "No verified emails match this search yet. Open a company and use Find published emails to scan its website." : "No email scans saved yet. Open a company and use Find published emails to scan its website."}</div>}
         </div> : <div className="prospect-table-scroll">
-          <table className="prospect-table">
-            <thead><tr>
-              <th><button type="button" onClick={() => changeSort("company")}>Company {sort === "company" ? (descending ? "↓" : "↑") : "↕"}</button></th>
-              <th>Website</th>
-              <th>Published emails</th>
-              <th><button type="button" onClick={() => changeSort("review")}>Research {sort === "review" ? (descending ? "↓" : "↑") : "↕"}</button></th>
-              <th><button type="button" onClick={() => changeSort("decision")}>Human decision {sort === "decision" ? (descending ? "↓" : "↑") : "↕"}</button></th>
-              <th>Next step</th>
-            </tr></thead>
-            <tbody>{filtered.map(lead => {
-              const next = deriveNextStep(lead);
-              const website = safeUrl(lead.website);
-              return <tr key={lead.lead_number} className={selectedId === lead.lead_number ? "table-selected" : ""}>
-                <td><button type="button" className="table-company" onClick={() => selectLead(lead.lead_number)}>{lead.company}</button>{lead.phone && <span className="table-subline">{lead.phone}</span>}</td>
-                <td>{website ? <a className="table-site" href={website} target="_blank" rel="noopener noreferrer" title={lead.website}>{new URL(website).hostname.replace(/^www\./, "")} ↗</a> : <span className="muted">Not listed</span>}</td>
-                <td><button type="button" className="table-company" onClick={() => { selectLead(lead.lead_number); setTab("contacts"); }}>{(emailsByLead.get(lead.lead_number) || []).length ? `${(emailsByLead.get(lead.lead_number) || []).length} found` : "Find email"}</button>{verifiedCount(lead.lead_number) > 0 && <span className="table-subline email-verified-note">✓ {verifiedCount(lead.lead_number)} verified</span>}</td>
-                <td><span className={`status-pill status-${statusTone(lead.review_status)}`}>
-{statusLabel(lead.review_status)}</span></td>
-                <td><span className="table-decision">{statusLabel(lead.human_decision || "PENDING")}</span></td>
-                <td><a href={next.href} className="table-next" aria-label={`${next.label} for ${lead.company}`}>{next.label} →</a></td>
-              </tr>;
-            })}</tbody>
-          </table>
-          {filtered.length === 0 && <div className="empty">No matching businesses. Clear the search or choose another filter.</div>}
+          {filtered.length > 0 && <label className="pros-pick-all">
+            <input type="checkbox" checked={allPicked} ref={el => { if (el) el.indeterminate = pickedVisible.length > 0 && !allPicked; }}
+              onChange={e => toggle(visibleIds, e.target.checked)} />
+            Select all {filtered.length}
+          </label>}
+          {groups.map(group => {
+            const ids = group.leads.map(lead => lead.lead_number);
+            const groupPicked = ids.filter(id => picked.has(id)).length;
+            const open = !collapsed.has(group.key);
+            return <div className="pros-group-block" key={group.key}>
+              <div className="pros-group-head">
+                <input type="checkbox" aria-label={`Select all in ${group.title}`} checked={groupPicked === ids.length}
+                  ref={el => { if (el) el.indeterminate = groupPicked > 0 && groupPicked < ids.length; }} onChange={e => toggle(ids, e.target.checked)} />
+                <button type="button" className="pros-group-title" aria-expanded={open} onClick={() => setCollapsed(current => {
+                  const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next;
+                })}>
+                  <span className={`pros-caret${open ? " open" : ""}`}>›</span>
+                  <strong>{group.title}</strong>
+                  <span className="pros-group-meta">{group.leads.length} {group.leads.length === 1 ? "lead" : "leads"}{group.when ? ` · ${group.when}` : ""}{group.fresh ? ` · ${group.fresh} new` : ""}</span>
+                </button>
+              </div>
+              {open && <table className="prospect-table pros-table">
+                <colgroup><col className="c-check" /><col className="c-name" /><col className="c-site" /><col className="c-mail" /><col className="c-status" /><col className="c-next" /></colgroup>
+                <tbody>{group.leads.map(lead => {
+                  const next = deriveNextStep(lead);
+                  const website = safeUrl(lead.website);
+                  const st = leadStatus(lead);
+                  const emails = emailsByLead.get(lead.lead_number) || [];
+                  const place = [groupBy === "date" ? lead.category : "", cityOf(lead.address), lead.created_at ? `found ${dayLabel(lead.created_at)}` : ""].filter(Boolean).join(" · ");
+                  return <tr key={lead.lead_number} className={`${selectedId === lead.lead_number ? "table-selected" : ""}${picked.has(lead.lead_number) ? " row-picked" : ""}`}>
+                    <td className="pros-check"><input type="checkbox" aria-label={`Select ${lead.company}`} checked={picked.has(lead.lead_number)} onChange={e => toggle([lead.lead_number], e.target.checked)} /></td>
+                    <td className="pros-name"><button type="button" className="table-company" onClick={() => selectLead(lead.lead_number)}>{lead.company}</button>{isNew(lead) && <span className="new-badge">New</span>}
+                      {place && <span className="table-subline">{place}</span>}</td>
+                    <td>{website ? <a className="table-site" href={website} target="_blank" rel="noopener noreferrer" title={lead.website}>{new URL(website).hostname.replace(/^www\./, "")} ↗</a> : <span className="muted">No website</span>}</td>
+                    <td><button type="button" className="table-company pros-email" onClick={() => { selectLead(lead.lead_number); setTab("contacts"); }}>{emails.length ? `${emails.length} email${emails.length === 1 ? "" : "s"}` : "Find email"}</button>{verifiedCount(lead.lead_number) > 0 && <span className="table-subline email-verified-note">✓ verified</span>}</td>
+                    <td><span className={`status-pill status-${st.tone}`}>{st.label}</span></td>
+                    <td className="pros-next"><a href={next.href} className="table-next" aria-label={`${next.label} for ${lead.company}`}>{next.label} →</a></td>
+                  </tr>;
+                })}</tbody>
+              </table>}
+            </div>;
+          })}
+          {filtered.length === 0 && <div className="empty">{show === "NEW" && !term ? "Nothing new since your last visit. Ask Lead Hunter or Find businesses to get more." : "No businesses here. Clear the search or pick another tab."}</div>}
         </div>}
       </section>
-      <p className="page-safety-line">Internal research only · Shortlisting is not authorization to contact a business.</p>
+      <p className="page-safety-line">Internal research only · Nothing is sent from this page.</p>
+      {pickedVisible.length > 0 && view === "directory" && <div className="pros-bulkbar" role="region" aria-label="Selected leads">
+        {confirmDelete ? <>
+          <span><strong>Delete {pickedVisible.length} {pickedVisible.length === 1 ? "lead" : "leads"}?</strong> This removes {pickedVisible.length === 1 ? "it" : "them"} and the research for good. Future searches won&apos;t add {pickedVisible.length === 1 ? "it" : "them"} again.</span>
+          <button type="button" className="button-danger" disabled={working !== ""} onClick={() => void bulk("delete")}>{working === "delete" ? "Deleting…" : "Yes, delete"}</button>
+          <button type="button" className="button-secondary" onClick={() => setConfirmDelete(false)}>Cancel</button>
+        </> : <>
+          <span><strong>{pickedVisible.length}</strong> selected</span>
+          {show !== "REJECTED" && <button type="button" className="button-secondary" disabled={working !== ""} onClick={() => void bulk("reject")}>{working === "reject" ? "Rejecting…" : "Reject"}</button>}
+          <button type="button" className="button-danger" disabled={working !== ""} onClick={() => setConfirmDelete(true)}>Delete</button>
+          <button type="button" className="link-button" onClick={() => setPicked(new Set())}>Clear</button>
+        </>}
+      </div>}
     </main>
     {selected && <>
       <button className="profile-backdrop" aria-label="Close prospect profile" onClick={() => setSelectedId(null)} type="button" />

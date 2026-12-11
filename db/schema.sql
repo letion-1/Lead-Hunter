@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '7');
-UPDATE schema_meta SET value = '7' WHERE key = 'schema_version' AND value < '7';
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '8');
+UPDATE schema_meta SET value = '8' WHERE key = 'schema_version' AND value < '8';
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -284,4 +284,16 @@ CREATE TABLE IF NOT EXISTS workspace_files (
   path       TEXT PRIMARY KEY,
   content    TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+
+-- Schema 8: businesses a person deleted from Prospects. Only what is needed to recognise
+-- them again, so a later search does not add them back.
+CREATE TABLE IF NOT EXISTS removed_leads (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  company     TEXT NOT NULL,
+  source_id   TEXT NOT NULL DEFAULT '',
+  domain      TEXT NOT NULL DEFAULT '',
+  phone       TEXT NOT NULL DEFAULT '',
+  actor       TEXT NOT NULL DEFAULT '',
+  removed_at  TEXT NOT NULL
 );

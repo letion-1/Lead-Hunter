@@ -9,7 +9,7 @@ type Search = { industry: string; city: string; country: string; why: string };
 type Plan = { question: string; summary: string; service: string; perSearch: number; searches: Search[]; source: "ai" | "starter" };
 type SearchState = Search & { state: "waiting" | "searching" | "done" | "failed" | "skipped"; found: number; added: number; message: string };
 type Hunt = { id: string; status: "queued" | "running" | "completed" | "failed" | "stopped"; plan: Plan; searches: SearchState[];
-  step: string; added: number; researched: number; startedAt: string; finishedAt: string; message: string };
+  step: string; added: number; known?: number; researched: number; startedAt: string; finishedAt: string; message: string };
 type Status = { hunt: Hunt | null; active: boolean; aiConfigured: boolean; profileReady: boolean; worker: boolean; workerSeen: string };
 
 const EXAMPLES = [
@@ -138,7 +138,7 @@ export default function AskBox({ compact = false }: { compact?: boolean }) {
       </li>)}</ul>
       {hunt.message && <p className={hunt.status === "failed" ? "error" : "ask-result"}>{hunt.message}</p>}
       {(hunt.added > 0 || hunt.status === "completed") && <div className="ask-run-foot">
-        <span><strong>{hunt.added}</strong> new businesses added</span>
+        <span><strong>{hunt.added}</strong> new businesses added{hunt.known ? <> · <strong>{hunt.known}</strong> already known, skipped</> : null}</span>
         <Link className="button-gold" href="/opportunities">See top opportunities <Icon name="arrow" size={15} /></Link>
       </div>}
     </div>}

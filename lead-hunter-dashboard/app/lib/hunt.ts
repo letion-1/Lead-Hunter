@@ -25,7 +25,7 @@ export type HuntPlan = { question: string; summary: string; service: ServiceId |
 export type SearchState = HuntSearch & { state: "waiting" | "searching" | "done" | "failed" | "skipped"; found: number; added: number; message: string };
 export type Hunt = {
   id: string; status: "queued" | "running" | "completed" | "failed" | "stopped"; plan: HuntPlan; searches: SearchState[];
-  step: string; added: number; researched: number; queueId: number; startedAt: string; finishedAt: string; message: string;
+  step: string; added: number; known?: number; researched: number; queueId: number; startedAt: string; finishedAt: string; message: string;
 };
 
 const FILE = "hunt_jobs/latest.json";
@@ -207,6 +207,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
     return !stopped;
   };
   const added: string[] = [];
+  let known = 0;
   let stopped = false;
   try {
     await update({ status: "running", step: "Starting" });
@@ -223,12 +224,14 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
       try {
         const result = await runDiscoveryJob({ job, searchCity, xMode: null });
         if (result?.status !== "completed") throw new Error(result?.message || "The search found nothing.");
-        const fresh = (await discoveryCandidates(job.id)).filter(c => c.import_status === "NEW");
-        const rows = fresh.map(c => prospectRow(c, job.id));
+        // Only businesses that are not in the list yet are added (see discoveryCandidates for how a match is found).
+        const candidates = await discoveryCandidates(job.id);
+        const rows = candidates.filter(c => c.import_status === "NEW").map(c => prospectRow(c, job.id));
         if (rows.length) await insertImportedProspects(rows);
         added.push(...rows.map(r => r.lead_number));
-        await update({ added: added.length, searches: mark({ state: "done", found: result.exported ?? 0, added: rows.length,
-          message: rows.length < (result.exported ?? 0) ? `${(result.exported ?? 0) - rows.length} were already in your list` : "" }) });
+        known += candidates.length - rows.length;
+        await update({ added: added.length, known, searches: mark({ state: "done", found: candidates.length, added: rows.length,
+          message: candidates.length > rows.length ? `${candidates.length - rows.length} already in your list, not added again` : "" }) });
       } catch (error) {
         await update({ searches: mark({ state: "failed", message: error instanceof Error ? error.message.slice(0, 240) : "Search failed" }) });
       }
@@ -242,7 +245,9 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
     }
     if (!added.length) {
       await update({ status: "completed", step: "", searches: skipped, finishedAt: new Date().toISOString(),
-        message: "No new businesses this time: they were all in your list already, or the searches found nothing. Try other industries or cities." });
+        message: known
+          ? `No new businesses this time: all ${known} found were already in your list, so nothing was added twice. Try other industries or cities.`
+          : "No new businesses this time: the searches found nothing. Try other industries or cities." });
       return { added: 0, researched: 0 };
     }
     // Research needs the research worker to be free; wait for a run that is already going (up to an hour).
@@ -252,7 +257,9 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
     const leads = added.slice(0, 200);
     await runResearchBatch({ limit: leads.length, ai, leads });
     await update({ status: "completed", step: "", researched: leads.length, finishedAt: new Date().toISOString(),
-      message: `Found ${added.length} new ${added.length === 1 ? "business" : "businesses"} and ranked them. Open Top opportunities to see the best fits.` });
+      message: `Found ${added.length} new ${added.length === 1 ? "business" : "businesses"} and ranked them.` +
+        (known ? ` ${known} more ${known === 1 ? "was" : "were"} already in your list and ${known === 1 ? "was" : "were"} not added again.` : "") +
+        " Open Top opportunities to see the best fits, or Prospects to see this batch." });
     return { added: added.length, researched: leads.length };
   } catch (error) {
     await update({ status: "failed", step: "", finishedAt: new Date().toISOString(),

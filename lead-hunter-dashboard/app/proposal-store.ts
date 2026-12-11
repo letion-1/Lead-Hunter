@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  addApprovalEvent, getProposal, getProspect, getResearchData, getReview, opportunitiesFor, tx, now, writeProposal,
+  addApprovalEvent, getProposal, getProspect, getResearchData, getReview, opportunitiesFor, saveReview, tx, now, writeProposal,
   type Lead, type ProposalRow,
 } from "./lib/db";
 import {
@@ -205,7 +205,8 @@ export async function approvalBlocker(leadNumber: string): Promise<string | null
   const proposal = await readDraft(leadNumber);
   if (!proposal) return "Create and review a draft first.";
   if (proposal.status === "APPROVED") return "This draft is already approved.";
-  if ((await getReview(leadNumber))?.decision !== "SHORTLIST") return "Shortlist the prospect in the review queue before approving outreach.";
+  // Approving a draft also shortlists the prospect; only a rejected one is refused.
+  if ((await getReview(leadNumber))?.decision === "REJECTED") return "This prospect was rejected in review. Change that on Prospects first if you want to email them.";
   if (!(await evidenceCurrent(proposal))) return "The evidence behind this draft changed or is no longer found. Create a new draft before approving.";
   return null;
 }
@@ -218,6 +219,9 @@ export async function approveDraft(leadNumber: string, expectedHash: string, act
     const hash = contentHash(proposal);
     if (hash !== expectedHash) return fail(409, "The draft changed since you opened it. Reload and review it again.");
     const stamp = now();
+    // Approving outreach is the decision to contact them, so the prospect moves to the shortlist.
+    const review = await getReview(leadNumber);
+    if (review?.decision !== "SHORTLIST") await saveReview(leadNumber, "SHORTLIST", review?.notes || "", actor);
     const next: Proposal = { ...proposal, status: "APPROVED", approved_hash: hash, approved_by: actor, approved_at: stamp };
     await writeProposal(db, next);
     await addApprovalEvent(db, { lead_number: leadNumber, action: "APPROVED", actor, reason, content_hash: hash, created_at: stamp });

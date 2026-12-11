@@ -115,11 +115,18 @@ After a first email, the Outreach page shows each prospect's stage: waiting, fol
 
 Lead Hunter signs in on Microsoft's own page and never sees your password. Every email still needs your approval and a click on **Send**.
 
+**One shared app for every workspace.** The person running Lead Hunter registers one Microsoft app (steps below) and puts `MS_CLIENT_ID` and `MS_CLIENT_SECRET` in the server's environment (on Vercel: Project > Settings > Environment Variables, then redeploy). Every workspace then just clicks **Connect Outlook** and signs in; clients never touch Azure. Leave `MS_TENANT` unset (or `common`) so any company or personal account can sign in. A workspace may still enter its own app id and secret on its Settings page; that overrides the shared app for that workspace only.
+
+Limits to know:
+- Some companies do not let staff approve apps themselves. Their staff then see **Need admin approval**. The Connections page has an **admin approval link** they can send to their IT admin, who opens it once to approve Lead Hunter for the whole company.
+- Until the app is publisher-verified, Microsoft shows it as "unverified" and more companies block staff approval. Verifying needs a free Microsoft AI Cloud Partner Program account and a domain you own, set as the app's publisher domain (App registration > Branding & properties).
+- Personal Outlook.com accounts can always approve the app themselves.
+
 1. In the Microsoft Entra admin center (entra.microsoft.com), go to **App registrations > New registration**. (With a personal Outlook.com account and no "App registrations" menu, first sign up for a free Azure account with the same login; that creates the directory the app lives in.)
 2. Name it "Lead Hunter" and choose **Accounts in any organizational directory and personal Microsoft accounts**. Under **Redirect URI**, pick **Web** and enter your dashboard's address followed by `/api/connections/outlook/callback`, for example `https://lead-hunter-liart-mu.vercel.app/api/connections/outlook/callback` (locally `http://localhost:3000/api/connections/outlook/callback`). The Connections page shows the exact address.
 3. Under **Certificates & secrets > Client secrets > New client secret**, make a secret and copy its **Value** (shown only once).
 4. Under **API permissions**, add Microsoft Graph delegated permissions **Mail.Send**, **Mail.Read** (to find replies) and **User.Read**.
-5. Put the **Application (client) ID** in `MS_CLIENT_ID` and the secret value in `MS_CLIENT_SECRET`: on the **Settings** page (Outlook group, stored encrypted), or in Vercel's environment variables / `.env.local`.
+5. Put the **Application (client) ID** in `MS_CLIENT_ID` and the secret value in `MS_CLIENT_SECRET`: in Vercel's environment variables (shared by every workspace) or `.env.local`, or for one workspace only on its **Settings** page (stored encrypted).
 6. Click **Connect Outlook** on the Connections page, sign in, and click **Send me a test email** to check it works.
 
 Without `MS_CLIENT_SECRET`, Lead Hunter falls back to a device code (enter a short code at microsoft.com/devicelogin); that needs **Allow public client flows** set to **Yes** under Authentication, and some companies block it. Client secrets expire (at most after 24 months): make a new one and update `MS_CLIENT_SECRET` when Outlook sign-in starts failing.

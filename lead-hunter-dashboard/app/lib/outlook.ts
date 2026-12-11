@@ -10,7 +10,7 @@
 // encrypted in Postgres when hosted.
 import { createHash, randomBytes } from "node:crypto";
 import { readConnection, writeConnection } from "./connections";
-import { setting } from "./settings";
+import { setting, storedSetting } from "./settings";
 import { currentTenant } from "./tenant";
 
 type Fetch = typeof fetch;
@@ -32,6 +32,28 @@ export function outlookConfigured(): boolean {
 export function browserSignIn(): boolean {
   return Boolean(setting("MS_CLIENT_ID") && setting("MS_CLIENT_SECRET"));
 }
+/**
+ * True when this workspace brought its own Microsoft app (its own MS_CLIENT_ID in Settings).
+ * Otherwise it uses the platform's shared app from the server's environment, and the
+ * business only has to click Connect Outlook and sign in.
+ */
+export function ownApp(): boolean {
+  return Boolean(storedSetting("MS_CLIENT_ID"));
+}
+
+/**
+ * A link a company's Microsoft 365 admin can open once to approve Lead Hunter for everyone
+ * in their company, for companies that do not let staff approve apps themselves.
+ */
+export function adminConsentUrl(origin: string): string {
+  const clientId = setting("MS_CLIENT_ID");
+  if (!clientId) return "";
+  const graph = SCOPES.split(" ").filter(s => s.includes(".")).map(s => `https://graph.microsoft.com/${s}`).join(" ");
+  const query = new URLSearchParams({ client_id: clientId, scope: graph, redirect_uri: redirectUri(origin), state: "admin_consent" })
+    .toString().replace(/\+/g, "%20");
+  return `https://login.microsoftonline.com/organizations/v2.0/adminconsent?${query}`;
+}
+
 /** Where Microsoft sends the browser back to. Must be listed in the app registration. */
 export const redirectUri = (origin: string) => `${origin}/api/connections/outlook/callback`;
 

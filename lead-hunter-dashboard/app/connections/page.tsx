@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 
 type Status = {
-  outlook: { configured: boolean; account: string; connected: boolean; browser: boolean; redirectUri: string };
+  outlook: { configured: boolean; account: string; connected: boolean; browser: boolean; redirectUri: string; ownApp: boolean; adminConsentUrl: string };
   sheets: { configured: boolean; serviceAccount: string; sheetId: string };
   sending: { mode: "live" | "test"; dailyLimit: number; testRecipient: string };
 };
@@ -94,11 +94,14 @@ export default function ConnectionsPage() {
         <div>
           <h2>Outlook</h2>
           {!status ? <p className="muted">Loading…</p> : !status.outlook.configured
-            ? <p className="muted">Not set up yet. Add the <strong>Microsoft app (client) id</strong> and <strong>Microsoft client secret</strong> from your Azure app registration on the <a href="/settings">Settings</a> page (or in the server&apos;s environment). In Azure, add this redirect URI under Authentication, platform Web: <code>{status.outlook.redirectUri}</code></p>
+            ? <p className="muted">Outlook is not available yet: Lead Hunter&apos;s Microsoft app has not been added on the server. Ask the person who runs Lead Hunter. (Advanced: you can use your own Azure app instead, under Outlook on the <a href="/settings">Settings</a> page.)</p>
             : status.outlook.connected
               ? <p className="muted">Connected as <strong>{status.outlook.account || "your account"}</strong>. Emails go out from this mailbox and appear in Sent Items. Nothing is sent unless you approve a draft and click Send on it.</p>
-              : <p className="muted">Not connected. You sign in on Microsoft&apos;s own page; Lead Hunter never sees your password. It can send mail you approve, read replies to find answers and opt-outs, and read your name.
-                {status.outlook.browser && <> Azure needs this redirect URI (Authentication, platform Web): <code>{status.outlook.redirectUri}</code></>}</p>}
+              : <>
+                <p className="muted">Not connected. Click Connect Outlook and sign in on Microsoft&apos;s own page, with a work (Microsoft 365) or personal (Outlook.com) account. Lead Hunter never sees your password. It can send mail you approve, read replies to find answers and opt-outs, and read your name.</p>
+                {status.outlook.adminConsentUrl && <p className="muted"><small>Company account and Microsoft says &ldquo;Need admin approval&rdquo;? Your company only lets its IT admin approve apps. Send them this link; they open it once and approve Lead Hunter for your company: <a href={status.outlook.adminConsentUrl} target="_blank" rel="noreferrer">admin approval link</a>. <button type="button" className="button-secondary" onClick={() => void navigator.clipboard?.writeText(status.outlook.adminConsentUrl).then(() => setNote("Admin approval link copied."))}>Copy link</button></small></p>}
+                {status.outlook.browser && status.outlook.ownApp && <p className="muted"><small>Your own Azure app needs this redirect URI (Authentication, platform Web): <code>{status.outlook.redirectUri}</code></small></p>}
+              </>}
           {signIn && <p>Open <a href={signIn.verification_uri} target="_blank" rel="noreferrer">{signIn.verification_uri}</a> and enter the code <strong className="big-code">{signIn.user_code}</strong>. This page updates when you are done.</p>}
         </div>
         <div className="opp-run-controls">

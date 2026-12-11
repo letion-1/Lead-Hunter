@@ -21,9 +21,9 @@ export const SETTINGS: Spec[] = [
   { key: "BRAVE_SEARCH_API_KEY", label: "Brave Search API key", group: "Lead sources", secret: true },
   { key: "BRAVE_STORAGE_RIGHTS_CONFIRMED", label: "Brave storage rights confirmed (1)", group: "Lead sources" },
   { key: "X_BEARER_TOKEN", label: "X API bearer token (read)", group: "Lead sources", secret: true },
-  { key: "MS_CLIENT_ID", label: "Microsoft app (client) id", group: "Outlook", shared: true },
-  { key: "MS_CLIENT_SECRET", label: "Microsoft client secret (value)", group: "Outlook", secret: true, shared: true },
-  { key: "MS_TENANT", label: "Microsoft tenant", group: "Outlook", shared: true },
+  { key: "MS_CLIENT_ID", label: "Microsoft app (client) id (optional: leave empty to use Lead Hunter's shared app)", group: "Outlook", shared: true },
+  { key: "MS_CLIENT_SECRET", label: "Microsoft client secret value (only with your own app id)", group: "Outlook", secret: true, shared: true },
+  { key: "MS_TENANT", label: "Microsoft tenant (optional: leave empty for any account)", group: "Outlook", shared: true },
   { key: "GOOGLE_SHEET_ID", label: "Google Sheet link or id", group: "Google Sheets" },
   { key: "GOOGLE_SERVICE_ACCOUNT_JSON", label: "Service account key (paste the JSON)", group: "Google Sheets", secret: true },
   { key: "GOOGLE_SERVICE_ACCOUNT_FILE", label: "Service account key file path (local only)", group: "Google Sheets" },
@@ -102,6 +102,11 @@ export async function loadSettings(): Promise<void> {
   // Sign-in tokens of connected accounts (connections.ts), read synchronously later.
   const files = await database().all<{ path: string; content: string }>("SELECT path, content FROM workspace_files WHERE path LIKE 'connections/%'");
   slot.connections = new Map(files.map(row => [row.path, row.content]));
+}
+
+/** Only the current workspace's own saved value, ignoring the server's environment. */
+export function storedSetting(key: string): string | undefined {
+  return SPEC.has(key) ? stored(key) || undefined : undefined;
 }
 
 /** A setting for the current workspace (or the environment where that is allowed). */

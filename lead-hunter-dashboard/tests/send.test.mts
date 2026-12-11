@@ -228,6 +228,24 @@ describe("outlook sign-in", () => {
   });
 });
 
+describe("shared Microsoft app", () => {
+  test("workspaces use the server's app; admin approval link and page", async () => {
+    assert.equal(outlook.ownApp(), false); // MS_CLIENT_ID comes from the environment here
+    const link = new URL(outlook.adminConsentUrl("https://lh.example"));
+    assert.equal(link.origin + link.pathname, "https://login.microsoftonline.com/organizations/v2.0/adminconsent");
+    assert.equal(link.searchParams.get("client_id"), "test-client");
+    assert.equal(link.searchParams.get("scope"), "https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/Mail.Read");
+    assert.equal(link.searchParams.get("redirect_uri"), "https://lh.example/api/connections/outlook/callback");
+    const route = await import("../app/api/connections/outlook/callback/route.ts");
+    const ok = await route.GET(new Request("https://lh.example/api/connections/outlook/callback?admin_consent=True&tenant=t1&state=admin_consent"));
+    assert.equal(ok.status, 200);
+    assert.match(await ok.text(), /Your company has approved Lead Hunter/);
+    const no = await route.GET(new Request("https://lh.example/api/connections/outlook/callback?error=access_denied&error_description=%3Cb%3Eno%3C%2Fb%3E&state=admin_consent"));
+    assert.equal(no.status, 400);
+    assert.doesNotMatch(await no.text(), /<b>/);
+  });
+});
+
 describe("google sheets", () => {
   test("signs a service-account JWT and replaces the three tabs", async () => {
     const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });

@@ -1,7 +1,7 @@
 // Outlook and Google Sheets connections. Outlook sign-in happens on Microsoft's own page
 // (browser sign-in, or a device code); Lead Hunter never handles a password.
 import { adminOnly, isAdmin, isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
-import { browserSignIn, disconnect, outlookConfigured, pollSignIn, readToken, redirectUri, sendMail, startBrowserSignIn, startSignIn } from "../../lib/outlook";
+import { adminConsentUrl, browserSignIn, disconnect, ownApp, outlookConfigured, pollSignIn, readToken, redirectUri, sendMail, startBrowserSignIn, startSignIn } from "../../lib/outlook";
 import { serviceAccountEmail, sheetId, sheetsConfigured, syncTables } from "../../lib/sheets";
 import { sheetTables } from "../../sheet-export";
 import { dailyLimit, sendMode, testRecipient } from "../../send-store";
@@ -9,7 +9,7 @@ import { dailyLimit, sendMode, testRecipient } from "../../send-store";
 function status(origin: string) {
   return {
     outlook: { configured: outlookConfigured(), account: readToken()?.account || "", connected: Boolean(readToken()),
-      browser: browserSignIn(), redirectUri: redirectUri(origin) },
+      browser: browserSignIn(), redirectUri: redirectUri(origin), ownApp: ownApp(), adminConsentUrl: adminConsentUrl(origin) },
     sheets: { configured: sheetsConfigured(), serviceAccount: serviceAccountEmail(), sheetId: sheetId() },
     sending: { mode: sendMode(), dailyLimit: dailyLimit(), testRecipient: testRecipient() },
   };

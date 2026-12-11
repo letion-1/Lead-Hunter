@@ -41,6 +41,44 @@ describe("client search plan", () => {
     assert.ok(plan.searches.every(s => ["Düsseldorf", "Köln"].includes(s.city)));
   });
 
+  test("the country in the question is recognised", () => {
+    assert.equal(hunt.requestedMarket("Find real estate agents in USA who'd need AI videos")?.country, "United States");
+    assert.equal(hunt.requestedMarket("dentists in the U.S.")?.country, "United States");
+    assert.equal(hunt.requestedMarket("Immobilienmakler in Österreich")?.country, "Austria");
+    assert.equal(hunt.requestedMarket("gyms in London, UK")?.country, "United Kingdom");
+    assert.equal(hunt.requestedMarket("find us clients for AI videos"), null, "lower-case 'us' is not the country");
+    assert.equal(hunt.requestedMarket("Which businesses in Düsseldorf need videos?"), null);
+  });
+
+  test("without an AI key, a question about the USA gets English searches in US cities", async () => {
+    const plan = await hunt.planHunt("Find real estate agents in USA who'd need AI videos", (() => { throw new Error("no network"); }) as unknown as typeof fetch);
+    assert.ok(plan.searches.length >= 3);
+    assert.ok(plan.searches.every(s => s.country === "United States"));
+    assert.ok(plan.searches.every(s => !["Düsseldorf", "Köln"].includes(s.city)));
+    assert.equal(plan.searches[0].industry, "real estate agent");
+  });
+
+  test("the AI's searches outside the asked-for country are dropped, and it is asked again if none are left", async () => {
+    process.env.OPENROUTER_API_KEY = "test-key";
+    const bodies: string[] = [];
+    const answers = [
+      { summary: "NRW", searches: [{ industry: "Immobilienmakler", city: "Düsseldorf", country: "Germany", why: "x" }] },
+      { summary: "US", searches: [{ industry: "real estate agent", city: "Miami", country: "USA", why: "Listings need video." },
+        { industry: "Immobilienmakler", city: "Köln", country: "Germany", why: "x" }] },
+    ];
+    const fake = (async (_url: string, init: RequestInit) => {
+      bodies.push(String(init.body));
+      const answer = answers[bodies.length - 1];
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    try {
+      const plan = await hunt.planHunt("Find real estate agents in USA who'd need AI videos", fake);
+      assert.equal(bodies.length, 2, "asked again after an all-Germany answer");
+      assert.match(bodies[0], /United States/);
+      assert.deepEqual(plan.searches.map(s => [s.industry, s.city, s.country]), [["real estate agent", "Miami", "United States"]]);
+    } finally { delete process.env.OPENROUTER_API_KEY; }
+  });
+
   test("an empty plan cannot start", async () => {
     await assert.rejects(hunt.startHunt({ searches: [] }), /at least one search/);
   });

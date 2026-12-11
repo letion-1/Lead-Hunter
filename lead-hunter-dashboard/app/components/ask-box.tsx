@@ -16,6 +16,7 @@ const EXAMPLES = [
   "For my AI videos, find me clients who are likely to need this",
   "Find real estate agents in Köln who would buy AI property videos",
   "Which businesses in Düsseldorf need better social media videos?",
+  "Find real estate agents in the USA who would need AI videos",
 ];
 const STATE_LABEL: Record<SearchState["state"], string> = { waiting: "Waiting", searching: "Searching…", done: "Done", failed: "Failed", skipped: "Skipped" };
 const headers = { "Content-Type": "application/json", "X-Intrigue-Local": "1" };
@@ -84,7 +85,7 @@ export default function AskBox({ compact = false }: { compact?: boolean }) {
     <div className="ask-head">
       <span className="ask-icon"><Icon name="spark" /></span>
       <div><p className="eyebrow">Ask Lead Hunter</p><h2>Who should I sell to?</h2>
-        <p className="subtitle">Ask in your own words. The AI uses your business profile to suggest which businesses to look for and where. You check the plan, then it finds and ranks them. Nothing is sent.</p></div>
+        <p className="subtitle">Ask in your own words. Name a place (a city or a country like the USA) and it searches there; if you name none, it uses your home market. You check the plan, then it finds and ranks them. Nothing is sent.</p></div>
     </div>
 
     {!active && <form className="ask-form" onSubmit={ask}>

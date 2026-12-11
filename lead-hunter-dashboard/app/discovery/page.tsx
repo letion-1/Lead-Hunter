@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import AiSearchPlanner from "./ai-search-planner"; // INTRIGUE_AI_SEARCH_ROUTER_V1
+import AskBox from "../components/ask-box";
 
 type Job = {
   id: string;
@@ -134,8 +135,9 @@ export default function DiscoveryPage() {
       <WorkspaceSidebar />
       <main className="main">
         <header className="topbar"><div><p className="eyebrow">Find</p><h1>Discovery Centre</h1><p className="subtitle">Discover businesses by industry and location, then review before importing.</p></div><div className="mode-label">Discovery only</div></header>
+        <AskBox compact />
         <section className="discovery-card">
-          <h2>Search a market</h2>
+          <h2>Or search one market yourself</h2>
           <p className="subtitle">One local search at a time. Results are saved separately from your existing prospects.</p>
           <AiSearchPlanner industry={industry} city={city} country={country}
             onUse={(nextIndustry, nextProvider) => { setIndustry(nextIndustry); setProvider(nextProvider); }} />

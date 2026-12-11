@@ -191,6 +191,41 @@ describe("outlook sign-in", () => {
     assert.equal(token?.refresh_token, "rt");
     assert.match(String(refresh.calls[0].init.body), /grant_type=refresh_token/);
   });
+
+  test("browser sign-in: PKCE redirect, one-time state, secret used for code and refresh", async () => {
+    process.env.MS_CLIENT_SECRET = "s3cret";
+    try {
+      assert.equal(outlook.browserSignIn(), true);
+      const url = new URL(await outlook.startBrowserSignIn("https://lh.example"));
+      assert.equal(url.origin + url.pathname, "https://login.microsoftonline.com/common/oauth2/v2.0/authorize");
+      assert.equal(url.searchParams.get("redirect_uri"), "https://lh.example/api/connections/outlook/callback");
+      assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+      assert.equal(url.searchParams.get("scope"), "offline_access User.Read Mail.Send Mail.Read");
+      const state = url.searchParams.get("state")!;
+      await assert.rejects(outlook.finishBrowserSignIn("code", "not-the-state", fakeFetch(() => json({})).fn), /expired or was not started here/);
+      const done = fakeFetch(u => u.includes("/me") ? json({ userPrincipalName: "me@outlook.example" }) : json({ access_token: "w1", refresh_token: "wr", expires_in: 3600 }));
+      assert.equal(await outlook.finishBrowserSignIn("the-code", state, done.fn), "me@outlook.example");
+      const body = new URLSearchParams(String(done.calls[0].init.body));
+      assert.equal(body.get("client_secret"), "s3cret");
+      assert.equal(body.get("code"), "the-code");
+      assert.ok((body.get("code_verifier") || "").length > 40);
+      assert.equal(outlook.readToken()?.flow, "web");
+      // The state works once only.
+      await assert.rejects(outlook.finishBrowserSignIn("the-code", state, done.fn), /expired/);
+      // Refreshing a browser sign-in sends the secret.
+      const token = outlook.readToken()!;
+      writeFileSync(path.join(folder, "connections", "microsoft.json"), JSON.stringify({ ...token, expires_at: Date.now() - 1000 }));
+      const refresh = fakeFetch(() => json({ access_token: "w2", expires_in: 3600 }));
+      assert.equal((await outlook.accessToken(refresh.fn))?.access_token, "w2");
+      assert.equal(new URLSearchParams(String(refresh.calls[0].init.body)).get("client_secret"), "s3cret");
+      // A wrong secret gets a plain explanation.
+      const url2 = new URL(await outlook.startBrowserSignIn("https://lh.example"));
+      const bad = fakeFetch(() => json({ error: "invalid_client", error_description: "AADSTS7000215: Invalid client secret provided." }, 401));
+      await assert.rejects(outlook.finishBrowserSignIn("c", url2.searchParams.get("state")!, bad.fn), /client secret is wrong or has expired/);
+    } finally {
+      delete process.env.MS_CLIENT_SECRET;
+    }
+  });
 });
 
 describe("google sheets", () => {

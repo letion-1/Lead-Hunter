@@ -22,6 +22,7 @@ export const SETTINGS: Spec[] = [
   { key: "BRAVE_STORAGE_RIGHTS_CONFIRMED", label: "Brave storage rights confirmed (1)", group: "Lead sources" },
   { key: "X_BEARER_TOKEN", label: "X API bearer token (read)", group: "Lead sources", secret: true },
   { key: "MS_CLIENT_ID", label: "Microsoft app (client) id", group: "Outlook", shared: true },
+  { key: "MS_CLIENT_SECRET", label: "Microsoft client secret (value)", group: "Outlook", secret: true, shared: true },
   { key: "MS_TENANT", label: "Microsoft tenant", group: "Outlook", shared: true },
   { key: "GOOGLE_SHEET_ID", label: "Google Sheet link or id", group: "Google Sheets" },
   { key: "GOOGLE_SERVICE_ACCOUNT_JSON", label: "Service account key (paste the JSON)", group: "Google Sheets", secret: true },

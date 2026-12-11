@@ -1,18 +1,24 @@
-// Outlook sending through Microsoft Graph, signed in with Microsoft's device-code flow:
-// Lead Hunter shows a short code, you enter it at microsoft.com/devicelogin and sign in
-// there. Lead Hunter never sees your password. Only Mail.Send, Mail.Read and the profile name are requested.
-//
-// Needs an app registration (MS_CLIENT_ID) with "Allow public client flows" turned on.
-// The sign-in token is kept in lead_data/connections/microsoft.json (git-ignored).
+// Outlook sending through Microsoft Graph. Two ways to sign in, both on Microsoft's own
+// page, so Lead Hunter never sees your password:
+//   - Browser sign-in (when MS_CLIENT_SECRET is set): "Connect Outlook" opens Microsoft's
+//     sign-in page and comes back to /api/connections/outlook/callback. This is the one to
+//     use on a hosted dashboard; it also works where a company blocks device-code sign-in.
+//   - Device code (only MS_CLIENT_ID): Lead Hunter shows a short code, you enter it at
+//     microsoft.com/devicelogin. Needs "Allow public client flows" on the app registration.
+// Only Mail.Send, Mail.Read and the profile name are requested.
+// The sign-in token is kept with the workspace's connections: lead_data/connections/ locally,
+// encrypted in Postgres when hosted.
+import { createHash, randomBytes } from "node:crypto";
 import { readConnection, writeConnection } from "./connections";
 import { setting } from "./settings";
+import { currentTenant } from "./tenant";
 
 type Fetch = typeof fetch;
 // Mail.Read lets Lead Hunter find replies, opt-outs and bounces from people it emailed.
 const SCOPES = "offline_access User.Read Mail.Send Mail.Read";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 
-export type Token = { access_token: string; refresh_token: string; expires_at: number; account: string; scope?: string };
+export type Token = { access_token: string; refresh_token: string; expires_at: number; account: string; scope?: string; flow?: "web" | "device" };
 export type DeviceCode = { device_code: string; user_code: string; verification_uri: string; expires_in: number; interval: number; message: string };
 
 // Kept next to the database (lead_data/connections/ by default), never in the repo.
@@ -22,6 +28,12 @@ const authority = () => `https://login.microsoftonline.com/${tenant()}/oauth2/v2
 export function outlookConfigured(): boolean {
   return Boolean(setting("MS_CLIENT_ID"));
 }
+/** Browser sign-in is used when the app registration has a client secret. */
+export function browserSignIn(): boolean {
+  return Boolean(setting("MS_CLIENT_ID") && setting("MS_CLIENT_SECRET"));
+}
+/** Where Microsoft sends the browser back to. Must be listed in the app registration. */
+export const redirectUri = (origin: string) => `${origin}/api/connections/outlook/callback`;
 
 export function readToken(): Token | null {
   try { return JSON.parse(readConnection("microsoft.json") || "null") as Token | null; } catch { return null; }
@@ -44,10 +56,57 @@ async function form(url: string, fields: Record<string, string>, post: Fetch): P
 /** Step 1 of signing in: get the code the person types at microsoft.com/devicelogin. */
 export async function startSignIn(post: Fetch = fetch): Promise<DeviceCode> {
   const clientId = setting("MS_CLIENT_ID");
-  if (!clientId) throw new Error("MS_CLIENT_ID is not set in lead-hunter-dashboard/.env.local.");
+  if (!clientId) throw new Error("MS_CLIENT_ID is not set. Add it on the Settings page or in the server's environment.");
   const { status, json } = await form(`${authority()}/devicecode`, { client_id: clientId, scope: SCOPES }, post);
   if (status !== 200) throw new Error(String(json.error_description || json.error || `Microsoft returned ${status}`));
   return json as unknown as DeviceCode;
+}
+
+// Pending browser sign-ins, keyed by the state parameter. Kept with the workspace's
+// connections so the callback works on any server instance (Vercel runs several).
+type Pending = { verifier: string; redirect: string; created: number; workspace: string };
+const pendingName = (state: string) => `pending/ms_${state.replace(/[^a-z0-9_-]/gi, "").slice(0, 60)}.json`;
+
+/** Browser sign-in, step 1: the Microsoft page to send the person to. */
+export async function startBrowserSignIn(origin: string): Promise<string> {
+  const clientId = setting("MS_CLIENT_ID");
+  if (!clientId || !setting("MS_CLIENT_SECRET")) throw new Error("MS_CLIENT_ID and MS_CLIENT_SECRET are needed for browser sign-in.");
+  const state = randomBytes(18).toString("base64url");
+  const verifier = randomBytes(48).toString("base64url");
+  const redirect = redirectUri(origin);
+  await writeConnection(pendingName(state), JSON.stringify({ verifier, redirect, created: Date.now(),
+    workspace: currentTenant()?.slug || "default" } satisfies Pending));
+  const query = new URLSearchParams({ client_id: clientId, response_type: "code", redirect_uri: redirect, response_mode: "query",
+    scope: SCOPES, state, prompt: "select_account", code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256" }).toString().replace(/\+/g, "%20");
+  return `${authority()}/authorize?${query}`;
+}
+
+/** Browser sign-in, step 2: Microsoft sent the person back with a code. */
+export async function finishBrowserSignIn(code: string, state: string, post: Fetch = fetch): Promise<string> {
+  let entry: Pending | undefined;
+  try { entry = JSON.parse(readConnection(pendingName(state)) || "null") || undefined; } catch { entry = undefined; }
+  await writeConnection(pendingName(state), null);
+  if (entry && Date.now() - entry.created > 15 * 60_000) entry = undefined;
+  if (!entry || entry.workspace !== (currentTenant()?.slug || "default")) {
+    throw new Error("This sign-in link expired or was not started here. Click Connect Outlook again.");
+  }
+  const { status, json } = await form(`${authority()}/token`, {
+    grant_type: "authorization_code", client_id: String(setting("MS_CLIENT_ID")), client_secret: String(setting("MS_CLIENT_SECRET")),
+    code, redirect_uri: entry.redirect, code_verifier: entry.verifier, scope: SCOPES,
+  }, post);
+  if (status !== 200 || !json.access_token) throw new Error(`Microsoft sign-in failed: ${friendly(json)}`);
+  const account = await accountName(String(json.access_token), post);
+  await saveToken({ ...toToken(json, account), flow: "web" });
+  return account;
+}
+
+/** Microsoft's error, with a plain hint for the mistakes people make most often. */
+function friendly(json: Record<string, unknown>): string {
+  const text = String(json.error_description || json.error || "no detail").split("\r\n")[0];
+  if (/AADSTS7000215|AADSTS7000222/.test(text)) return "the client secret is wrong or has expired. Make a new one in Azure and update MS_CLIENT_SECRET.";
+  if (/AADSTS50011/.test(text)) return "the redirect URI is not registered. Add the address shown on the Connections page in Azure.";
+  return text;
 }
 
 async function accountName(accessToken: string, get: Fetch): Promise<string> {
@@ -73,7 +132,7 @@ export async function pollSignIn(deviceCode: string, post: Fetch = fetch): Promi
     grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: clientId, device_code: deviceCode,
   }, post);
   if (status === 200 && json.access_token) {
-    await saveToken(toToken(json, await accountName(String(json.access_token), post)));
+    await saveToken({ ...toToken(json, await accountName(String(json.access_token), post)), flow: "device" });
     return "connected";
   }
   if (json.error === "authorization_pending" || json.error === "slow_down") return "pending";
@@ -87,11 +146,15 @@ export async function accessToken(post: Fetch = fetch): Promise<Token | null> {
   if (!token) return null;
   if (token.expires_at > Date.now()) return token;
   if (!token.refresh_token || !setting("MS_CLIENT_ID")) return null;
+  // A browser sign-in belongs to the app with its secret, so refreshing it needs the secret too.
+  const secret = token.flow === "web" ? setting("MS_CLIENT_SECRET") : undefined;
+  if (token.flow === "web" && !secret) return null;
   const { status, json } = await form(`${authority()}/token`, {
     grant_type: "refresh_token", client_id: String(setting("MS_CLIENT_ID")), refresh_token: token.refresh_token, scope: SCOPES,
+    ...(secret ? { client_secret: secret } : {}),
   }, post);
   if (status !== 200 || !json.access_token) return null;
-  const next = toToken({ ...json, refresh_token: json.refresh_token || token.refresh_token }, token.account);
+  const next = { ...toToken({ ...json, refresh_token: json.refresh_token || token.refresh_token }, token.account), flow: token.flow };
   await saveToken(next);
   return next;
 }

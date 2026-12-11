@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import WorkspaceSidebar from "../../components/workspace-sidebar";
+import { usableEmails } from "../../lib/email-quality";
 
 type Candidate = {
   key: string;
@@ -29,6 +30,9 @@ export default function DiscoveryImportPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  // On by default: most people only want businesses they can email.
+  const [emailOnly, setEmailOnly] = useState(true);
+  const bestEmail = (row: Candidate) => usableEmails([row.email, row.emails].filter(Boolean).join("; "), row.website)[0] || "";
 
   const load = useCallback(async () => {
     try {
@@ -44,7 +48,9 @@ export default function DiscoveryImportPage() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const newLeads = useMemo(() => preview?.candidates.filter(c => c.import_status === "NEW") || [], [preview]);
+  const shownRows = useMemo(() => (preview?.candidates || []).filter(c => !emailOnly || bestEmail(c)), [preview, emailOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  const withEmail = (preview?.candidates || []).filter(c => bestEmail(c)).length;
+  const newLeads = useMemo(() => shownRows.filter(c => c.import_status === "NEW"), [shownRows]);
   const possible = preview?.candidates.filter(c => c.import_status === "POSSIBLE_DUPLICATE").length || 0;
   const existing = preview?.candidates.filter(c => c.import_status === "EXISTING").length || 0;
 
@@ -103,6 +109,8 @@ export default function DiscoveryImportPage() {
               <p className="subtitle">Existing and possible-duplicate records cannot be imported automatically. Imported leads are researched and ranked automatically. Nothing is sent.</p>
             </div><a href="/discovery" className="import-back">Back to Discovery</a></div>
             <div className="import-toolbar">
+              <label className="import-email-only"><input type="checkbox" checked={emailOnly} disabled={busy}
+                onChange={e => { setEmailOnly(e.target.checked); setSelected([]); }} /> Only businesses with an email ({withEmail} of {preview.candidates.length})</label>
               <label><input type="checkbox" disabled={busy || !newLeads.length} checked={newLeads.length > 0 && selected.length === newLeads.length}
                 onChange={event => setSelected(event.target.checked ? newLeads.map(row => row.key) : [])} /> Select all new ({newLeads.length})</label>
               <button className="discovery-start" type="button" disabled={busy || selected.length === 0} onClick={() => void importSelected()}>
@@ -110,12 +118,12 @@ export default function DiscoveryImportPage() {
               </button>
             </div>
             <div className="discovery-table-scroll"><table className="discovery-table"><thead><tr><th>Import</th><th>Company</th><th>Category</th><th>Website</th><th>Published email</th><th>Match status</th></tr></thead><tbody>
-              {preview.candidates.map(row => <tr key={row.key}>
+              {shownRows.map(row => <tr key={row.key}>
                 <td><input type="checkbox" aria-label={`Import ${row.company}`} disabled={busy || row.import_status !== "NEW"} checked={selected.includes(row.key)} onChange={() => toggle(row.key)} /></td>
                 <td><strong>{row.company}</strong><div className="import-subline">{row.address || "Address not listed"}</div></td>
                 <td>{row.category || "Unknown"}</td>
                 <td>{row.website ? <span title={row.website}>{row.website.length > 32 ? row.website.slice(0, 32) + "..." : row.website}</span> : "Not listed"}</td>
-                <td>{row.email ? <span className="discovery-email-value" title={row.emails || row.email}>{row.email}</span> : <span className="discovery-email-empty">{row.email_status === "no_website" ? "No website" : row.email_status === "not_found" ? "Not found" : "Not scanned"}</span>}</td>
+                <td>{bestEmail(row) ? <span className="discovery-email-value" title={row.emails || row.email}>{bestEmail(row)}</span> : <span className="discovery-email-empty">{row.email ? "Only a website-software address" : row.email_status === "no_website" ? "No website" : row.email_status === "not_found" ? "Not found" : "Not scanned"}</span>}</td>
                 <td><span className={`import-status import-${row.import_status.toLowerCase()}`}>{row.import_status.replaceAll("_", " ")}</span><div className="import-subline">{row.match_reason}</div></td>
               </tr>)}
             </tbody></table></div>

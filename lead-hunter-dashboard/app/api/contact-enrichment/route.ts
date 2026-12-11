@@ -1,6 +1,7 @@
 import { parse } from "csv-parse/sync";
 import { getProspect, listProspects } from "../../lib/db";
 import { CONTACTS_FILE } from "../../lib/contact-enrichment-run";
+import { isJunkEmail, matchesWebsite, usableEmails } from "../../lib/email-quality";
 import { readStored } from "../../lib/files";
 import { runJob } from "../../lib/jobs";
 import { isLocalRequest, isLocalWrite } from "../../lib/local-request";
@@ -15,24 +16,28 @@ export async function GET(request: Request) {
     const raw = await readStored(CONTACTS_FILE) || "";
     // INTRIGUE_DISCOVERY_EMAIL_V1: add newly imported, scraper-discovered contacts
     // without overwriting the separate verified website-scan CSV.
-    const contacts = (raw.trim() ? parse(raw, { columns: true, bom: true, skip_empty_lines: true }) : []) as Array<Record<string, string>>;
+    // A damaged row in the scan file must not hide every email on the Prospects page.
+    let contacts: Array<Record<string, string>> = [];
+    try {
+      contacts = (raw.trim() ? parse(raw, { columns: true, bom: true, skip_empty_lines: true, relax_column_count: true, relax_quotes: true }) : []) as Array<Record<string, string>>;
+    } catch (error) { console.error("Contacts file could not be read; showing imported emails only", error); }
     const imported = (await listProspects()).filter(row => row.origin === "imported");
     const known = new Set(contacts.filter(row => row.email).map(row => row.lead_number + "|" + row.email.toLowerCase()));
     for (const row of imported) {
       if (!row.lead_number) continue;
-      const found = (row.emails || row.email || "").match(/[A-Z0-9][A-Z0-9._%+\-]*@[A-Z0-9.\-]+\.[A-Z]{2,24}/gi) || [];
-      for (const value of found) {
-        const email = value.toLowerCase();
+      // Found during the search, on the business's website. On its own web domain it counts as verified.
+      for (const email of usableEmails([row.email, row.emails].filter(Boolean).join("; "), row.website)) {
+        const ownDomain = matchesWebsite(email, row.website);
         const key = row.lead_number + "|" + email;
         if (known.has(key)) continue;
         known.add(key);
         contacts.push({ lead_number: row.lead_number, company: row.company || "", website: row.website || "", email,
-          source_url: "", contact_type: /^(info|kontakt|contact|service|sales|office|hello|support)@/i.test(email) ? "generic" : "named_or_role",
-          status: "scraper_discovered", checked_at: row.imported_at || "",
+          source_url: ownDomain ? row.website || "" : "", contact_type: /^(info|kontakt|contact|service|sales|office|hello|support)@/i.test(email) ? "generic" : "named_or_role",
+          status: ownDomain ? "published_unverified" : "scraper_discovered", checked_at: row.imported_at || "",
           notes: "Discovered by Google Maps scraper website-email mode; exact source page and deliverability not verified" });
       }
     }
-    return Response.json({ contacts }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ contacts: contacts.filter(row => !row.email || !isJunkEmail(row.email)) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Contact enrichment list failed", error);
     return Response.json({ error: "Contact listing failed" }, { status: 500 });

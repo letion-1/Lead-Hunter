@@ -21,7 +21,7 @@ import { setting } from "./settings";
 type Fetch = typeof fetch;
 
 export type HuntSearch = { industry: string; city: string; country: string; why: string };
-export type HuntPlan = { question: string; summary: string; service: ServiceId | ""; perSearch: number; searches: HuntSearch[]; source: "ai" | "starter" };
+export type HuntPlan = { question: string; summary: string; service: ServiceId | ""; perSearch: number; searches: HuntSearch[]; source: "ai" | "starter"; emailOnly?: boolean };
 export type SearchState = HuntSearch & { state: "waiting" | "searching" | "done" | "failed" | "skipped"; found: number; added: number; message: string };
 export type Hunt = {
   id: string; status: "queued" | "running" | "completed" | "failed" | "stopped"; plan: HuntPlan; searches: SearchState[];
@@ -100,6 +100,8 @@ export function cleanPlan(input: unknown): HuntPlan {
     service: (SERVICE_IDS as readonly string[]).includes(service) ? service as ServiceId : "",
     perSearch: (PER_SEARCH as readonly number[]).includes(per) ? per : 20,
     searches, source: raw.source === "starter" ? "starter" : "ai",
+    // Only add businesses with a usable email (on unless the person switched it off).
+    emailOnly: raw.emailOnly !== false,
   };
 }
 
@@ -271,6 +273,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
   };
   const added: string[] = [];
   let known = 0;
+  let noEmail = 0;
   let stopped = false;
   try {
     await update({ status: "running", step: "Starting" });
@@ -289,12 +292,15 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
         if (result?.status !== "completed") throw new Error(result?.message || "The search found nothing.");
         // Only businesses that are not in the list yet are added (see discoveryCandidates for how a match is found).
         const candidates = await discoveryCandidates(job.id);
-        const rows = candidates.filter(c => c.import_status === "NEW").map(c => prospectRow(c, job.id));
+        const fresh = candidates.filter(c => c.import_status === "NEW").map(c => prospectRow(c, job.id));
+        const rows = hunt.plan.emailOnly === false ? fresh : fresh.filter(row => row.email);
+        noEmail += fresh.length - rows.length;
         if (rows.length) await insertImportedProspects(rows);
         added.push(...rows.map(r => r.lead_number));
-        known += candidates.length - rows.length;
+        known += candidates.length - fresh.length;
         await update({ added: added.length, known, searches: mark({ state: "done", found: candidates.length, added: rows.length,
-          message: candidates.length > rows.length ? `${candidates.length - rows.length} already in your list, not added again` : "" }) });
+          message: [candidates.length > fresh.length ? `${candidates.length - fresh.length} already in your list` : "",
+            fresh.length > rows.length ? `${fresh.length - rows.length} skipped, no email` : ""].filter(Boolean).join(" · ") }) });
       } catch (error) {
         await update({ searches: mark({ state: "failed", message: error instanceof Error ? error.message.slice(0, 240) : "Search failed" }) });
       }
@@ -308,7 +314,9 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
     }
     if (!added.length) {
       await update({ status: "completed", step: "", searches: skipped, finishedAt: new Date().toISOString(),
-        message: known
+        message: noEmail
+          ? `No new businesses with an email this time (${noEmail} new ones had no email${known ? `, ${known} were already in your list` : ""}). Try other industries or cities, or switch off "Only businesses with an email".`
+          : known
           ? `No new businesses this time: all ${known} found were already in your list, so nothing was added twice. Try other industries or cities.`
           : "No new businesses this time: the searches found nothing. Try other industries or cities." });
       return { added: 0, researched: 0 };
@@ -322,6 +330,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
     await update({ status: "completed", step: "", researched: leads.length, finishedAt: new Date().toISOString(),
       message: `Found ${added.length} new ${added.length === 1 ? "business" : "businesses"} and ranked them.` +
         (known ? ` ${known} more ${known === 1 ? "was" : "were"} already in your list and ${known === 1 ? "was" : "were"} not added again.` : "") +
+        (noEmail ? ` ${noEmail} without an email ${noEmail === 1 ? "was" : "were"} left out.` : "") +
         " Open Top opportunities to see the best fits, or Prospects to see this batch." });
     return { added: added.length, researched: leads.length };
   } catch (error) {

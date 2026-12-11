@@ -7,6 +7,7 @@ import { reconcileDiscoveryRows } from "../api/discovery/contact-reconcile"; // 
 import { database } from "./db";
 import { jobFile } from "./discovery-run";
 import { readStored } from "./files";
+import { usableEmails } from "./email-quality";
 import { companyKey, domainKey as domain, normalizeName as normalize, phoneKey } from "./identity";
 
 export type Row = Record<string, string>;
@@ -91,14 +92,16 @@ export async function discoveryCandidates(jobId: string): Promise<Candidate[]> {
 
 /** The prospect record for a new discovery row: pending, unresearched, not cleared for contact. */
 export function prospectRow(item: Candidate, jobId: string): Row {
+  const usable = usableEmails([item.email, item.emails].filter(Boolean).join("; "), item.website);
   return {
     lead_number: "imp-" + item.key,
     company: item.company.trim(),
     website: item.website || "",
     phone: item.phone || "",
-    email: item.email || "",
-    emails: item.emails || "",
-    email_status: item.email_status || "not_scanned",
+    // Only usable addresses: software and placeholder addresses the scan picked up are dropped.
+    email: usable[0] || "",
+    emails: usable.join("; "),
+    email_status: usable.length ? "found" : item.email ? "not_found" : item.email_status || "not_scanned",
     source_url: "",
     source_quote: item.signal || "",
     fit_hypothesis: "",

@@ -136,6 +136,17 @@ describe("postgres", () => {
     assert.equal((await jobs.readJob(id))?.status, "done");
     assert.equal((await jobs.openJobs()).length, 0);
   });
+
+  test("Ready for draft queues research behind a run that is already going, and skips leads researched by then", async () => {
+    const runner = await import("../app/lib/research-runner.ts");
+    assert.equal(await runner.startResearch({ limit: 1, ai: false, leads: ["imp-aaaaaaaaaaaaaaaaaaaaaaaa"] }), "started");
+    assert.equal(await runner.startResearch({ limit: 1, ai: false, leads: ["imp-bbbbbbbbbbbbbbbbbbbbbbbb"] }), "busy", "without queue it still says busy");
+    assert.equal(await runner.startResearch({ limit: 1, ai: false, leads: ["imp-bbbbbbbbbbbbbbbbbbbbbbbb"], queue: true, onlyNew: true }), "queued");
+    assert.equal((await jobs.openJobs("research_batch")).length, 2, "the worker runs it after the first one");
+    for (const job of await jobs.openJobs("research_batch")) await jobs.finishJob(job.id, true, {});
+    // LEAD was researched in the first test, so the queued run has nothing left to do (no Python started).
+    assert.deepEqual(await runner.runResearchBatch({ limit: 1, ai: false, leads: [LEAD], onlyNew: true }), { code: 0 });
+  });
 });
 
 test("the embedded table definitions match db/*.sql (run node tools/embed-sql.mjs after editing them)", async () => {

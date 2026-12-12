@@ -38,9 +38,11 @@ export async function POST(request: Request) {
         if (!(await getResearchData(id))) unresearched.push(id);
       }
       const research = unresearched.length
-        ? await startResearch({ limit: unresearched.length, ai: Boolean(setting("OPENROUTER_API_KEY")), leads: unresearched.slice(0, 200) })
+        ? await startResearch({ limit: unresearched.length, ai: Boolean(setting("OPENROUTER_API_KEY")), leads: unresearched,
+          queue: true, onlyNew: true })
         : "none";
-      return Response.json({ ok: true, picked: picked.length, researching: research === "started" ? unresearched.length : 0, research });
+      return Response.json({ ok: true, picked: picked.length,
+        researching: research === "started" || research === "queued" ? unresearched.length : 0, research });
     }
     let rejected = 0;
     for (const id of new Set(leads)) {

@@ -1,5 +1,6 @@
 // Outreach drafts: list, create from evidence, regenerate, and save edits. Nothing is ever sent here.
-import { allProposals, listProspects, reviewerName } from "../../lib/db";
+import { allProposals, getResearchData, listProspects, reviewerName } from "../../lib/db";
+import { isRunning, readResearchJob } from "../../lib/research-runner";
 import { usableEmails } from "../../lib/email-quality";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { isServiceId, polishOutreach } from "../../lib/outreach";
@@ -30,6 +31,8 @@ export async function GET(request: Request) {
         email: usableEmails([lead.email, lead.emails].filter(Boolean).join("; "), lead.website)[0] || "",
         human_decision: lead.human_decision,
         eligible: evidence.length > 0,
+        // Researched but nothing usable found, as opposed to not researched yet.
+        researched: evidence.length > 0 || Boolean(await getResearchData(lead.lead_number)),
         // Services that verified evidence supports, best first; the first one is the suggestion.
         services: [...new Set(evidence.map(e => e.service))],
         evidence: evidence[0] || null,
@@ -41,7 +44,11 @@ export async function GET(request: Request) {
         ...await stageOf(lead.lead_number),
       };
     }));
-    return Response.json({ records, aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) },
+    const job = await readResearchJob();
+    const research = isRunning(job) && job
+      ? { running: true, queued: Boolean(job.queued), done: job.done || 0, total: job.total || 0 }
+      : { running: false, queued: false, done: 0, total: 0 };
+    return Response.json({ records, research, aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Draft listing failed", error);

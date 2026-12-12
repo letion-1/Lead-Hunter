@@ -173,6 +173,17 @@ The **Ads** page builds a Facebook and Instagram campaign from a website:
 
 Building runs as a job (`ads_build`): on the worker when hosted, so after merging, the PC worker needs `git pull` and a restart. Every approval, Meta step, launch and pause is logged in `ad_events`. For your own ad account Meta's standard access is enough; advanced access (app review, business verification) is only needed to manage other businesses' ad accounts.
 
+## Video studio (AI video ads and clips)
+
+The **Video studio** page (`/studio`) makes short ads and social videos shot by shot, through OpenRouter. It is **off by default**: until `VIDEO_STUDIO_ENABLED` is `1` (Settings > Video studio) you can plan videos, but nothing is generated or spent.
+
+1. **Start** from a recipe (product hero, property tour, service promo, scroll-stopper, film teaser), a blank shot, an ad on the Ads page ("Make a video ad from this", which reuses the ad's chosen pictures), or let the AI plan the shots from a brief.
+2. **Pictures first**: each shot gets a still from `VIDEO_IMAGE_MODEL` (default `google/gemini-2.5-flash-image`, "Nano Banana") in the video's format and style, so the look is right before any video money is spent.
+3. **Animate**: each still is the first frame of a clip from `VIDEO_MODEL` (default `bytedance/seedance-2.5`), with the shot's camera move and the style from the preset library (`app/lib/video-presets.ts`).
+4. **Finish** (on the worker, with ffmpeg): clips are joined in order, captions and a music track you upload (MP3/M4A/WAV, up to 4 MB) are added, and the video can be upscaled 2x with `black-forest-labs/flux-video-upscale`.
+
+**Money**: every paid step shows its price line by line first (live prices from OpenRouter's `/api/v1/videos/models`, with list prices as fallback). Only an owner or admin can confirm, the server recomputes the price and refuses if anything changed, and one click never spends more than `VIDEO_MAX_SPEND_USD` (default 15). What OpenRouter really charged is shown per project and logged in `video_events`. Finished videos are listed by `finishedVideos()` in `app/video-store.ts` for the social posting phase. New job kind `video_studio`: after merging, the PC worker needs `git pull` and a restart, and ffmpeg (`winget install Gyan.FFmpeg`).
+
 ## Workspaces, team and hosting
 
 Lead Hunter can hold several businesses. Each **workspace** has its own database file, connections, media, job files and keys, so one business never sees another's prospects, emails or posts. The existing data is the **default** workspace (`lead_data/lead_hunter.db`). New workspaces live in `lead_data/workspaces/<name>/`. `lead_data/control.db` holds the workspaces, users, roles, sign-in sessions and the audit log.

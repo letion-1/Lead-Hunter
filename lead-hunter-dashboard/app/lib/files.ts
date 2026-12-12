@@ -97,7 +97,8 @@ async function ensureBucket(): Promise<void> {
   bucketChecked = true;
 }
 
-const TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".mp4": "video/mp4", ".webp": "image/webp" };
+const TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".mp4": "video/mp4", ".webp": "image/webp",
+  ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav" };
 export const mediaType = (rel: string) => TYPES[path.extname(rel).toLowerCase()] || "application/octet-stream";
 
 /** Postgres mode: upload a media file a worker made on disk. Local mode: nothing to do. */
@@ -139,4 +140,20 @@ export async function mediaToDisk(rel: string): Promise<boolean> {
 export async function removeMedia(rel: string): Promise<void> {
   await rm(diskPath(rel), { force: true }).catch(() => undefined);
   if (usePostgres() && storageReady()) await storage("DELETE", `object/${BUCKET()}/${objectPath(rel)}`).catch(() => undefined);
+}
+
+/**
+ * Postgres mode: a link to a media file that works for a few hours without signing in,
+ * for services that fetch a file themselves (video upscaling). Null in local mode.
+ */
+export async function signedMediaUrl(rel: string, seconds = 3 * 3600): Promise<string | null> {
+  if (!usePostgres() || !storageReady()) return null;
+  const response = await fetch(`${String(process.env.SUPABASE_URL).replace(/\/$/, "")}/storage/v1/object/sign/${BUCKET()}/${objectPath(rel)}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`, apikey: String(process.env.SUPABASE_SERVICE_ROLE_KEY), "Content-Type": "application/json" },
+    body: JSON.stringify({ expiresIn: seconds }),
+  });
+  if (!response.ok) return null;
+  const json = await response.json().catch(() => ({})) as { signedURL?: string };
+  return json.signedURL ? `${String(process.env.SUPABASE_URL).replace(/\/$/, "")}/storage/v1${json.signedURL}` : null;
 }

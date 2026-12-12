@@ -1,7 +1,7 @@
 // One small icon set for the whole app (SF Symbols-like line icons).
 export type IconName =
   | "home" | "spark" | "chart" | "people" | "compass" | "tray" | "flask" | "paperplane"
-  | "megaphone" | "plug" | "gear" | "arrow" | "menu" | "close" | "check" | "shield" | "search" | "inbox" | "target";
+  | "megaphone" | "plug" | "gear" | "arrow" | "menu" | "close" | "check" | "shield" | "search" | "inbox" | "target" | "film";
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const base = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true as const };
@@ -23,6 +23,7 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     case "shield": return <svg {...base}><path d="M12 3.5 5 6v5.5c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9V6z"/><path d="m9 12 2 2 4-4"/></svg>;
     case "search": return <svg {...base}><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>;
     case "target": return <svg {...base}><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>;
+    case "film": return <svg {...base}><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m10 9.5 4.5 2.5-4.5 2.5z"/><path d="M3.5 9h2M3.5 15h2M18.5 9h2M18.5 15h2"/></svg>;
     case "inbox": return <svg {...base}><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m4 6.5 8 6 8-6"/></svg>;
     default: return <svg {...base}><path d="M5 5l14 14M19 5 5 19"/></svg>;
   }

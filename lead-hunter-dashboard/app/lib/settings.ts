@@ -50,6 +50,11 @@ export const SETTINGS: Spec[] = [
   { key: "META_DSA_NAME", label: "Advertiser name shown in the EU (who pays for the ads)", group: "Ads" },
   { key: "ADS_IMAGE_MODEL", label: "Picture model on OpenRouter", group: "Ads", shared: true },
   { key: "ADS_DAILY_BUDGET_MAX", label: "Highest daily budget allowed (EUR)", group: "Ads", shared: true },
+  { key: "VIDEO_STUDIO_ENABLED", label: "Video studio on (1 = on; off until you start making videos)", group: "Video studio" },
+  { key: "VIDEO_MODEL", label: "Video model on OpenRouter (default bytedance/seedance-2.5)", group: "Video studio", shared: true },
+  { key: "VIDEO_IMAGE_MODEL", label: "Still picture model on OpenRouter (default Nano Banana)", group: "Video studio", shared: true },
+  { key: "VIDEO_STILL_COST_USD", label: "Price of one still picture (USD, default 0.04)", group: "Video studio", shared: true },
+  { key: "VIDEO_MAX_SPEND_USD", label: "Most one click may spend (USD, default 15)", group: "Video studio", shared: true },
 ];
 const SPEC = new Map(SETTINGS.map(spec => [spec.key, spec]));
 export const isSettingKey = (key: unknown): key is string => typeof key === "string" && SPEC.has(key);

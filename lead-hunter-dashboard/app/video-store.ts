@@ -11,7 +11,7 @@
 //
 // Money: every step that calls a paid model first shows its price (quote()). The person
 // confirms that exact price; startRun() recomputes it and refuses if anything changed, if
-// it is above VIDEO_MAX_SPEND_USD, or if the studio is switched off (VIDEO_STUDIO_ENABLED).
+// it is above VIDEO_MAX_SPEND_USD, or if the studio was switched off (VIDEO_STUDIO_ENABLED = 0).
 // What OpenRouter really charged is added to spent_usd and logged in video_events.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -50,7 +50,8 @@ export const MAX_SHOTS = 8;
 const STUCK_MINUTES = 45;
 const FILE = /^video\/[a-z0-9]{12}\/[a-z0-9-]{1,48}\.(png|jpg|webp|mp4|mp3|m4a|wav)$/;
 export const validVideoFile = (file: string) => FILE.test(file);
-export const studioEnabled = () => setting("VIDEO_STUDIO_ENABLED") === "1";
+/** On unless switched off with VIDEO_STUDIO_ENABLED = 0. Every paid step still needs a confirmed price. */
+export const studioEnabled = () => (setting("VIDEO_STUDIO_ENABLED") || "1").trim() !== "0";
 
 const blankAsset = (): Asset => ({ file: "", state: "none", error: "", cost: 0, prompt: "", started: "" });
 const DEFAULTS: VideoSettings = {
@@ -294,7 +295,7 @@ export async function quote(project: Project, action: Action, wanted: string[] =
   let note = "";
   const set = project.settings;
   const model = modelFor(models, set.model || videoModelId());
-  if (!studioEnabled()) blocker = "The Video studio is switched off. Turn it on in Settings > Video studio (VIDEO_STUDIO_ENABLED = 1).";
+  if (!studioEnabled()) blocker = "The Video studio is switched off. Turn it on in Settings > Video studio (clear 'Video studio on' or set it to 1).";
   else if (!setting("OPENROUTER_API_KEY")) blocker = "Add the OpenRouter key in Settings > AI.";
   else if (busy(project)) blocker = "Wait until the current step is finished.";
   else if (!shots.length) blocker = action === "stills" ? "Every shot has a picture. Pick a shot to make its picture again." : "Every shot has a clip. Pick a shot to make it again.";

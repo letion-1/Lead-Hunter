@@ -147,6 +147,8 @@ describe("Video studio", () => {
     const { fn } = fakeOpenRouter();
     const project = await store.createProject({ recipe: "product_hero" });
     process.env.VIDEO_STUDIO_ENABLED = "";
+    assert.equal(store.studioEnabled(), true, "on by default");
+    process.env.VIDEO_STUDIO_ENABLED = "0";
     const off = await store.quote(project, "stills", [], fn);
     assert.match(String(off.blocker), /switched off/);
     assert.equal(off.total_usd, 0.12);

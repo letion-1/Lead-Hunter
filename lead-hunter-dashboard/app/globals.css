@@ -874,3 +874,9 @@ blockquote{margin:0;border-left:3px solid var(--accent);padding:14px 16px;backgr
 .overview-grid.overview-grid-single{grid-template-columns:1fr}
 a.metric-link{text-decoration:none;color:inherit;transition:transform .12s,border-color .12s}
 a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
+.picked-summary{border:1px solid var(--line,rgba(0,0,0,.08));border-radius:14px;padding:12px 14px;margin:0 0 12px;font-size:13px;line-height:1.5}
+.picked-summary p{margin:0 0 4px}
+.picked-summary ul{margin:0 0 8px;padding-left:18px}
+.picked-summary li{margin:2px 0}
+.picked-summary small{display:block;color:var(--text-3);font-size:12px;margin-top:6px}
+.picked-summary .proposal-primary{width:100%;margin-top:4px}

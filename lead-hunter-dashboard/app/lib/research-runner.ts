@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { pythonExe, rootDir } from "./db";
+import { getResearchData, pythonExe, rootDir } from "./db";
 import { readStored, syncToStore } from "./files";
 import { openJobs, startJob, usesWorker } from "./jobs";
 import { workerEnv } from "./settings";
@@ -33,9 +33,10 @@ export function isRunning(job: ResearchJob | null): boolean {
   return Boolean(job && job.status === "running" && Date.now() - Date.parse(job.started_at) < 3 * 3600_000);
 }
 
-export type StartResult = "started" | "busy" | "unavailable";
+export type StartResult = "started" | "queued" | "busy" | "unavailable";
+type BatchOptions = { limit: number; ai: boolean; leads?: string[]; queue?: boolean; onlyNew?: boolean };
 
-function batchArgs(options: { limit: number; ai: boolean; leads?: string[] }): string[] {
+function batchArgs(options: BatchOptions): string[] {
   const leads = options.leads || [];
   const args = [batchScript(), "--limit", String(leads.length || options.limit)];
   for (const lead of leads) args.push("--lead", lead);
@@ -44,8 +45,14 @@ function batchArgs(options: { limit: number; ai: boolean; leads?: string[] }): s
 }
 
 /** Research the next `limit` prospects, or exactly the given leads. Never sends anything. */
-export async function startResearch(options: { limit: number; ai: boolean; leads?: string[] }): Promise<StartResult> {
-  if (isRunning(await readResearchJob())) return "busy";
+// queue: with the worker, a run that is already going does not block this one: the worker
+// takes jobs one at a time, so it runs straight after. onlyNew: skip leads researched by then.
+export async function startResearch(options: BatchOptions): Promise<StartResult> {
+  if (isRunning(await readResearchJob())) {
+    if (!options.queue || !usesWorker()) return "busy";
+    await startJob("research_batch", options);
+    return "queued";
+  }
   if (usesWorker()) {
     await startJob("research_batch", options);
     return "started";
@@ -61,7 +68,14 @@ export async function startResearch(options: { limit: number; ai: boolean; leads
 
 /** Worker: run the batch to the end, copying its progress file up every few seconds. */
 export async function runResearchBatch(input: Record<string, unknown>): Promise<{ code: number | null }> {
-  const options = input as { limit: number; ai: boolean; leads?: string[] };
+  const options = { ...input } as BatchOptions;
+  if (options.onlyNew && options.leads?.length) {
+    const left: string[] = [];
+    for (const lead of options.leads) if (!(await getResearchData(lead))) left.push(lead);
+    if (!left.length) return { code: 0 };
+    options.leads = left;
+    options.limit = left.length;
+  }
   const python = pythonExe();
   if (!existsSync(python) || !existsSync(batchScript())) throw new Error("Python or lead_research_batch.py is missing on the worker.");
   const child = spawn(python, batchArgs(options), { cwd: rootDir, windowsHide: true, shell: false, stdio: "ignore", env: workerEnv() });

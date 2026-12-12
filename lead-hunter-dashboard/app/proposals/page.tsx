@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { statusLabel, statusTone } from "../components/status-labels";
 import SendPanel from "../components/send-panel";
@@ -20,12 +20,18 @@ type EvidenceView = { service: ServiceId; signal: string; label: string; url: st
 type RecordView = {
   lead_number: string; company: string; website: string; email: string; human_decision: string;
   services: ServiceId[]; evidence: EvidenceView | null;
-  eligible: boolean; stale: boolean; draft: Proposal | null;
+  eligible: boolean; researched: boolean; stale: boolean; draft: Proposal | null;
   content_hash: string; approved: boolean; approval_blocker: string | null;
   stage: keyof typeof STAGE_LABELS; due_at: string; interested: boolean;
 };
 type ApprovalEvent = { id: number; action: "APPROVED" | "REVOKED" | "INVALIDATED"; actor: string; reason: string; created_at: string };
-type Payload = { records: RecordView[]; aiConfigured: boolean };
+type ResearchState = { running: boolean; queued: boolean; done: number; total: number };
+type Payload = { records: RecordView[]; aiConfigured: boolean; research?: ResearchState };
+
+/** Ticked on Prospects and pressed "Ready for draft" (stored as a shortlist decision), not emailed yet. */
+const isPicked = (row: RecordView) => row.human_decision === "SHORTLIST" && row.stage === "not_contacted";
+/** Order inside "Ready for draft": ones you can draft now, then saved drafts, then ones still waiting. */
+const pickedRank = (row: RecordView) => row.draft ? (row.approved ? 2 : 1) : row.eligible ? 0 : row.researched ? 4 : 3;
 
 const options: { id: ServiceId; label: string }[] = [
   { id: "ai_receptionist", label: "AI Receptionist" },
@@ -73,18 +79,23 @@ export default function ProposalPage() {
   const [notes, setNotes] = useState("");
   const [focusMode, setFocusMode] = useState(false);
   const [approvalHistory, setApprovalHistory] = useState<ApprovalEvent[]>([]);
+  const firstLoad = useRef(true);
 
   async function refresh() {
     const response = await fetch("/api/proposals", { cache: "no-store" });
     const json: Payload & { error?: string } = await response.json();
     if (!response.ok) throw new Error(json.error || "Could not read proposals");
-    // ?filter=PICKED (from "Ready for draft" on Prospects) opens the picked leads, once.
-    if (!payload && new URLSearchParams(window.location.search).get("filter") === "PICKED") setFilter("PICKED");
+    // The leads picked with "Ready for draft" on Prospects open first, on every visit, until they are emailed.
+    const picked = json.records.filter(isPicked).sort((a, b) => pickedRank(a) - pickedRank(b));
+    const openPicked = firstLoad.current && (picked.length > 0 || new URLSearchParams(window.location.search).get("filter") === "PICKED");
+    if (openPicked) setFilter("PICKED");
+    firstLoad.current = false;
     setPayload(json);
     setSelectedId(previous => {
       if (previous && json.records.some(row => row.lead_number === previous)) return previous;
       const fromUrl = new URLSearchParams(window.location.search).get("lead");
-      return json.records.find(row => row.lead_number === fromUrl)?.lead_number || json.records.find(row => row.draft)?.lead_number || json.records.find(row => row.eligible)?.lead_number || json.records[0]?.lead_number || "";
+      const pool = openPicked && picked.length ? picked : json.records;
+      return json.records.find(row => row.lead_number === fromUrl)?.lead_number || pool.find(row => row.eligible && !row.draft)?.lead_number || pool.find(row => row.draft)?.lead_number || pool.find(row => row.eligible)?.lead_number || pool[0]?.lead_number || "";
     });
   }
   useEffect(() => { void refresh().catch(e => setError(String(e))); }, []);
@@ -136,10 +147,11 @@ export default function ProposalPage() {
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
   }, [isDirty]);
 
-  const filtered = useMemo(() => (payload?.records || []).filter(row => {
+  const filtered = useMemo(() => {
+    const rows = (payload?.records || []).filter(row => {
     const matches = row.company.toLowerCase().includes(search.trim().toLowerCase());
     if (filter === "READY") return matches && row.eligible && !row.draft;
-    if (filter === "PICKED") return matches && row.human_decision === "SHORTLIST" && row.stage === "not_contacted";
+    if (filter === "PICKED") return matches && isPicked(row);
     if (filter === "DRAFT") return matches && Boolean(row.draft);
     if (filter === "APPROVED") return matches && row.approved;
     if (filter === "RESEARCH") return matches && !row.eligible;
@@ -147,7 +159,46 @@ export default function ProposalPage() {
     if (filter === "DUE") return matches && row.stage === "due";
     if (filter === "REPLIED") return matches && ["replied", "opted_out", "bounced"].includes(row.stage);
     return matches;
-  }), [payload, search, filter]);
+    });
+    return filter === "PICKED" ? rows.sort((a, b) => pickedRank(a) - pickedRank(b)) : rows;
+  }, [payload, search, filter]);
+  const picked = useMemo(() => {
+    const all = (payload?.records || []).filter(isPicked);
+    return {
+      total: all.length,
+      ready: all.filter(row => row.eligible && !row.draft).length,
+      drafted: all.filter(row => row.draft).length,
+      waiting: all.filter(row => !row.eligible && !row.draft && !row.researched).map(row => row.lead_number),
+      nothing: all.filter(row => !row.eligible && !row.draft && row.researched).length,
+    };
+  }, [payload]);
+  const researching = Boolean(payload?.research?.running);
+  // While picked leads are still being researched, check every 20 seconds so they turn "Ready to draft" by themselves.
+  useEffect(() => {
+    if (!picked.waiting.length || !researching) return;
+    const timer = setInterval(() => { void refresh().catch(() => undefined); }, 20000);
+    return () => clearInterval(timer);
+  }, [picked.waiting.length, researching]);
+
+  async function researchPicked() {
+    if (!picked.waiting.length || busy) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch("/api/leads/bulk", { method: "POST", headers: { "Content-Type": "application/json", "x-intrigue-local": "1" },
+        body: JSON.stringify({ action: "draft", lead_numbers: picked.waiting }) });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.error || "Could not start the research");
+      setMessage(json.research === "busy"
+        ? "Another research run is still going. Press this again when it has finished."
+        : json.research === "unavailable" ? "Research can't run here: Python or the research script is missing."
+        : `Researching ${json.researching} businesses. They move to "Ready to draft" as each one is done.`);
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  const rowState = (row: RecordView) => row.stage !== "not_contacted" ? STAGE_LABELS[row.stage] + (row.interested ? " · interested" : "")
+    : row.approved ? "Approved for outreach" : row.draft ? "Saved draft" : row.eligible ? "Evidence ready"
+    : row.researched ? "Nothing specific found on their website" : researching ? "Being researched…" : "Not researched yet";
   const stats = useMemo(() => {
     const all = payload?.records || [];
     return {
@@ -286,8 +337,8 @@ export default function ProposalPage() {
             <input aria-label="Search companies" value={search} placeholder="Search prospects..." onChange={e => setSearch(e.target.value)} />
             <select aria-label="Filter proposals" value={filter} onChange={e => setFilter(e.target.value)}>
               <option value="ALL">All prospects</option>
-              <option value="PICKED">Picked on Prospects</option>
-              <option value="READY">Ready for draft</option>
+              <option value="PICKED">Ready for draft (picked)</option>
+              <option value="READY">Evidence found, no draft yet</option>
               <option value="DRAFT">Saved drafts</option>
               <option value="APPROVED">Approved for outreach</option>
               <option value="RESEARCH">Needs research</option>
@@ -296,12 +347,25 @@ export default function ProposalPage() {
               <option value="REPLIED">Replied, opted out or bounced</option>
             </select>
           </div>
+          {filter === "PICKED" && <div className="picked-summary" role="status">
+            <p><strong>{picked.total}</strong> picked for drafting{picked.total ? ":" : "."}</p>
+            {picked.total > 0 && <ul>
+              <li><strong>{picked.ready}</strong> ready to draft now</li>
+              {picked.drafted > 0 && <li><strong>{picked.drafted}</strong> already drafted</li>}
+              {picked.waiting.length > 0 && <li><strong>{picked.waiting.length}</strong> {researching ? "being researched, they appear here as each is done" : "not researched yet"}</li>}
+              {picked.nothing > 0 && <li><strong>{picked.nothing}</strong> with nothing specific on their website to write about</li>}
+            </ul>}
+            {picked.waiting.length > 0 && !researching && <button type="button" className="proposal-primary" disabled={busy} onClick={() => void researchPicked()}>
+              Research these {picked.waiting.length} now</button>}
+            {picked.waiting.length > 0 && researching && payload?.research?.total ? <small>Research run: {payload.research.done} of {payload.research.total} done.</small> : null}
+            {picked.total === 0 && <small>Tick leads on Prospects and press Ready for draft. They stay here until they are emailed.</small>}
+          </div>}
           <div className="lead-list">{filtered.map(row => <button
             key={row.lead_number} type="button" onClick={() => selectBusiness(row.lead_number)}
             className={"lead-item " + (row.lead_number === selectedId ? "selected" : "")}>
             <span className="lead-name">{row.company}</span>
-            <span className="lead-meta">{row.stage !== "not_contacted" ? STAGE_LABELS[row.stage] + (row.interested ? " · interested" : "") : row.approved ? "Approved for outreach" : row.draft ? "Saved draft" : row.eligible ? "Evidence ready" : "Research needed"}</span>
-            <span className={`status-pill status-${statusTone(row.stale ? "source_quote_unverified" : row.approved ? "APPROVED" : row.draft ? "DRAFT" : row.eligible ? "evidence_only" : "not_analyzed")}`}>{row.stale ? "Evidence changed" : row.approved ? "Approved" : row.draft ? "Draft" : row.eligible ? "Ready to draft" : statusLabel("not_analyzed")}</span>
+            <span className="lead-meta">{rowState(row)}</span>
+            <span className={`status-pill status-${statusTone(row.stale ? "source_quote_unverified" : row.approved ? "APPROVED" : row.draft ? "DRAFT" : row.eligible ? "evidence_only" : "not_analyzed")}`}>{row.stale ? "Evidence changed" : row.approved ? "Approved" : row.draft ? "Draft" : row.eligible ? "Ready to draft" : row.researched ? "No evidence" : researching ? "Researching" : statusLabel("not_analyzed")}</span>
           </button>)}{filtered.length === 0 && <p className="empty">No matching businesses.</p>}</div>
         </section>
         <section className="detail-panel proposal-detail">
@@ -327,7 +391,11 @@ export default function ProposalPage() {
             </div>}
             <p className="muted">{selected.email ? `Email on file: ${selected.email}` : "No email address on file yet"}</p>
             {!selected.eligible && !selected.draft && <div className="proposal-warning">
-              Lead Hunter hasn&apos;t read this business&apos;s website yet, so it has nothing specific to open the email with. <a href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Research this prospect</a> first (it takes about a minute).
+              {selected.researched
+                ? <>Lead Hunter read this business&apos;s website but found nothing specific to open an email with, so it won&apos;t write a generic one. Skip it, or <a href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>research it again</a>.</>
+                : researching && isPicked(selected)
+                ? <>Lead Hunter is reading this business&apos;s website right now. It turns &quot;Ready to draft&quot; by itself when that is done.</>
+                : <>Lead Hunter hasn&apos;t read this business&apos;s website yet, so it has nothing specific to open the email with. <a href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Research this prospect</a> first (it takes about a minute).</>}
             </div>}
             {(selected.draft || selected.evidence) && <details className="proposal-source" open>
               <summary>{selected.draft ? "Evidence this draft opens with" : "Best evidence for a first email"}</summary>

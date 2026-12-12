@@ -11,6 +11,7 @@
 import { hostname } from "node:os";
 import { listWorkspaces, workspaceById, tenantFor } from "../app/lib/control";
 import { sweepInbox } from "../app/inbox-sweep";
+import { sendDue } from "../app/send-queue";
 import { claimJob, finishJob, requeueStale, runHandler, type JobKind } from "../app/lib/jobs";
 import { loadSettings } from "../app/lib/settings";
 import { usePostgres } from "../app/lib/sql";
@@ -31,6 +32,20 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 console.log(`Lead Hunter worker ${name} is waiting for jobs.`);
 let lastCleanup = 0;
 let lastSweep = 0;
+let lastQueue = 0;
+
+/** Emails queued with "Send selected" that are due now, for every workspace (one at a time, spaced). */
+async function sendQueuesAll(): Promise<void> {
+  for (const workspace of await listWorkspaces()) {
+    try {
+      const tenant = tenantFor(workspace, { id: 0, email: "worker", name: "Worker" }, "owner");
+      const sent = await runAs(tenant, async () => { await loadSettings(); return sendDue(fetch, 1); });
+      if (sent) console.log(`Outreach ${workspace.slug}: sent ${sent} queued email.`);
+    } catch (error) {
+      console.error(`Send queue for ${workspace.slug} failed:`, error instanceof Error ? error.message : error);
+    }
+  }
+}
 
 /** Replies and due follow-up drafts for every workspace. Never sends anything. */
 async function sweepAll(): Promise<void> {
@@ -54,6 +69,10 @@ while (!stopping) {
   if (!once && Date.now() - lastSweep > 30 * 60_000) {
     lastSweep = Date.now();
     await sweepAll().catch(error => console.error("Inbox check failed:", error instanceof Error ? error.message : error));
+  }
+  if (!once && Date.now() - lastQueue > 20_000) {
+    lastQueue = Date.now();
+    await sendQueuesAll().catch(error => console.error("Send queue failed:", error instanceof Error ? error.message : error));
   }
   const job = await claimJob(name).catch(error => { console.error("Could not read the queue:", error instanceof Error ? error.message : error); return null; });
   if (!job) {

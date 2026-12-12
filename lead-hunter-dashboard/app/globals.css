@@ -928,3 +928,13 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .studio-quote-total td{font-weight:700;border-bottom:none}
 .studio-steps{position:sticky;bottom:12px;padding:10px;border-radius:var(--r-sm);background:var(--glass-strong);border:1px solid var(--hairline);backdrop-filter:blur(18px);z-index:2}
 @media (max-width:720px){.studio-shot{grid-template-columns:1fr}}
+.outreach-row{display:flex;align-items:flex-start;gap:8px}
+.outreach-row>input{margin-top:16px;flex:0 0 auto}
+.outreach-row>.lead-item{flex:1;min-width:0}
+.outreach-selectall{display:flex;gap:8px;align-items:center;font-size:13px;margin:0 0 6px}
+.send-queue-line{display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:13px;margin:0 0 8px;padding:8px 10px;border-radius:10px;background:var(--glass-sunken)}
+.outreach-bulkbar{max-width:900px}
+.bulk-confirm{width:100%}
+.bulk-confirm p{margin:0 0 8px;font-size:14px;line-height:1.5}
+.bulk-recipients{max-height:180px;overflow:auto;margin:0 0 10px;padding-left:18px;font-size:13px}
+.bulk-note{font-size:13px;margin:0 0 8px}

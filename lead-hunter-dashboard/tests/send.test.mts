@@ -164,6 +164,48 @@ describe("live mode", () => {
   });
 });
 
+describe("send selected", () => {
+  test("queued emails go out one at a time, spaced, within the daily limit; the rest wait for tomorrow", async () => {
+    await approvedProspect();
+    const queue = await import("../app/send-queue.ts");
+    db.openSqlite().exec("DELETE FROM send_queue;");
+    // Three approved drafts (general introductions are fine: they still need an approval each).
+    const leads = [LEAD, "imp-" + "d".repeat(24), "imp-" + "e".repeat(24)];
+    await db.insertImportedProspects(leads.slice(1).map((id, i) => ({ lead_number: id, company: `Agentur ${i} GmbH`, website: `https://agentur${i}.de/` })));
+    const items = [];
+    for (const [i, id] of leads.entries()) {
+      if (i) {
+        await db.saveReview(id, "SHORTLIST", "", "tester");
+        assert.equal((await store.createDraft(id)).code, 200);
+        assert.equal((await store.approveDraft(id, store.contentHash((await store.readDraft(id))!), "tester", "")).code, 200);
+      }
+      items.push({ lead_number: id, to: i ? `info@agentur${i - 1}.de` : "info@example.de", content_hash: store.contentHash((await store.readDraft(id))!) });
+    }
+    process.env.OUTREACH_SEND_MODE = "live";
+    process.env.OUTREACH_DAILY_LIMIT = "2";
+    writeToken();
+    const { fn, calls } = fakeFetch(() => new Response(null, { status: 202 }));
+    const now = Date.now();
+    const result = await queue.queueSends(items, now);
+    assert.deepEqual([result.queued, result.today, result.later], [3, 2, 1]);
+    assert.equal((await queue.queueSends(items.slice(0, 1), now)).skipped.length, 1, "never queued twice");
+    assert.equal((await queue.sendNextQueued(fn, now))?.status, "sent");
+    assert.equal(await queue.sendNextQueued(fn, now), null, "the next one waits its turn");
+    assert.equal((await queue.sendNextQueued(fn, now + 80_000))?.status, "sent");
+    assert.equal(calls.length, 2);
+    assert.equal(await queue.sendNextQueued(fn, now + 160_000), null, "the third waits for tomorrow");
+    const waiting = (await queue.queueState()).waiting;
+    assert.equal(waiting.length, 1);
+    assert.ok(Date.parse(waiting[0].not_before) > now + 3600_000);
+    // Every send is in the send log, and the cancelled one never goes.
+    assert.equal((await send.sendLog()).filter(row => row.status === "sent" && row.mode === "live").length, 2);
+    assert.equal(await queue.cancelQueued(), 1);
+    assert.equal(await queue.sendNextQueued(fn, now + 3 * 86400_000), null);
+    assert.equal(calls.length, 2);
+    delete process.env.OUTREACH_DAILY_LIMIT;
+  });
+});
+
 describe("do-not-contact entries", () => {
   test("accept addresses and domains, reject anything else", async () => {
     assert.deepEqual(dnc.parseEntry(" Info@Example.DE "), { value: "info@example.de", kind: "email" });

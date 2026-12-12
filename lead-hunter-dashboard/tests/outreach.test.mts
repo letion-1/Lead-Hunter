@@ -20,7 +20,12 @@ test("only evidence that still holds can open a message", async () => {
     opp("ai_video_marketing", [{ signal: "reviews", label: "Reviews", url: "https://maps.google.com/?cid=1", detail: "4.8 stars" }]),
   ]);
   assert.deepEqual(found.map(e => e.signal), ["phone_booking", "reviews"]);
-  assert.deepEqual(draftingEvidence(lead, research, [], undefined), []);
+  // Researched, nothing specific: a general introduction from the listing (AI films first), marked as such.
+  const general = draftingEvidence(lead, research, [], undefined);
+  assert.equal(general[0].service, "ai_video_marketing");
+  assert.ok(general.every(e => e.general && e.signal === "reviews"));
+  assert.deepEqual(draftingEvidence({ ...lead, review_count: "0" }, research, [], "web_development").map(e => [e.signal, e.service]), [["listing", "web_development"]]);
+  assert.match(composeOutreach(lead, { ...general[0], signal: "listing" }, "en", "").body, /I came across Praxis Sonne on Google Maps\./);
   assert.deepEqual(draftingEvidence(lead, null, [opp("ai_receptionist", [])]), []);
 });
 

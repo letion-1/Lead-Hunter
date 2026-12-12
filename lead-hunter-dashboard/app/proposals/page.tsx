@@ -16,7 +16,7 @@ type Proposal = {
   approved_by: string; approved_at: string;
   created_at: string; updated_at: string;
 };
-type EvidenceView = { service: ServiceId; signal: string; label: string; url: string; quote: string; detail: string };
+type EvidenceView = { service: ServiceId; signal: string; label: string; url: string; quote: string; detail: string; general?: boolean };
 type RecordView = {
   lead_number: string; company: string; website: string; email: string; human_decision: string;
   services: ServiceId[]; evidence: EvidenceView | null;
@@ -167,6 +167,7 @@ export default function ProposalPage() {
     return {
       total: all.length,
       ready: all.filter(row => row.eligible && !row.draft).length,
+      general: all.filter(row => row.eligible && !row.draft && row.evidence?.general).length,
       drafted: all.filter(row => row.draft).length,
       waiting: all.filter(row => !row.eligible && !row.draft && !row.researched).map(row => row.lead_number),
       nothing: all.filter(row => !row.eligible && !row.draft && row.researched).length,
@@ -197,7 +198,7 @@ export default function ProposalPage() {
     finally { setBusy(false); }
   }
   const rowState = (row: RecordView) => row.stage !== "not_contacted" ? STAGE_LABELS[row.stage] + (row.interested ? " · interested" : "")
-    : row.approved ? "Approved for outreach" : row.draft ? "Saved draft" : row.eligible ? "Evidence ready"
+    : row.approved ? "Approved for outreach" : row.draft ? "Saved draft" : row.eligible ? (row.evidence?.general ? "General introduction (nothing specific found)" : "Evidence ready")
     : row.researched ? "Nothing specific found on their website" : researching ? "Being researched…" : "Not researched yet";
   const stats = useMemo(() => {
     const all = payload?.records || [];
@@ -350,7 +351,7 @@ export default function ProposalPage() {
           {filter === "PICKED" && <div className="picked-summary" role="status">
             <p><strong>{picked.total}</strong> picked for drafting{picked.total ? ":" : "."}</p>
             {picked.total > 0 && <ul>
-              <li><strong>{picked.ready}</strong> ready to draft now</li>
+              <li><strong>{picked.ready}</strong> ready to draft now{picked.general > 0 && <> ({picked.general} of them with a general introduction, as nothing specific was on their website)</>}</li>
               {picked.drafted > 0 && <li><strong>{picked.drafted}</strong> already drafted</li>}
               {picked.waiting.length > 0 && <li><strong>{picked.waiting.length}</strong> {researching ? "being researched, they appear here as each is done" : "not researched yet"}</li>}
               {picked.nothing > 0 && <li><strong>{picked.nothing}</strong> with nothing specific on their website to write about</li>}
@@ -406,6 +407,9 @@ export default function ProposalPage() {
                 <a href={safeUrl(selected.draft ? selected.draft.source_url : selected.evidence!.url)} target="_blank" rel="noopener noreferrer">Open source</a>}
               <small>Checked against the stored research. It shows what the business says or shows publicly, not that they have a problem.</small>
             </details>}
+            {!selected.draft && selected.evidence?.general && <div className="proposal-warning">
+              Nothing specific was found on this business&apos;s website, so this email opens with a plain introduction from their Google Maps listing. Read it through before you approve it.
+            </div>}
             {selected.stale && <div className="proposal-warning">The evidence behind this draft is no longer found in the latest research. The draft is kept, but write a new one before approving.</div>}
             <div className="proposal-grid">
               <label>Service to offer

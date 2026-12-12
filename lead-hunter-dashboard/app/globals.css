@@ -880,3 +880,24 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .picked-summary li{margin:2px 0}
 .picked-summary small{display:block;color:var(--text-3);font-size:12px;margin-top:6px}
 .picked-summary .proposal-primary{width:100%;margin-top:4px}
+
+/* ---------- Ads ---------- */
+.ads-steps{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 0;padding:0;list-style:none}
+.ads-steps li{font-size:13px;padding:6px 12px;border-radius:999px;background:var(--glass-sunken);border:1px solid var(--hairline);color:var(--text-2)}
+.ads-steps li.ads-step-on{background:var(--accent-soft);color:var(--text);border-color:var(--accent)}
+.ads-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin:8px 0}
+.ads-pic{position:relative;border:2px solid var(--hairline);border-radius:var(--r-sm);overflow:hidden;background:var(--glass-sunken);cursor:pointer;padding:0;text-align:left}
+.ads-pic img{display:block;width:100%;aspect-ratio:1/1;object-fit:cover}
+.ads-pic.ads-pic-on{border-color:var(--gold);box-shadow:0 0 0 3px var(--accent-soft)}
+.ads-pic .ads-pic-tick{position:absolute;top:8px;right:8px;background:var(--glass-strong);border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600}
+.ads-pic-empty{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;padding:12px;font-size:13px;color:var(--text-2);text-align:center}
+.ads-competitor{padding:12px 14px;border:1px solid var(--hairline);border-radius:var(--r-sm);background:var(--glass-sunken);margin:8px 0}
+.ads-competitor blockquote{margin:6px 0;padding-left:10px;border-left:3px solid var(--gold);font-size:13px;white-space:pre-wrap}
+.ads-preview{max-width:420px;border:1px solid var(--hairline);border-radius:var(--r-sm);background:var(--glass-solid);overflow:hidden}
+.ads-preview p{margin:10px 12px;font-size:14px;white-space:pre-wrap}
+.ads-preview img{display:block;width:100%;aspect-ratio:1/1;object-fit:cover}
+.ads-preview footer{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;background:var(--glass-sunken)}
+.ads-preview footer span{font-size:12px;color:var(--text-2)}
+.ads-preview footer b{font-size:14px}
+.ads-preview footer em{font-style:normal;font-size:13px;padding:6px 10px;border-radius:6px;background:var(--glass-strong);border:1px solid var(--hairline);white-space:nowrap}
+.ads-warning{color:#a15c00;font-size:13px}

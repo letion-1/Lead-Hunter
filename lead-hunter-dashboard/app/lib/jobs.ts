@@ -9,7 +9,7 @@ import { now } from "./db";
 import { usePostgres } from "./sql";
 import { currentTenant } from "./tenant";
 
-export type JobKind = "discovery" | "research_batch" | "research_one" | "contact_enrichment" | "social_render" | "hunt";
+export type JobKind = "discovery" | "research_batch" | "research_one" | "contact_enrichment" | "social_render" | "hunt" | "ads_build";
 export type JobRow = { id: number; workspace_id: number; kind: JobKind; payload: string; status: "queued" | "running" | "done" | "failed";
   result: string; worker: string; created_by: string; created_at: string; started_at: string; finished_at: string };
 type Handler = (payload: Record<string, unknown>) => Promise<unknown>;
@@ -22,6 +22,7 @@ const HANDLERS: Record<JobKind, () => Promise<Handler>> = {
   contact_enrichment: async () => (await import("./contact-enrichment-run")).runContactEnrichment,
   social_render: async () => (await import("../social-store")).renderJob,
   hunt: async () => (await import("./hunt")).runHunt,
+  ads_build: async () => (await import("../ads-store")).runAdsBuild,
 };
 
 export async function runHandler(kind: JobKind, payload: Record<string, unknown>): Promise<unknown> {

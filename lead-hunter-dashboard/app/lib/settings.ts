@@ -44,6 +44,12 @@ export const SETTINGS: Spec[] = [
   { key: "FACEBOOK_PAGE_ID", label: "Facebook Page id", group: "Social" },
   { key: "INSTAGRAM_USER_ID", label: "Instagram user id", group: "Social" },
   { key: "META_GRAPH_VERSION", label: "Meta Graph API version", group: "Social", shared: true },
+  { key: "META_ADS_TOKEN", label: "Meta Ads token (system user, with ads_management)", group: "Ads", secret: true },
+  { key: "META_AD_ACCOUNT_ID", label: "Meta ad account id (the number)", group: "Ads" },
+  { key: "META_AD_LIBRARY_TOKEN", label: "Meta Ad Library token (to read competitors' ads)", group: "Ads", secret: true },
+  { key: "META_DSA_NAME", label: "Advertiser name shown in the EU (who pays for the ads)", group: "Ads" },
+  { key: "ADS_IMAGE_MODEL", label: "Picture model on OpenRouter", group: "Ads", shared: true },
+  { key: "ADS_DAILY_BUDGET_MAX", label: "Highest daily budget allowed (EUR)", group: "Ads", shared: true },
 ];
 const SPEC = new Map(SETTINGS.map(spec => [spec.key, spec]));
 export const isSettingKey = (key: unknown): key is string => typeof key === "string" && SPEC.has(key);

@@ -13,7 +13,9 @@ export const isServiceId = (value: unknown): value is ServiceId =>
   typeof value === "string" && (SERVICE_IDS as readonly string[]).includes(value);
 
 export type ResearchPages = { evidence_status?: string; pages?: { url: string; excerpt: string }[] };
-export type Evidence = { service: ServiceId; signal: string; label: string; url: string; quote: string; detail: string };
+export type Evidence = { service: ServiceId; signal: string; label: string; url: string; quote: string; detail: string;
+  /** Nothing specific was found: a plain introduction from the Google Maps listing. */
+  general?: boolean };
 
 const compact = (value: string) => value.replace(/\s+/g, " ").trim().toLocaleLowerCase();
 
@@ -39,6 +41,8 @@ const FACTS: Record<string, { de: string; en: string }> = {
     en: "I saw that you're active on social media." },
   online_booking: { de: "Ich habe gesehen, dass Sie Termine online vergeben.",
     en: "I saw that you take bookings online." },
+  listing: { de: "Ich bin bei Google Maps auf {company} gestoßen.",
+    en: "I came across {company} on Google Maps." },
 };
 
 const SERVICES: Record<ServiceId, { de: { subject: string; question: string; offer: string };
@@ -126,13 +130,15 @@ function holds(lead: Lead, research: ResearchPages, e: Omit<Evidence, "service">
   if (e.signal === "no_website") return research.evidence_status === "no_website" && !(lead.website || "").trim();
   if (e.signal === "reviews") return Number(lead.review_count) > 0 && Number(lead.review_rating) > 0;
   if (e.signal === "ssl_error") return research.evidence_status === "SSLError";
+  if (e.signal === "listing") return Boolean((lead.company || "").trim());
   return (research.pages || []).some(page => page.url === e.url);
 }
 
 /** Every piece of evidence that can open a message, best opportunity first. */
 export function draftingEvidence(lead: Lead, research: ResearchPages | null, opps: Opportunity[],
   service?: ServiceId): Evidence[] {
-  if (!research) return [];
+  // Not researched (yet): never a dead end, the general introduction is ready at once.
+  if (!research) return generalEvidence(lead, service);
   const found: { e: Evidence; strength: number }[] = [];
   for (const opp of opps) {
     if (!isServiceId(opp.service) || (service && opp.service !== service)) continue;
@@ -145,14 +151,36 @@ export function draftingEvidence(lead: Lead, research: ResearchPages | null, opp
       found.push({ e, strength });
     }
   }
-  return found.sort((a, b) => b.strength - a.strength).map(item => item.e);
+  if (found.length) return found.sort((a, b) => b.strength - a.strength).map(item => item.e);
+  // Specific evidence for another service means this service just doesn't fit them.
+  if (service && draftingEvidence(lead, research, opps).some(e => !e.general)) return [];
+  return generalEvidence(lead, service);
+}
+
+/** Services in the order a general introduction offers them (AI films first: the current focus). */
+const GENERAL_ORDER: ServiceId[] = ["ai_video_marketing", "web_development", "ai_automation", "ai_receptionist", "custom_app"];
+
+/**
+ * The website was read but gave nothing specific to open with. Rather than a dead end, the
+ * draft can open with a checkable fact from the listing: their Google rating, or just that we
+ * found them on Google Maps. Still a draft a person reads and approves before anything is sent.
+ */
+function generalEvidence(lead: Lead, service?: ServiceId): Evidence[] {
+  const reviews = Number(lead.review_count) > 0 && Number(lead.review_rating) > 0;
+  const fact = reviews
+    ? { signal: "reviews", label: `${Number(lead.review_rating).toFixed(1)} stars, ${Number(lead.review_count)} reviews`, detail: "Public review rating" }
+    : { signal: "listing", label: "Found on Google Maps", detail: "Google Maps listing" };
+  if (!(lead.company || "").trim()) return [];
+  return GENERAL_ORDER.filter(id => !service || id === service)
+    .map(id => ({ service: id, ...fact, url: "", quote: "", general: true }));
 }
 const STRONG_FACTS = new Set(["no_website", "ssl_error", "no_https"]);
 const WEAK_FACTS = new Set(["social_profiles", "contact_form", "online_booking", "whatsapp_contact"]);
 
 /** Keys of all evidence that still holds today, for checking whether a saved draft is current. */
 export function currentEvidenceKeys(lead: Lead, research: ResearchPages | null, opps: Opportunity[]): Set<string> {
-  return new Set(draftingEvidence(lead, research, opps).map(evidenceKey));
+  // A general introduction stays valid when research later finds something more specific.
+  return new Set([...draftingEvidence(lead, research, opps), ...generalEvidence(lead)].map(evidenceKey));
 }
 
 /** German for businesses in German-speaking markets, English everywhere else. */

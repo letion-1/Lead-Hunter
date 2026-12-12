@@ -29,11 +29,45 @@ STATUS_DIR = lead_db.DATA / "research_jobs"
 
 
 def write_status(path: Path, status: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(prefix=".job-", suffix=".tmp", dir=path.parent)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        json.dump(status, stream, ensure_ascii=False, indent=2)
-    os.replace(temp, path)
+    """Best effort: a progress file must never stop the research.
+
+    On Windows os.replace fails with "Access is denied" while another process (the worker
+    copying progress to the dashboard) has the file open, so it is retried for a moment.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp = tempfile.mkstemp(prefix=".job-", suffix=".tmp", dir=path.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(status, stream, ensure_ascii=False, indent=2)
+    except OSError as err:
+        print(f"Could not write progress: {err}", file=sys.stderr, flush=True)
+        return
+    for attempt in range(50):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            time.sleep(0.1)
+        except OSError as err:
+            print(f"Could not write progress: {err}", file=sys.stderr, flush=True)
+            break
+    try:
+        os.unlink(temp)
+    except OSError:
+        pass
+
+
+def reconnect_if_broken(conn):
+    """A dropped database connection (common with hosted Postgres on long runs) is reopened."""
+    try:
+        conn.execute("SELECT 1")
+        return conn
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return lead_db.connect()
 
 
 def select(conn, limit: int, stale_days: int, include_drafts: bool, only: list[str]) -> list[dict]:
@@ -85,8 +119,8 @@ def main(argv: list[str] | None = None) -> int:
             conn.close()
         print(f"Rescored {done} of {len(numbers)} researched prospects.")
         return 0
-    if not 1 <= args.limit <= 200:
-        raise SystemExit("--limit must be between 1 and 200")
+    if not 1 <= args.limit <= 600:
+        raise SystemExit("--limit must be between 1 and 600")
 
     conn = lead_db.connect()
     status = {"status": "running", "ai": args.ai, "started_at": lead_db.now(), "finished_at": "",
@@ -109,10 +143,11 @@ def main(argv: list[str] | None = None) -> int:
                 message = f"{type(err).__name__}: {str(err)[:120]}"
                 status["errors"].append({"lead_number": lead["lead_number"], "company": lead["company"], "error": message})
                 print(f"[{status['done'] + 1}/{len(leads)}] {lead['company']}: failed ({message})", flush=True)
+                conn = reconnect_if_broken(conn)
             status["done"] += 1
             time.sleep(1)
         status.update(status="completed", current="", finished_at=lead_db.now())
-    except Exception as err:
+    except BaseException as err:  # also Ctrl+C: never leave the run marked as running
         status.update(status="failed", finished_at=lead_db.now(), current="")
         status["errors"].append({"lead_number": "", "company": "", "error": f"{type(err).__name__}: {str(err)[:200]}"})
         raise

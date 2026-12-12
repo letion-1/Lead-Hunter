@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '8');
-UPDATE schema_meta SET value = '8' WHERE key = 'schema_version' AND value < '8';
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '9');
+UPDATE schema_meta SET value = '9' WHERE key = 'schema_version' AND value < '9';
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -294,6 +294,14 @@ CREATE TABLE IF NOT EXISTS removed_leads (
   source_id   TEXT NOT NULL DEFAULT '',
   domain      TEXT NOT NULL DEFAULT '',
   phone       TEXT NOT NULL DEFAULT '',
+  actor       TEXT NOT NULL DEFAULT '',
+  removed_at  TEXT NOT NULL
+);
+
+-- Schema 9: replies a person deleted on Replies & pipeline. The Outlook message id is kept
+-- so the next inbox check does not add the same message back.
+CREATE TABLE IF NOT EXISTS dismissed_replies (
+  message_id  TEXT PRIMARY KEY,
   actor       TEXT NOT NULL DEFAULT '',
   removed_at  TEXT NOT NULL
 );

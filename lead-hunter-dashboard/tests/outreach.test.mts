@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  acceptablePolish, composeOutreach, defaultLanguage, draftingEvidence, polishOutreach, signatureLines, type Evidence,
+  acceptablePolish, composeOutreach, currentEvidenceKeys, evidenceKey, defaultLanguage, draftingEvidence, polishOutreach, signatureLines, type Evidence,
 } from "../app/lib/outreach.ts";
 
 const lead = { lead_number: "1", company: "Praxis Sonne", website: "https://praxis-sonne.de/", review_count: "120",
@@ -26,7 +26,10 @@ test("only evidence that still holds can open a message", async () => {
   assert.ok(general.every(e => e.general && e.signal === "reviews"));
   assert.deepEqual(draftingEvidence({ ...lead, review_count: "0" }, research, [], "web_development").map(e => [e.signal, e.service]), [["listing", "web_development"]]);
   assert.match(composeOutreach(lead, { ...general[0], signal: "listing" }, "en", "").body, /I came across Praxis Sonne on Google Maps\./);
-  assert.deepEqual(draftingEvidence(lead, null, [opp("ai_receptionist", [])]), []);
+  // Not researched yet: the general introduction is there straight away.
+  assert.ok(draftingEvidence(lead, null, [opp("ai_receptionist", [])]).every(e => e.general));
+  assert.ok(currentEvidenceKeys(lead, research, [opp("ai_video_marketing", [{ signal: "reviews", label: "R", url: "", detail: "" }])])
+    .has(evidenceKey(draftingEvidence(lead, null, [])[0])), "a general draft stays valid after research");
 });
 
 test("German and English drafts", async () => {

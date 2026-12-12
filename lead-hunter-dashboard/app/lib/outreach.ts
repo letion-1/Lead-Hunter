@@ -137,7 +137,8 @@ function holds(lead: Lead, research: ResearchPages, e: Omit<Evidence, "service">
 /** Every piece of evidence that can open a message, best opportunity first. */
 export function draftingEvidence(lead: Lead, research: ResearchPages | null, opps: Opportunity[],
   service?: ServiceId): Evidence[] {
-  if (!research) return [];
+  // Not researched (yet): never a dead end, the general introduction is ready at once.
+  if (!research) return generalEvidence(lead, service);
   const found: { e: Evidence; strength: number }[] = [];
   for (const opp of opps) {
     if (!isServiceId(opp.service) || (service && opp.service !== service)) continue;
@@ -178,7 +179,8 @@ const WEAK_FACTS = new Set(["social_profiles", "contact_form", "online_booking",
 
 /** Keys of all evidence that still holds today, for checking whether a saved draft is current. */
 export function currentEvidenceKeys(lead: Lead, research: ResearchPages | null, opps: Opportunity[]): Set<string> {
-  return new Set(draftingEvidence(lead, research, opps).map(evidenceKey));
+  // A general introduction stays valid when research later finds something more specific.
+  return new Set([...draftingEvidence(lead, research, opps), ...generalEvidence(lead)].map(evidenceKey));
 }
 
 /** German for businesses in German-speaking markets, English everywhere else. */

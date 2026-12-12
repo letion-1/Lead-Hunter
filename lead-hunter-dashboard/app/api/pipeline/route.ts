@@ -1,11 +1,11 @@
 // Replies & pipeline: every emailed prospect with its pipeline stage and follow-up state,
 // every reply next to the email it answers, and the inbox check.
-import { database } from "../../lib/db";
+import { database, reviewerName } from "../../lib/db";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { canReadMail, readToken } from "../../lib/outlook";
 import { allDeals, effectiveStage, isDealStage, setDeal } from "../../deal-store";
 import { followUpDays, pipeline, readFollowUp } from "../../follow-up-store";
-import { replies } from "../../reply-store";
+import { deleteReplies, replies } from "../../reply-store";
 import { sendMode } from "../../send-store";
 import { lastSweep, sweepIfStale, sweepInbox } from "../../inbox-sweep";
 
@@ -63,11 +63,18 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!(await isLocalWrite(request))) return localOnly();
-  const body = await readJsonObject(request, 4000);
+  const body = await readJsonObject(request, 20000);
   if (!body) return Response.json({ error: "Invalid JSON" }, { status: 400 });
   try {
     if (body.action === "check") return Response.json({ result: await sweepInbox() });
     if (body.action === "auto") return Response.json({ result: await sweepIfStale(15) });
+    if (body.action === "delete_replies") {
+      const ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+      if (!ids.length || ids.length > 500 || ids.some(id => !Number.isInteger(id) || id < 1)) {
+        return Response.json({ error: "Pick between 1 and 500 replies." }, { status: 400 });
+      }
+      return Response.json({ ok: true, deleted: await deleteReplies(ids, reviewerName()) });
+    }
     if (body.action === "set_stage") {
       const lead = body.lead_number;
       if (typeof lead !== "string" || !LEAD_ID.test(lead)) return Response.json({ error: "Invalid lead" }, { status: 400 });

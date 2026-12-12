@@ -160,6 +160,19 @@ Every platform stays off until its keys are in `.env.local`. You sign in on the 
 | Instagram | Instagram professional account linked to that Page; the token also needs `instagram_content_publish`. Videos upload directly. Images must be at a public https address, under `SOCIAL_PUBLIC_BASE_URL` (the files in `lead_data/social/`) | `INSTAGRAM_USER_ID`, optional `SOCIAL_PUBLIC_BASE_URL` |
 | TikTok | Developer app with Login Kit (desktop) and Content Posting API (Direct Post), redirect URL as above. Until TikTok audits the app, posts are private | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` |
 
+## Ads (Meta campaigns)
+
+The **Ads** page builds a Facebook and Instagram campaign from a website:
+
+1. The AI reads the website (home page plus up to five service pages) and describes the offer, the audience and a few search words.
+2. With `META_AD_LIBRARY_TOKEN` it searches the Meta Ad Library for competitors' **active** ads in the chosen country (EU countries only: Meta shares ordinary ads only for the EU). Advertisers are ranked by how long their ads have been running and how many they run; long-running ads usually pay off. Without the token, or outside the EU, the plan uses the website only and says so.
+3. The AI lists what the long-running ads have in common and writes one campaign: goal, countries, ages, interests, daily budget (never above `ADS_DAILY_BUDGET_MAX`, default 50 EUR), days and three ads. Each ad gets three pictures from `ADS_IMAGE_MODEL` on OpenRouter (default `google/gemini-2.5-flash-image`); "Make 3 more pictures" adds more. Numbers the website never states are flagged on the ad.
+4. A person edits, picks the pictures (each picked picture becomes its own ad in one ad set) and **approves** the exact plan. Any change afterwards withdraws the approval.
+5. **Create in Meta (paused)** creates campaign, ad set, pictures, creatives and ads in `META_AD_ACCOUNT_ID`, all `PAUSED`, using `META_ADS_TOKEN` (a system user token with `ads_management`) and `FACEBOOK_PAGE_ID`. If a step fails, the half-made campaign is deleted. EU ad sets carry `META_DSA_NAME` as beneficiary and payer.
+6. **Launch** (owners and admins, with a confirmation that shows the total budget) switches ads, ad set (with an end date) and campaign to `ACTIVE`. **Pause** stops it.
+
+Building runs as a job (`ads_build`): on the worker when hosted, so after merging, the PC worker needs `git pull` and a restart. Every approval, Meta step, launch and pause is logged in `ad_events`. For your own ad account Meta's standard access is enough; advanced access (app review, business verification) is only needed to manage other businesses' ad accounts.
+
 ## Workspaces, team and hosting
 
 Lead Hunter can hold several businesses. Each **workspace** has its own database file, connections, media, job files and keys, so one business never sees another's prospects, emails or posts. The existing data is the **default** workspace (`lead_data/lead_hunter.db`). New workspaces live in `lead_data/workspaces/<name>/`. `lead_data/control.db` holds the workspaces, users, roles, sign-in sessions and the audit log.

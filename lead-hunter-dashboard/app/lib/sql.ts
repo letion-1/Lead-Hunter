@@ -30,7 +30,7 @@ export const usePostgres = () => Boolean(process.env.DATABASE_URL);
 export const WORKSPACE_TABLES = [
   "schema_meta", "prospects", "reviews", "review_events", "research_results", "proposals", "approval_events", "opportunities",
   "prospect_scores", "legacy_imports", "do_not_contact", "send_log", "follow_ups", "replies", "deals", "social_posts", "social_events",
-  "workspace_settings", "workspace_files", "removed_leads", "dismissed_replies",
+  "workspace_settings", "workspace_files", "removed_leads", "dismissed_replies", "ad_campaigns", "ad_events",
 ];
 export const CONTROL_TABLES = ["workspaces", "users", "memberships", "sessions", "invites", "audit_log", "login_attempts", "jobs"];
 export const CONTROL_SCHEMA = "lh_control";

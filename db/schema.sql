@@ -305,3 +305,40 @@ CREATE TABLE IF NOT EXISTS dismissed_replies (
   actor       TEXT NOT NULL DEFAULT '',
   removed_at  TEXT NOT NULL
 );
+
+-- Schema 9: ad campaigns. Built from a website, competitors' running ads (Meta Ad
+-- Library) and AI copy and pictures; a person approves the exact plan, Lead Hunter
+-- creates it in Meta Ads paused, and only a second click launches it.
+-- research and plan are JSON (see app/ads-store.ts); pictures live in media ads/<batch>/.
+CREATE TABLE IF NOT EXISTS ad_campaigns (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch         TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'BUILDING' CHECK (status IN ('BUILDING', 'FAILED', 'DRAFT', 'APPROVED', 'IN_META', 'LIVE', 'PAUSED')),
+  step          TEXT NOT NULL DEFAULT '',
+  website       TEXT NOT NULL DEFAULT '',
+  brief         TEXT NOT NULL DEFAULT '',
+  country       TEXT NOT NULL DEFAULT 'DE',
+  language      TEXT NOT NULL DEFAULT 'de' CHECK (language IN ('en', 'de')),
+  research      TEXT NOT NULL DEFAULT '{}',
+  plan          TEXT NOT NULL DEFAULT '{}',
+  error         TEXT NOT NULL DEFAULT '',
+  approved_hash TEXT NOT NULL DEFAULT '',
+  approved_by   TEXT NOT NULL DEFAULT '',
+  approved_at   TEXT NOT NULL DEFAULT '',
+  meta          TEXT NOT NULL DEFAULT '{}',   -- ids Meta gave the campaign, ad set, pictures and ads
+  launched_at   TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+
+-- Schema 9: every approval, Meta step, launch, pause and failure, append-only.
+CREATE TABLE IF NOT EXISTS ad_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  campaign_id INTEGER NOT NULL,
+  action      TEXT NOT NULL CHECK (action IN ('APPROVED', 'REVOKED', 'INVALIDATED', 'CREATED_IN_META', 'LAUNCHED', 'PAUSED', 'FAILED')),
+  actor       TEXT NOT NULL DEFAULT '',
+  detail      TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ad_events_campaign ON ad_events (campaign_id, id);

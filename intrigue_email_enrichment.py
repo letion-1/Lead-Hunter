@@ -184,16 +184,16 @@ def read_public_page(url: str, domain: str) -> tuple[str, str]:
         raise ValueError("Website host is not a public Internet address")
     opener = build_opener(SafeRedirects(domain))
     req = Request(valid, headers={"User-Agent": "INTRIGUE-LeadHunter-Research/1.0 (public website contact lookup)", "Accept": "text/html,application/xhtml+xml"})
-    with opener.open(req, timeout=9) as response:
+    # 20 s: sites far away (Asia from Europe) often needed longer than the old 9 s and were skipped as unreadable.
+    with opener.open(req, timeout=20) as response:
         kind = response.headers.get("Content-Type", "").lower()
         if "html" not in kind:
             raise ValueError("Page is not HTML")
         final_url = response.geturl()
         if host_key(final_url) != domain:
             raise ValueError("Unexpected external redirect")
-        raw = response.read(900_001)
-        if len(raw) > 900_000:
-            raise ValueError("Page is too large")
+        # Large pages (lots of built-in scripts) used to be skipped entirely; read the first 3 MB instead.
+        raw = response.read(3_000_000)
         charset = response.headers.get_content_charset() or "utf-8"
         return raw.decode(charset, errors="replace"), final_url
 

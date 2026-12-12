@@ -373,3 +373,20 @@ CREATE TABLE IF NOT EXISTS video_events (
   created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS video_events_project ON video_events (project_id, id);
+
+-- Schema 10: approved first emails a person sent in one go ("Send selected"). They go out
+-- one at a time, a little apart, within the daily limit; the rest wait for the next day.
+-- Every send still passes all the checks in send-store.ts and is written to send_log.
+CREATE TABLE IF NOT EXISTS send_queue (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_number   TEXT NOT NULL,
+  to_email      TEXT NOT NULL,
+  content_hash  TEXT NOT NULL,              -- the approved text the person chose to send
+  status        TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'sending', 'sent', 'failed', 'blocked', 'cancelled')),
+  not_before    TEXT NOT NULL,              -- earliest time to send (ISO)
+  detail        TEXT NOT NULL DEFAULT '',
+  actor         TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS send_queue_due ON send_queue (status, not_before);

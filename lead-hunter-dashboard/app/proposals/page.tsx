@@ -26,6 +26,10 @@ type RecordView = {
   stage: keyof typeof STAGE_LABELS; due_at: string; interested: boolean;
 };
 type ApprovalEvent = { id: number; action: "APPROVED" | "REVOKED" | "INVALIDATED"; actor: string; reason: string; created_at: string };
+type QueueRowView = { id: number; lead_number: string; to_email: string; status: string; not_before: string; detail: string };
+type QueueState = { waiting: QueueRowView[]; recent: QueueRowView[]; mode: "live" | "test"; dailyLimit: number; sentToday: number; spacing: number };
+const bulkHeaders = { "Content-Type": "application/json", "x-intrigue-local": "1" };
+const clock = (value: string) => new Date(value).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 type ResearchState = { running: boolean; queued: boolean; done: number; total: number };
 type Payload = { records: RecordView[]; aiConfigured: boolean; research?: ResearchState };
 
@@ -81,6 +85,11 @@ export default function ProposalPage() {
   const [focusMode, setFocusMode] = useState(false);
   const [approvalHistory, setApprovalHistory] = useState<ApprovalEvent[]>([]);
   const firstLoad = useRef(true);
+  // Several leads ticked: write, approve and send them in one go.
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [confirmStep, setConfirmStep] = useState<"" | "approve" | "send">("");
+  const [queue, setQueue] = useState<QueueState | null>(null);
+  const [bulkNote, setBulkNote] = useState("");
 
   async function refresh() {
     const response = await fetch("/api/proposals", { cache: "no-store" });
@@ -168,6 +177,84 @@ export default function ProposalPage() {
     return { total: all.length, drafted: all.filter(row => row.draft).length };
   }, [payload]);
   const researching = Boolean(payload?.research?.running);
+
+  // ------------------------------------------------------------ several at once
+  const loadQueue = async () => {
+    const response = await fetch("/api/send/bulk", { cache: "no-store" });
+    if (response.ok) setQueue(await response.json());
+  };
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load once on mount
+  useEffect(() => { void loadQueue().catch(() => undefined); }, []);
+  // While emails wait in the queue and one is due, move it on from here too (the worker does the same).
+  const nextDue = queue?.waiting.find(row => row.status === "queued")?.not_before || "";
+  useEffect(() => {
+    if (!queue?.waiting.length) return;
+    const timer = setInterval(() => {
+      void (async () => {
+        if (nextDue && Date.parse(nextDue) <= Date.now()) {
+          await fetch("/api/send/bulk", { method: "POST", headers: bulkHeaders, body: JSON.stringify({ action: "process" }) });
+          await refresh().catch(() => undefined);
+        }
+        await loadQueue();
+      })().catch(() => undefined);
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [queue?.waiting.length, nextDue]);
+
+  const tickedRows = (payload?.records || []).filter(row => ticked.has(row.lead_number));
+  const queuedLeads = new Set((queue?.waiting || []).map(row => row.lead_number));
+  const toWrite = tickedRows.filter(row => !row.draft && row.eligible);
+  const toApprove = tickedRows.filter(row => row.draft && !row.approved && !row.stale && row.draft.status !== "APPROVED");
+  const sendable = (row: RecordView) => row.stage === "not_contacted" && Boolean(row.email) && !queuedLeads.has(row.lead_number);
+  const toSend = tickedRows.filter(row => row.draft && (row.approved || toApprove.includes(row)) && sendable(row));
+  const noEmail = tickedRows.filter(row => row.draft && !row.email).length;
+  function tick(lead: string) {
+    setConfirmStep("");
+    setTicked(previous => { const next = new Set(previous); if (next.has(lead)) next.delete(lead); else next.add(lead); return next; });
+  }
+  async function bulk(path: string, payloadBody: object) {
+    const response = await fetch(path, { method: "POST", headers: bulkHeaders, body: JSON.stringify(payloadBody) });
+    const json = await response.json();
+    if (!response.ok) throw new Error(json.error || "Request failed");
+    return json;
+  }
+  async function writeTicked() {
+    setBusy(true); setError(""); setBulkNote("");
+    try {
+      const json = await bulk("/api/proposals/bulk", { action: "write", lead_numbers: toWrite.map(row => row.lead_number) });
+      setBulkNote(`${json.done} ${json.done === 1 ? "draft" : "drafts"} written. Read them, then press Approve & send.` +
+        (json.failed.length ? ` ${json.failed.length} could not be written.` : ""));
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+  async function approveTicked(thenSend: boolean) {
+    setBusy(true); setError(""); setBulkNote("");
+    try {
+      const sendNow = toSend.map(row => ({ lead_number: row.lead_number, to: row.email, content_hash: row.content_hash }));
+      let approved = 0;
+      if (toApprove.length) {
+        const json = await bulk("/api/proposals/bulk", { action: "approve", confirm: true,
+          items: toApprove.map(row => ({ lead_number: row.lead_number, content_hash: row.content_hash })) });
+        approved = json.done;
+        if (json.failed.length) setError(`${json.failed.length} could not be approved: ${json.failed[0].error}`);
+      }
+      if (thenSend && sendNow.length) {
+        const json = await bulk("/api/send/bulk", { action: "queue", confirm: true, items: sendNow });
+        setBulkNote(`${approved ? `${approved} approved. ` : ""}Sending ${json.queued}: ${json.today} today, about one every ${Math.round((queue?.spacing || 75))} seconds` +
+          (json.later ? `, and ${json.later} tomorrow (daily limit).` : ".") + (json.skipped.length ? ` ${json.skipped.length} skipped (already queued or no valid address).` : ""));
+      } else {
+        setBulkNote(`${approved} ${approved === 1 ? "draft" : "drafts"} approved.`);
+      }
+      setTicked(new Set()); setConfirmStep("");
+      await refresh(); await loadQueue();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+  async function cancelQueue() {
+    setBusy(true);
+    try { const json = await bulk("/api/send/bulk", { action: "cancel" }); setBulkNote(`${json.cancelled} queued ${json.cancelled === 1 ? "email" : "emails"} cancelled. Nothing else was sent.`); await loadQueue(); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+  const freeToday = queue ? Math.max(0, queue.dailyLimit - queue.sentToday - (queue.waiting.filter(row => new Date(row.not_before).toDateString() === new Date().toDateString()).length)) : 0;
   const rowState = (row: RecordView) => row.stage !== "not_contacted" ? STAGE_LABELS[row.stage] + (row.interested ? " · interested" : "")
     : row.approved ? "Approved for outreach" : row.draft ? "Saved draft" : row.eligible ? (row.evidence?.general ? "General introduction" : "Opens with something from their website")
     : "Their other services fit better";
@@ -324,13 +411,24 @@ export default function ProposalPage() {
               ? <><strong>Ready to write: {picked.total - picked.drafted}</strong>{picked.drafted > 0 && <> · {picked.drafted} drafted</>}</>
               : <>Nothing picked yet. Tick leads on <Link href="/">Prospects</Link> and press Ready for draft.</>}
           </p>}
-          <div className="lead-list">{filtered.map(row => <button
-            key={row.lead_number} type="button" onClick={() => selectBusiness(row.lead_number)}
+          {filtered.length > 0 && <label className="outreach-selectall">
+            <input type="checkbox" checked={filtered.every(row => ticked.has(row.lead_number))}
+              onChange={e => { setConfirmStep(""); setTicked(e.target.checked ? new Set(filtered.map(row => row.lead_number)) : new Set()); }} />
+            Select all {filtered.length}</label>}
+          {bulkNote && <div role="status" className="proposal-success bulk-note">{bulkNote}</div>}
+          {queue && queue.waiting.length > 0 && <div className="send-queue-line" role="status">
+            <span><strong>Sending {queue.waiting.length}</strong> · next {clock(queue.waiting[0].not_before)}{queue.mode === "test" ? " (test mode)" : ""}</span>
+            <button type="button" className="link-button" disabled={busy} onClick={() => void cancelQueue()}>Cancel the rest</button>
+          </div>}
+          <div className="lead-list">{filtered.map(row => <div key={row.lead_number} className={`outreach-row${ticked.has(row.lead_number) ? " row-picked" : ""}`}>
+            <input type="checkbox" aria-label={`Select ${row.company}`} checked={ticked.has(row.lead_number)} onChange={() => tick(row.lead_number)} />
+            <button type="button" onClick={() => selectBusiness(row.lead_number)}
             className={"lead-item " + (row.lead_number === selectedId ? "selected" : "")}>
             <span className="lead-name">{row.company}</span>
             <span className="lead-meta">{rowState(row)}</span>
             <span className={`status-pill status-${statusTone(row.stale ? "source_quote_unverified" : row.approved ? "APPROVED" : row.draft ? "DRAFT" : row.eligible ? "evidence_only" : "not_analyzed")}`}>{row.stale ? "Evidence changed" : row.approved ? "Approved" : row.draft ? "Draft" : row.eligible ? "Ready to write" : statusLabel("not_analyzed")}</span>
-          </button>)}{filtered.length === 0 && <p className="empty">No matching businesses.</p>}</div>
+            {queuedLeads.has(row.lead_number) && <span className="lead-meta">Queued to send</span>}
+          </button></div>)}{filtered.length === 0 && <p className="empty">No matching businesses.</p>}</div>
         </section>
         <section className="detail-panel proposal-detail">
           {selected ? <>
@@ -446,6 +544,30 @@ export default function ProposalPage() {
           </> : <p className="empty">Select a business to start.</p>}
         </section>
       </div>
+      {ticked.size > 0 && <div className="pros-bulkbar outreach-bulkbar" role="region" aria-label="Selected leads">
+        {!confirmStep && <>
+          <span><strong>{ticked.size}</strong> selected{noEmail ? ` · ${noEmail} without an email address` : ""}</span>
+          {toWrite.length > 0 && <button type="button" className="button-secondary" disabled={busy} onClick={() => void writeTicked()}>Write {toWrite.length} {toWrite.length === 1 ? "draft" : "drafts"}</button>}
+          {toApprove.length > 0 && <button type="button" className="button-secondary" disabled={busy} onClick={() => setConfirmStep("approve")}>Approve {toApprove.length}</button>}
+          {toSend.length > 0 && <button type="button" className="proposal-primary" disabled={busy} onClick={() => setConfirmStep("send")}>
+            {toApprove.some(row => toSend.includes(row)) ? "Approve & send" : "Send"} {toSend.length}</button>}
+          <button type="button" className="link-button" onClick={() => setTicked(new Set())}>Clear</button>
+        </>}
+        {confirmStep && <div className="bulk-confirm">
+          <p><strong>{confirmStep === "send"
+            ? `${toApprove.some(row => toSend.includes(row)) ? "Approve and send" : "Send"} ${toSend.length} ${toSend.length === 1 ? "email" : "emails"}?`
+            : `Approve ${toApprove.length} ${toApprove.length === 1 ? "draft" : "drafts"}?`}</strong>{" "}
+            {confirmStep === "send" ? <>Each goes out exactly as written{queue?.mode === "test" ? " (test mode: nothing leaves Lead Hunter)" : ""}, one about every {queue?.spacing || 75} seconds.
+              {queue && toSend.length > freeToday && <> {freeToday} fit under today&apos;s limit of {queue.dailyLimit}; the other {toSend.length - freeToday} go out tomorrow morning. You can raise the limit in <Link href="/settings">Settings</Link> (Emails per day).</>}
+            </> : <>You are approving the exact text of each draft as it is now.</>}</p>
+          <ul className="bulk-recipients">{(confirmStep === "send" ? toSend : toApprove).map(row => <li key={row.lead_number}>{row.company}{confirmStep === "send" ? <> → {row.email}</> : null}</li>)}</ul>
+          <div className="inline-row">
+            <button type="button" className="proposal-primary" disabled={busy} onClick={() => void approveTicked(confirmStep === "send")}>
+              {busy ? "Working…" : confirmStep === "send" ? `Yes, send ${toSend.length}` : `Yes, approve ${toApprove.length}`}</button>
+            <button type="button" className="button-quiet" disabled={busy} onClick={() => setConfirmStep("")}>Back</button>
+          </div>
+        </div>}
+      </div>}
     </main>
   </div>;
 }

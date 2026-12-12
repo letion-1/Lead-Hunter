@@ -175,7 +175,7 @@ Building runs as a job (`ads_build`): on the worker when hosted, so after mergin
 
 ## Video studio (AI video ads and clips)
 
-The **Video studio** page (`/studio`) makes short ads and social videos shot by shot, through OpenRouter. It is **off by default**: until `VIDEO_STUDIO_ENABLED` is `1` (Settings > Video studio) you can plan videos, but nothing is generated or spent.
+The **Video studio** page (`/studio`) makes short ads and social videos shot by shot, through OpenRouter. It is **on by default**, but nothing is generated or spent until you confirm a price. Set `VIDEO_STUDIO_ENABLED` to `0` (Settings > Video studio) to switch it off; then you can still plan videos.
 
 1. **Start** from a recipe (product hero, property tour, service promo, scroll-stopper, film teaser), a blank shot, an ad on the Ads page ("Make a video ad from this", which reuses the ad's chosen pictures), or let the AI plan the shots from a brief.
 2. **Pictures first**: each shot gets a still from `VIDEO_IMAGE_MODEL` (default `google/gemini-2.5-flash-image`, "Nano Banana") in the video's format and style, so the look is right before any video money is spent.

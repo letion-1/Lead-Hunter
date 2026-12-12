@@ -27,7 +27,7 @@ const navigation: { section: string; items: NavItem[] }[] = [
     { href: "/ads", label: "Ads", icon: "target", hint: "Competitor research, Meta campaigns" },
   ] },
   { section: "Create", items: [
-    { href: "/studio", label: "Video studio", icon: "film", hint: "AI video ads and clips (off until you switch it on)" },
+    { href: "/studio", label: "Video studio", icon: "film", hint: "AI video ads and clips, price shown before each step" },
   ] },
   { section: "Measure", items: [
     { href: "/analytics", label: "Analytics", icon: "chart", hint: "What converts, who to contact next" },

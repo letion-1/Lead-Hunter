@@ -294,8 +294,8 @@ export default function StudioPage() {
 
       {setup && !setup.enabled && <section className="opp-run studio-off">
         <div><h2>The Video studio is switched off</h2>
-          <p>It is built and ready for when you start making videos for clients. While it is off you can plan videos here, but nothing is generated and nothing is spent.</p>
-          <p className="muted">To switch it on: <a href="/settings">Settings</a> › Video studio › set “Video studio on” to 1.</p></div>
+          <p>While it is off you can plan videos here, but nothing is generated and nothing is spent.</p>
+          <p className="muted">To switch it on again: <a href="/settings">Settings</a> › Video studio › clear “Video studio on” or set it to 1.</p></div>
       </section>}
 
       {setup && <section className="opp-run">

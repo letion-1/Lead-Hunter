@@ -10,7 +10,7 @@ import path from "node:path";
 import { parse } from "csv-parse/sync";
 import { pythonExe, rootDir as root } from "./db";
 import { diskPath, readStored, syncToStore, writeStored } from "./files";
-import { scraperPath, searchLanguage } from "./maps-scraper";
+import { noResultsMessage, scraperPath, searchLanguage } from "./maps-scraper";
 import { workerEnv } from "./settings";
 
 export type DiscoveryJob = {
@@ -219,8 +219,10 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
         if (answered) return;
         answered = true;
         if (code !== 0) {
-          fallbackFailure = "OpenStreetMap category discovery failed; see fallback.log. " +
-            (reason === "maps_missing" ? "The Google Maps scraper is not installed (see README)." : reason ? "Google Maps also failed." : "") + " No original leads changed.";
+          // When Maps simply found nothing, say that in plain words (OpenStreetMap only knows a few broad categories).
+          fallbackFailure = reason === "maps_unavailable" ? noResultsMessage(industry, city, country)
+            : "OpenStreetMap category discovery failed; see fallback.log. " +
+            (reason === "maps_missing" ? "The Google Maps scraper is not installed (see README)." : "") + " No original leads changed.";
           void finish();
           return;
         }

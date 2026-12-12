@@ -32,10 +32,10 @@ TIMEOUT = (5, 15)
 
 # Which secondary pages to read, best first. Matched against the link path and text.
 PAGE_KINDS = (
-    ("contact", ("kontakt", "contact", "anfahrt")),
+    ("contact", ("kontakt", "contact", "anfahrt", "inquiry", "お問い合わせ", "問い合わせ", "联系", "聯絡", "문의", "연락처", "ติดต่อ", "hubungi", "liên hệ")),
     ("services", ("leistungen", "leistung", "services", "service", "angebot", "produkte", "products", "behandlungen")),
     ("booking", ("termin", "booking", "buchen", "reserv", "appointment", "online-termin")),
-    ("about", ("ueber-uns", "uber-uns", "über-uns", "about", "team", "unternehmen", "wir")),
+    ("about", ("ueber-uns", "uber-uns", "über-uns", "about", "team", "unternehmen", "wir", "会社概要", "会社案内", "关于我们", "關於我們", "회사소개", "เกี่ยวกับ", "tentang")),
     ("careers", ("karriere", "jobs", "stellen", "career", "ausbildung")),
     ("prices", ("preise", "prices", "pricing", "faq", "haeufige", "häufige")),
 )

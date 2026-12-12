@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
     if (body.length > 600) return Response.json({ error: "Query too long" }, { status: 400 });
     const input = JSON.parse(body) as Record<string,unknown>;
     const industry = clean(input.industry), city = clean(input.city), country = clean(input.country);
-    const valid = (s:string) => s.length >= 2 && /^[\p{L}\p{N} .,&()\/-]+$/u.test(s);
+    const valid = (s:string) => s.length >= 2 && /^[\p{L}\p{M}\p{N} .,&()\/-]+$/u.test(s);
     if (![industry,city,country].every(valid)) return Response.json({ error: "Enter a valid industry, city and country." }, { status: 400 });
     const seed = fallback(industry, city, country);
     const ai = await aiInterpret(industry, city, country);

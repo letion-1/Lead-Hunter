@@ -66,7 +66,7 @@ export async function POST(request: Request) {
     if (providerRequested === "keyword" && !(setting("BRAVE_SEARCH_API_KEY") && setting("BRAVE_STORAGE_RIGHTS_CONFIRMED") === "1")) {
       return Response.json({ error: "Licensed keyword provider unavailable. Configure a Brave API plan with storage rights before saving/exporting keyword results." }, { status: 400 });
     }
-    const valid = (value: string) => value.length >= 2 && value.length <= 70 && /^[\p{L}\p{N} .,&()\/-]+$/u.test(value);
+    const valid = (value: string) => value.length >= 2 && value.length <= 70 && /^[\p{L}\p{M}\p{N} .,&()\/-]+$/u.test(value);
     if (![industry, city, country].every(valid) || !(TARGETS as readonly number[]).includes(target)) {
       return Response.json({ error: "Check the city, country, industry, and target." }, { status: 400 });
     }
@@ -76,7 +76,7 @@ export async function POST(request: Request) {
     }
     const id = randomUUID();
     // Keep display names unchanged, but normalize the Google Maps query.
-    const searchCity = city.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const searchCity = city.normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
     const job: DiscoveryJob = {
       id, status: "running", industry, city, country, target, collectEmails, providerRequested, startedAt: new Date().toISOString(),
     };

@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from intrigue_email_enrichment import scan  # existing SSRF-safe scanner; website only
 
+MAX_LEADS = 200
+
 
 def atomic_csv(file: Path, fields: list[str], rows: list[dict[str, str]]) -> None:
     handle, temporary = tempfile.mkstemp(prefix="intrigue_discovery_", suffix=".tmp", dir=file.parent)
@@ -49,8 +51,9 @@ def main() -> int:
     if not {"company", "website", "email", "emails", "email_status"}.issubset(headings):
         print("Unexpected Discovery CSV headings; no changes made", file=sys.stderr)
         return 2
-    if len(leads) > 30:
-        print("Job contains more than 30 selected businesses; no changes made", file=sys.stderr)
+    # A search keeps up to 200 businesses (100 per search, twice that with "only businesses with an email").
+    if len(leads) > MAX_LEADS:
+        print(f"Job contains more than {MAX_LEADS} selected businesses; no changes made", file=sys.stderr)
         return 2
     for col in ["email_source_url"]:
         if col not in headings:
@@ -67,8 +70,8 @@ def main() -> int:
 
     found = 0
     detail_rows = []
-    # Low concurrency protects local RAM and keeps requests modest.
-    with ThreadPoolExecutor(max_workers=3) as executor:
+    # Modest concurrency: each worker reads one business's own website, a few pages at most.
+    with ThreadPoolExecutor(max_workers=6) as executor:
         pending = [executor.submit(work, i, row) for i, row in enumerate(leads)]
         for future in as_completed(pending):
             i, results, ok = future.result()

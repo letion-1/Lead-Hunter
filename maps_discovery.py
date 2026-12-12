@@ -39,7 +39,21 @@ def geocode(city: str, country: str) -> tuple[float, float, float, float]:
     if not isinstance(places, list) or not places:
         raise ValueError(f"Could not find {city}, {country} on the map. Check the spelling.")
     south, north, west, east = map(float, places[0]["boundingbox"])
-    return south, west, north, east
+    return city_box((south, west, north, east), float(places[0]["lat"]), float(places[0]["lon"]))
+
+
+# Some places' official borders are huge: Tokyo's reach 1,800 km south to Pacific islands, so the middle of
+# its box is open sea. Search within about 30 km of the place's own centre point instead.
+MAX_HALF_DEG = 0.27
+
+
+def city_box(bbox: tuple[float, float, float, float], lat: float, lon: float) -> tuple[float, float, float, float]:
+    south, west, north, east = bbox
+    half_lon = MAX_HALF_DEG / max(0.2, math.cos(math.radians(lat)))
+    if not (south <= lat <= north and west <= lon <= east):
+        return lat - MAX_HALF_DEG, lon - half_lon, lat + MAX_HALF_DEG, lon + half_lon
+    return (max(south, lat - MAX_HALF_DEG), max(west, lon - half_lon),
+            min(north, lat + MAX_HALF_DEG), min(east, lon + half_lon))
 
 
 def search_points(bbox: tuple[float, float, float, float], target: int) -> tuple[list[tuple[float, float]], int]:

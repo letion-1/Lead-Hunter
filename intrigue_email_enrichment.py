@@ -16,6 +16,7 @@ import socket
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -31,6 +32,19 @@ DEST = DATA / "intrigue_email_contacts.csv"
 COLUMNS = ["lead_number", "company", "website", "email", "source_url", "contact_type", "status", "checked_at", "notes"]
 EMAIL = re.compile(r"(?<![\w.+-])([A-Z0-9][A-Z0-9._%+\-]{0,62}@[A-Z0-9][A-Z0-9.\-]{1,250}\.[A-Z]{2,24})(?![\w.-])", re.I)
 GENERIC = {"info", "kontakt", "contact", "hello", "office", "service", "support", "sales", "mail", "team", "anfrage", "anfragen", "reception", "booking", "bookings", "customer", "kundenservice", "verwaltung", "admin"}
+# Contact, about and legal pages in the languages of the markets searched, matched against the
+# link's address AND its visible text (Asian sites often use /page-12 with the text お問い合わせ).
+CONTACT_WORDS = ("kontakt", "contact", "inquiry", "enquiry", "toiawase", "otoiawase", "lianxi",
+                 "お問い合わせ", "お問合せ", "問い合わせ", "問合せ", "联系", "聯繫", "聯絡", "联络", "문의", "연락처", "오시는",
+                 "ติดต่อ", "hubungi", "liên hệ", "lien-he", "lienhe", "kontak", "makipag-ugnayan")
+OTHER_WORDS = ("impressum", "about", "ueber-uns", "uber-uns", "legal", "team", "company", "profile", "access",
+               "会社概要", "会社案内", "企業情報", "特定商取引", "关于我们", "關於我們", "公司简介", "公司介紹", "회사소개", "회사 소개",
+               "เกี่ยวกับ", "tentang", "về chúng", "gioi-thieu", "tungkol")
+# Addresses written so that bots miss them: info[at]x.com, info (at) x.com, info＠x.co.jp (full width).
+AT_WORDS = re.compile(r"\s*(?:\[\s*at\s*\]|\(\s*at\s*\)|\{\s*at\s*\}|\[@\]|\(@\))\s*", re.I)
+# Japanese sites often write info★example.co.jp ("replace ★ with @"); only directly between address parts.
+AT_STARS = re.compile(r"(?<=[A-Za-z0-9._-])[★☆◎●](?=[A-Za-z0-9-]+\.[A-Za-z])")
+DOT_WORDS = re.compile(r"\s*(?:\[\s*dot\s*\]|\(\s*dot\s*\))\s*", re.I)
 BAD_ENDINGS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".js", ".css", ".woff", ".pdf")
 
 
@@ -91,45 +105,73 @@ class ContactHTML(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.text: list[str] = []
         self.links: list[str] = []
+        self.link_text: list[str] = []
         self.mailto: list[str] = []
         self.silent = 0
+        self.in_link = False
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style", "svg", "noscript"):
             self.silent += 1
         if tag == "a":
-            href = dict(attrs).get("href", "") or ""
+            values = dict(attrs)
+            href = values.get("href", "") or ""
             if href.lower().startswith("mailto:"):
                 self.mailto.append(unquote(href[7:].split("?", 1)[0]))
             else:
                 self.links.append(href)
+                self.link_text.append(" ".join(filter(None, [values.get("title") or "", values.get("aria-label") or ""])))
+                self.in_link = True
+        if tag == "img" and self.in_link and self.link_text:
+            self.link_text[-1] += " " + (dict(attrs).get("alt") or "")
 
     def handle_endtag(self, tag):
         if tag in ("script", "style", "svg", "noscript") and self.silent > 0:
             self.silent -= 1
+        if tag == "a":
+            self.in_link = False
 
     def handle_data(self, data):
         if not self.silent:
             self.text.append(data)
+            if self.in_link and self.link_text:
+                self.link_text[-1] += " " + data
+
+
+def readable_emails(text: str) -> set[str]:
+    """Emails in page text, also full-width (ｉｎｆｏ＠ｘ．ｊｐ) and written as info[at]x[dot]com."""
+    text = unicodedata.normalize("NFKC", text)
+    text = DOT_WORDS.sub(".", AT_STARS.sub("@", AT_WORDS.sub("@", text)))
+    return {m.group(1).lower() for m in EMAIL.finditer(text)}
+
+
+def link_kind(path: str, label: str) -> int | None:
+    """0 for a contact page, 1 for an about or legal page, None for other pages."""
+    words = (unquote(path) + " " + label).casefold()
+    if any(word in words for word in CONTACT_WORDS):
+        return 0
+    if any(word in words for word in OTHER_WORDS):
+        return 1
+    return None
 
 
 def collect_candidates(url: str, document: str) -> tuple[set[str], list[str]]:
     parser = ContactHTML()
     parser.feed(document)
     text = html.unescape(" ".join(parser.text))
-    emails = {m.group(1).lower() for m in EMAIL.finditer(text)}
+    emails = readable_emails(text)
     for field in parser.mailto:
-        emails.update(m.group(1).lower() for m in EMAIL.finditer(field))
+        emails.update(readable_emails(field))
     emails = {email.strip(".,;:") for email in emails if not email.lower().endswith(BAD_ENDINGS)}
-    links = []
-    markers = ("kontakt", "impressum", "contact", "about", "ueber-uns", "uber-uns", "legal", "team")
-    for href in parser.links:
+    ranked: list[tuple[int, int, str]] = []
+    for href, label in zip(parser.links, parser.link_text):
         absolute = public_url(urljoin(url, href))
         if absolute and host_key(absolute) == host_key(url):
-            path = urlsplit(absolute).path.lower()
-            if any(marker in path for marker in markers) and absolute not in links:
-                links.append(absolute)
-    links.sort(key=lambda x: (0 if any(m in x.lower() for m in ("kontakt", "contact")) else 1 if "impressum" in x.lower() else 2, len(x)))
+            kind = link_kind(urlsplit(absolute).path, label)
+            if kind is not None and absolute not in (r[2] for r in ranked):
+                legal = 0 if "impressum" in absolute.lower() else 1
+                ranked.append((kind * 2 + (legal if kind else 0), len(absolute), absolute))
+    links = [absolute for _, _, absolute in sorted(ranked)]
     return emails, links
 
 
@@ -208,7 +250,7 @@ def scan(lead: dict[str, str]) -> tuple[list[dict[str, str]], bool]:
     found: dict[str, dict[str, str]] = {}
     fetched = 0
     failures = []
-    while targets and fetched < 4 and len(failures) < 8:
+    while targets and fetched < 5 and len(failures) < 8:
         page = targets.pop(0)
         if page in discovered:
             continue
@@ -225,9 +267,9 @@ def scan(lead: dict[str, str]) -> tuple[list[dict[str, str]], bool]:
             for link in links:
                 if link not in targets and link not in discovered:
                     targets.append(link)
-            # If the site's menu is JS-only, try common German contact/legal URLs.
+            # If the site's menu is JS-only, try common contact/legal URLs (German, English, Asian sites).
             if page == url and not targets:
-                targets.extend(urljoin(url, p) for p in ("/kontakt", "/impressum", "/contact"))
+                targets.extend(urljoin(url, p) for p in ("/contact", "/kontakt", "/impressum", "/contact-us", "/inquiry", "/company"))
         except (ValueError, HTTPError, URLError, OSError, UnicodeError) as exc:
             failures.append(str(exc)[:125])
         time.sleep(0.2)

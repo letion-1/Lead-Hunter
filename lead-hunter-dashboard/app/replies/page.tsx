@@ -42,6 +42,8 @@ export default function RepliesPage() {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string>("");
   const [showAuto, setShowAuto] = useState(false);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [confirming, setConfirming] = useState(false);
 
   const load = useCallback(async () => {
     const response = await fetch("/api/pipeline", { cache: "no-store" });
@@ -97,6 +99,21 @@ export default function RepliesPage() {
       await load();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
+
+  async function removeReplies(ids: number[]) {
+    setBusy(true); setError(""); setNote("");
+    try {
+      const json = await post({ action: "delete_replies", ids });
+      setNote(`${json.deleted} ${json.deleted === 1 ? "reply" : "replies"} deleted.`);
+      setPicked(new Set()); setConfirming(false);
+      await load();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  const toggle = (id: number) => setPicked(previous => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
   const rows = data?.rows || [];
   const queue = rows.filter(r => r.follow_stage === "due").sort((a, b) => a.due_at.localeCompare(b.due_at));
@@ -161,13 +178,27 @@ export default function RepliesPage() {
           <label className="muted" style={{ fontSize: 13, fontWeight: 400, marginLeft: 12 }}>
             <input type="checkbox" checked={showAuto} onChange={e => setShowAuto(e.target.checked)} /> Show auto-replies</label></h2>
         {!shown.length && <p className="muted">No replies yet. They appear here as soon as someone answers one of your emails.</p>}
+        {shown.length > 0 && <div className="reply-bulk inline-row">
+          <label><input type="checkbox" aria-label="Select all replies" checked={shown.every(r => picked.has(r.id))}
+            onChange={e => setPicked(e.target.checked ? new Set(shown.map(r => r.id)) : new Set())} /> Select all</label>
+          {picked.size > 0 && !confirming && <button type="button" className="button-danger" disabled={busy} onClick={() => setConfirming(true)}>
+            Delete {picked.size} selected</button>}
+          {picked.size > 0 && confirming && <>
+            <span>Delete {picked.size} {picked.size === 1 ? "reply" : "replies"}? They won&apos;t come back on the next inbox check.</span>
+            <button type="button" className="button-danger" disabled={busy} onClick={() => void removeReplies([...picked])}>Yes, delete</button>
+            <button type="button" className="button-quiet" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
+          </>}
+        </div>}
         {shown.map(reply => {
           const row = rows.find(r => r.lead_number === reply.lead_number);
-          return <article key={reply.id} className="reply-card">
+          return <article key={reply.id} className={`reply-card${picked.has(reply.id) ? " row-picked" : ""}`}>
             <div className="inline-row">
+              <input type="checkbox" aria-label={`Select reply from ${reply.company}`} checked={picked.has(reply.id)} onChange={() => toggle(reply.id)} />
               <strong>{reply.company}</strong>
               <span className="status-pill">{KIND[reply.kind]}</span>
               <span className="muted">{when(reply.received_at)} · {reply.from_email || "logged by hand"}</span>
+              <button type="button" className="link-button reply-delete" disabled={busy} aria-label={`Delete reply from ${reply.company}`}
+                onClick={() => { if (window.confirm(`Delete this reply from ${reply.company}? It won't come back on the next inbox check.`)) void removeReplies([reply.id]); }}>Delete</button>
             </div>
             {reply.subject && <p className="muted" style={{ margin: "6px 0 0" }}>{reply.subject}</p>}
             <p className="reply-words">{reply.snippet || "(no text)"}</p>

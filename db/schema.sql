@@ -298,6 +298,14 @@ CREATE TABLE IF NOT EXISTS removed_leads (
   removed_at  TEXT NOT NULL
 );
 
+-- Schema 9: replies a person deleted on Replies & pipeline. The Outlook message id is kept
+-- so the next inbox check does not add the same message back.
+CREATE TABLE IF NOT EXISTS dismissed_replies (
+  message_id  TEXT PRIMARY KEY,
+  actor       TEXT NOT NULL DEFAULT '',
+  removed_at  TEXT NOT NULL
+);
+
 -- Schema 9: ad campaigns. Built from a website, competitors' running ads (Meta Ad
 -- Library) and AI copy and pictures; a person approves the exact plan, Lead Hunter
 -- creates it in Meta Ads paused, and only a second click launches it.

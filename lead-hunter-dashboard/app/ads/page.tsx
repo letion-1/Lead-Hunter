@@ -3,6 +3,7 @@
 // running ads, writes a campaign with three ads and three pictures each. You pick the
 // pictures, edit, approve, create it in Meta (paused) and launch it yourself.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 
 type Cta = "LEARN_MORE" | "CONTACT_US" | "GET_QUOTE" | "SIGN_UP";
@@ -74,6 +75,7 @@ function CampaignCard({ campaign, countries, maxBudget, onChange, setError }: {
   campaign: Campaign; countries: Record<string, string>; maxBudget: number; onChange: () => Promise<void>; setError: (e: string) => void;
 }) {
   const plan = campaign.plan;
+  const router = useRouter();
   const original = useMemo(() => plan ? editable(plan) : null, [plan]);
   const [edits, setEdits] = useState<Edits | null>(original);
   const [busy, setBusy] = useState(false);
@@ -152,6 +154,15 @@ function CampaignCard({ campaign, countries, maxBudget, onChange, setError }: {
           })}</div>
           {canEdit && <button type="button" className="proposal-secondary" disabled={busy || ad.images.some(i => i.state === "making")}
             onClick={() => void act({ action: "pictures", ad: ad.id }, "Making 3 more pictures. They appear here in a minute or two.")}>Make 3 more pictures</button>}
+          {ad.images.some(i => i.state === "ready") && <p><button type="button" className="proposal-secondary" disabled={busy} onClick={() => void (async () => {
+            setBusy(true); setError("");
+            try {
+              const response = await fetch("/api/video", { method: "POST", headers, body: JSON.stringify({ action: "from_ad", campaign: campaign.id, ad: ad.id }) });
+              const json = await response.json();
+              if (!response.ok) throw new Error(json.error || "Request failed");
+              router.push(`/studio#video-${json.project.id}`);
+            } catch (e) { setError((e as Error).message); setBusy(false); }
+          })()}>Make a video ad from this</button> <small className="muted">Opens the Video studio with the chosen pictures as the first frames. Nothing is made until you confirm a price.</small></p>}
           <h4>Preview</h4>
           <div className="ads-preview">
             <p>{e.primary_text}</p>

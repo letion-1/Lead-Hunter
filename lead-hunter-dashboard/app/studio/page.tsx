@@ -1,0 +1,330 @@
+"use client";
+// Video studio: ads and social videos made shot by shot. Pick a recipe or let the AI plan
+// the shots, make a still picture per shot (cheap), animate each picture into a clip
+// (Seedance), then join, caption, add music and upscale. Every paid step shows its price
+// first and only runs after you confirm it.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import WorkspaceSidebar from "../components/workspace-sidebar";
+
+type AssetState = "none" | "making" | "ready" | "failed";
+type Asset = { file: string; state: AssetState; error: string; cost: number; prompt: string };
+type Shot = { id: string; beat: string; camera: string; seconds: number; caption: string; still_prompt: string; still: Asset; clip: Asset };
+type Settings = { aspect: string; resolution: string; model: string; audio: boolean; style: string; sound: "clip" | "music" | "both" | "none";
+  music: string; music_volume: number; captions: boolean; upscale: boolean };
+type Project = {
+  id: number; batch: string; title: string; brief: string; source: string; settings: Settings; shots: Shot[]; spent_usd: number; created_at: string; busy: boolean;
+  finish: { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean };
+  events: { id: number; action: string; actor: string; detail: string; cost_usd: number; created_at: string }[];
+};
+type Preset = { id: string; label: string; hint: string };
+type Recipe = Preset & { aspect: string; shots: unknown[] };
+type Model = { id: string; label: string; resolutions: string[]; min: number; max: number; audio: boolean };
+type Payload = {
+  projects: Project[]; models: Model[];
+  presets: { camera: Preset[]; styles: Preset[]; recipes: Recipe[]; aspects: { id: string; label: string }[] };
+  setup: { enabled: boolean; ai: boolean; live_prices: boolean; video_model: string; still_model: string; still_cost: number; max_spend: number; admin: boolean; worker_jobs: number };
+};
+type Step = "stills" | "clips" | "finish";
+type Quote = { action: Step; shots: string[]; lines: { label: string; usd: number }[]; total_usd: number; hash: string; blocker: string | null; note: string };
+
+const headers = { "Content-Type": "application/json", "x-intrigue-local": "1" };
+async function call(body: object) {
+  const response = await fetch("/api/video", { method: "POST", headers, body: JSON.stringify(body) });
+  const json = await response.json();
+  if (!response.ok) throw new Error(json.error || "Request failed");
+  return json;
+}
+const usd = (n: number) => `$${n.toFixed(2)}`;
+const media = (project: Project, file: string) => `/api/video/media?id=${project.id}&file=${encodeURIComponent(file)}`;
+const STEP_LABEL: Record<Step, string> = { stills: "Make pictures", clips: "Animate", finish: "Finish video" };
+
+function editable(p: Project) {
+  return { title: p.title, brief: p.brief, settings: { ...p.settings },
+    shots: p.shots.map(s => ({ id: s.id, beat: s.beat, camera: s.camera, seconds: s.seconds, caption: s.caption, still_prompt: s.still_prompt })) };
+}
+type Edits = ReturnType<typeof editable>;
+
+function PriceCheck({ quote, busy, admin, onConfirm, onCancel }: { quote: Quote; busy: boolean; admin: boolean; onConfirm: () => void; onCancel: () => void }) {
+  return <div className="studio-quote" role="dialog" aria-label="Price check">
+    <h4>{STEP_LABEL[quote.action]}: price check</h4>
+    <table><tbody>{quote.lines.map((l, n) => <tr key={n}><td>{l.label}</td><td>{usd(l.usd)}</td></tr>)}
+      <tr className="studio-quote-total"><td>Total, charged to your OpenRouter credit</td><td>{usd(quote.total_usd)}</td></tr></tbody></table>
+    {quote.note && <small className="muted">{quote.note}</small>}
+    {quote.blocker ? <p className="ads-warning">{quote.blocker}</p> : !admin && <p className="ads-warning">Only owners and admins can spend credit.</p>}
+    <div className="proposal-actions">
+      <button type="button" className="button-gold" disabled={busy || Boolean(quote.blocker) || !admin} onClick={onConfirm}>
+        {busy ? "Starting…" : quote.total_usd > 0 ? `Confirm and spend ${usd(quote.total_usd)}` : "Confirm (free)"}</button>
+      <button type="button" className="proposal-secondary" disabled={busy} onClick={onCancel}>Cancel</button>
+    </div>
+  </div>;
+}
+
+function stateText(asset: Asset, what: string) {
+  if (asset.state === "making") return `Making the ${what}…`;
+  if (asset.state === "failed") return `The ${what} could not be made: ${asset.error}`;
+  return "";
+}
+
+function ProjectCard({ project, data, onChange, setError }: { project: Project; data: Payload; onChange: () => Promise<void>; setError: (e: string) => void }) {
+  const original = useMemo(() => editable(project), [project]);
+  const [edits, setEdits] = useState<Edits>(original);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const dirty = JSON.stringify(edits) !== JSON.stringify(original);
+  const set = (patch: Partial<Settings>) => setEdits(e => ({ ...e, settings: { ...e.settings, ...patch } }));
+  const setShot = (id: string, patch: Partial<Edits["shots"][number]>) => setEdits(e => ({ ...e, shots: e.shots.map(s => s.id === id ? { ...s, ...patch } : s) }));
+  const move = (index: number, by: number) => setEdits(e => {
+    const shots = [...e.shots];
+    const [shot] = shots.splice(index, 1);
+    shots.splice(Math.min(shots.length, Math.max(0, index + by)), 0, shot);
+    return { ...e, shots };
+  });
+  const model = data.models.find(m => m.id === (edits.settings.model || data.setup.video_model));
+  const shotsWithStill = project.shots.filter(s => s.still.state === "ready").length;
+  const shotsWithClip = project.shots.filter(s => s.clip.state === "ready").length;
+  const totalSeconds = edits.shots.reduce((n, s) => n + Number(s.seconds || 0), 0);
+
+  async function act(body: object, done = "") {
+    setBusy(true); setError(""); setNote("");
+    try { const json = await call({ id: project.id, ...body }); setNote(json.note || done); await onChange(); }
+    catch (e) { setError((e as Error).message); await onChange(); }
+    finally { setBusy(false); }
+  }
+  async function save() {
+    if (!dirty) return;
+    await call({ id: project.id, action: "save", project: edits });
+  }
+  async function price(step: Step, shots: string[] = []) {
+    setBusy(true); setError(""); setNote(""); setQuote(null);
+    try {
+      await save();
+      const json = await call({ id: project.id, action: "quote", step, shots });
+      setQuote(json.quote);
+      if (dirty) await onChange();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  async function confirm() {
+    if (!quote) return;
+    await act({ action: "run", step: quote.action, shots: quote.shots, quote_hash: quote.hash, confirm: true });
+    setQuote(null);
+  }
+  async function upload(file: File | undefined) {
+    if (!file) return;
+    setBusy(true); setError(""); setNote("");
+    try {
+      await save();
+      const form = new FormData();
+      form.set("id", String(project.id));
+      form.set("file", file);
+      const response = await fetch("/api/video/music", { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.error || "Upload failed");
+      setNote(json.note || "Music added.");
+      await onChange();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  const adLink = project.source.startsWith("ad:") ? "/ads" : "";
+  return <section className="opp-run studio-project" id={`video-${project.id}`}>
+    <div>
+      <h2>{project.title} {project.busy && <span className="status-pill status-evidence_only">Working…</span>}
+        {project.finish.state === "ready" && <span className="status-pill status-evidence_only">Finished</span>}</h2>
+      <small className="muted">{project.shots.length} shots · {totalSeconds} s · pictures {shotsWithStill}/{project.shots.length} · clips {shotsWithClip}/{project.shots.length} · spent {usd(project.spent_usd)}
+        {adLink && <> · made from an ad (<a href={adLink}>Ads</a>)</>}</small>
+      <ol className="ads-steps">
+        <li className={shotsWithStill === project.shots.length ? "ads-step-on" : ""}>{shotsWithStill === project.shots.length ? "✓ " : ""}1 Pictures</li>
+        <li className={shotsWithClip === project.shots.length ? "ads-step-on" : ""}>{shotsWithClip === project.shots.length ? "✓ " : ""}2 Animate</li>
+        <li className={project.finish.state === "ready" ? "ads-step-on" : ""}>{project.finish.state === "ready" ? "✓ " : ""}3 Finish</li>
+      </ol>
+    </div>
+
+    <div className="approval-panel">
+      <h3>Look and format</h3>
+      <div className="discovery-form">
+        <label className="span-all">Title<input maxLength={100} value={edits.title} onChange={e => setEdits({ ...edits, title: e.target.value })}/></label>
+        <label className="span-all">Brief (what the video is about, for whom, what they should do)<textarea maxLength={1200} style={{ minHeight: 70 }} value={edits.brief}
+          onChange={e => setEdits({ ...edits, brief: e.target.value })}/></label>
+        <label>Format<select value={edits.settings.aspect} onChange={e => set({ aspect: e.target.value })}>
+          {data.presets.aspects.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select></label>
+        <label>Style<select value={edits.settings.style} onChange={e => set({ style: e.target.value })}>
+          {data.presets.styles.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
+          <small className="muted">{data.presets.styles.find(s => s.id === edits.settings.style)?.hint}</small></label>
+        <label>Video model<select value={edits.settings.model || data.setup.video_model} onChange={e => set({ model: e.target.value })}>
+          {(data.models.length ? data.models : [{ id: data.setup.video_model, label: data.setup.video_model } as Model]).map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
+        <label>Quality<select value={edits.settings.resolution} onChange={e => set({ resolution: e.target.value })}>
+          {(model?.resolutions || ["480p", "720p", "1080p"]).map(r => <option key={r} value={r}>{r}{r === "480p" ? " (cheap drafts)" : r === "1080p" ? " (best)" : ""}</option>)}</select></label>
+        <label className="studio-check"><input type="checkbox" checked={edits.settings.audio} disabled={model && !model.audio}
+          onChange={e => set({ audio: e.target.checked })}/> Clips with their own sound (ambience, effects)</label>
+      </div>
+      <div className="opp-run-controls">
+        <button type="button" className="proposal-secondary" disabled={busy || project.busy || !data.setup.ai || !edits.brief.trim()}
+          onClick={() => { if (project.shots.some(s => s.still.file) && !window.confirm("Replace all shots (and their pictures and clips) with a new AI plan?")) return;
+            void (async () => { await save().catch(() => undefined); await act({ action: "storyboard" }); })(); }}>Plan the shots with AI</button>
+        <small className="muted">Uses the brief and the style. Costs less than a cent.</small>
+      </div>
+    </div>
+
+    {edits.shots.map((shot, index) => {
+      const saved = project.shots.find(s => s.id === shot.id);
+      const cam = data.presets.camera.find(c => c.id === shot.camera);
+      return <article className="approval-panel studio-shot" key={shot.id}>
+        <div className="studio-shot-media">
+          {saved?.still.state === "ready"
+            // eslint-disable-next-line @next/next/no-img-element
+            ? <img src={media(project, saved.still.file)} alt={`Picture for shot ${index + 1}`} style={{ aspectRatio: project.settings.aspect.replace(":", "/") }}/>
+            : <div className="ads-pic-empty" style={{ aspectRatio: project.settings.aspect.replace(":", "/") }}>{saved ? stateText(saved.still, "picture") || "No picture yet" : "Save to add this shot"}</div>}
+          {saved?.clip.state === "ready" && <video src={media(project, saved.clip.file)} controls muted loop playsInline preload="metadata"
+            style={{ aspectRatio: project.settings.aspect.replace(":", "/") }}/>}
+          {saved && saved.clip.state !== "ready" && saved.clip.state !== "none" && <div className="ads-pic-empty">{stateText(saved.clip, "clip")}</div>}
+          {saved?.clip.state === "ready" && saved.clip.error && <small className="ads-warning">{saved.clip.error}</small>}
+        </div>
+        <div>
+          <h3>Shot {index + 1}</h3>
+          <div className="discovery-form">
+            <label className="span-all">What happens<textarea maxLength={600} style={{ minHeight: 60 }} value={shot.beat} onChange={e => setShot(shot.id, { beat: e.target.value })}/></label>
+            <label>Camera<select value={shot.camera} onChange={e => setShot(shot.id, { camera: e.target.value })}>
+              {data.presets.camera.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
+              <small className="muted">{cam?.hint}</small></label>
+            <label>Seconds{model ? ` (${model.min}–${model.max})` : ""}<input type="number" min={model?.min || 3} max={model?.max || 30} value={shot.seconds}
+              onChange={e => setShot(shot.id, { seconds: Number(e.target.value) })}/></label>
+            <label className="span-all">Caption on screen (optional)<input maxLength={120} value={shot.caption} onChange={e => setShot(shot.id, { caption: e.target.value })}/></label>
+          </div>
+          <details><summary className="muted">Picture prompt (advanced)</summary>
+            <textarea maxLength={1500} style={{ minHeight: 70, width: "100%" }} placeholder="Leave empty to build it from 'What happens' and the style." value={shot.still_prompt}
+              onChange={e => setShot(shot.id, { still_prompt: e.target.value })}/></details>
+          <div className="proposal-actions">
+            {saved && <button type="button" className="proposal-secondary" disabled={busy || project.busy} onClick={() => void price("stills", [shot.id])}>
+              {saved.still.state === "ready" ? "New picture" : "Make picture"}</button>}
+            {saved?.still.state === "ready" && <button type="button" className="proposal-secondary" disabled={busy || project.busy} onClick={() => void price("clips", [shot.id])}>
+              {saved.clip.state === "ready" ? "Animate again" : "Animate this shot"}</button>}
+            <button type="button" className="proposal-secondary" disabled={index === 0} onClick={() => move(index, -1)} aria-label="Move shot up">↑</button>
+            <button type="button" className="proposal-secondary" disabled={index === edits.shots.length - 1} onClick={() => move(index, 1)} aria-label="Move shot down">↓</button>
+            <button type="button" className="proposal-secondary" disabled={edits.shots.length < 2} onClick={() => setEdits(e => ({ ...e, shots: e.shots.filter(s => s.id !== shot.id) }))}>Remove</button>
+          </div>
+        </div>
+      </article>;
+    })}
+    {edits.shots.length < 8 && <div><button type="button" className="proposal-secondary" onClick={() => setEdits(e => ({ ...e,
+      shots: [...e.shots, { id: `new${Date.now()}`, beat: "", camera: "push_in", seconds: 5, caption: "", still_prompt: "" }] }))}>Add a shot</button></div>}
+
+    <div className="approval-panel">
+      <h3>Finish</h3>
+      <div className="discovery-form">
+        <label>Sound<select value={edits.settings.sound} onChange={e => set({ sound: e.target.value as Settings["sound"] })}>
+          <option value="clip">The clips&apos; own sound</option><option value="music">Music only</option>
+          <option value="both">Music under the clips&apos; sound</option><option value="none">Silent</option></select></label>
+        <label>Music track (MP3, M4A or WAV, up to 4 MB; only music you may use)<input type="file" accept=".mp3,.m4a,.wav,audio/*" disabled={busy}
+          onChange={e => void upload(e.target.files?.[0])}/>
+          {project.settings.music && <small className="muted">Added. <audio src={media(project, project.settings.music)} controls preload="none"/></small>}</label>
+        {project.settings.music && <label>Music volume<input type="range" min={0.05} max={1} step={0.05} value={edits.settings.music_volume}
+          onChange={e => set({ music_volume: Number(e.target.value) })}/></label>}
+        <label className="studio-check"><input type="checkbox" checked={edits.settings.captions} onChange={e => set({ captions: e.target.checked })}/> Show the captions</label>
+        <label className="studio-check"><input type="checkbox" checked={edits.settings.upscale} onChange={e => set({ upscale: e.target.checked })}/> Upscale 2x (sharper, e.g. 720p to 1440p; costs extra)</label>
+      </div>
+      {project.finish.state === "ready" && <div className="studio-final">
+        <video src={media(project, project.finish.file)} controls playsInline preload="metadata" style={{ aspectRatio: project.settings.aspect.replace(":", "/") }}/>
+        <p><a className="proposal-secondary" href={`${media(project, project.finish.file)}&download=1`}>Download MP4</a>{" "}
+          <span className="muted">{project.finish.seconds} s{project.finish.upscaled ? ", upscaled" : ""}. Ready for ads and, soon, for social posting.</span></p>
+      </div>}
+      {project.finish.state === "making" && <p className="approval-state">Putting the video together on your PC worker…</p>}
+      {project.finish.state === "failed" && <p role="alert" className="error">{project.finish.error}</p>}
+    </div>
+
+    <div className="proposal-actions studio-steps">
+      <button type="button" className="proposal-secondary" disabled={busy || !dirty} onClick={() => void act({ action: "save", project: edits }, "Saved.")}>Save changes</button>
+      <button type="button" className="proposal-secondary" disabled={busy || project.busy} onClick={() => void price("stills")}>1 · Make pictures</button>
+      <button type="button" className="proposal-secondary" disabled={busy || project.busy || shotsWithStill === 0} onClick={() => void price("clips")}>2 · Animate</button>
+      <button type="button" className="proposal-primary" disabled={busy || project.busy || shotsWithClip < project.shots.length} onClick={() => void price("finish")}>3 · Finish video</button>
+    </div>
+    {quote && <PriceCheck quote={quote} busy={busy} admin={data.setup.admin} onConfirm={() => void confirm()} onCancel={() => setQuote(null)}/>}
+    {note && <p className="approval-state approval-ok">{note}</p>}
+    <div><button type="button" className="proposal-secondary" disabled={busy || project.busy}
+      onClick={() => { if (window.confirm("Delete this video with its pictures and clips?")) void act({ action: "delete" }); }}>Delete video</button></div>
+    {project.events.length > 0 && <details><summary className="muted">History and costs</summary><ol className="approval-history">{project.events.map(e =>
+      <li key={e.id}><strong>{e.action}</strong> · {new Date(e.created_at).toLocaleString()} · {e.actor} · {e.detail}{e.cost_usd ? ` · ${usd(e.cost_usd)}` : ""}</li>)}</ol></details>}
+  </section>;
+}
+
+export default function StudioPage() {
+  const [data, setData] = useState<Payload | null>(null);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [recipe, setRecipe] = useState("product_hero");
+  const [title, setTitle] = useState("");
+  const [brief, setBrief] = useState("");
+  const [style, setStyle] = useState("cinematic");
+
+  const load = useCallback(async () => {
+    const response = await fetch("/api/video", { cache: "no-store" });
+    if (response.ok) setData(await response.json() as Payload);
+  }, []);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- first load from the server
+  useEffect(() => { void load().catch(e => setError(String(e))); }, [load]);
+  const working = data?.projects.some(p => p.busy);
+  useEffect(() => {
+    if (!working) return;
+    const timer = window.setTimeout(() => void load(), 6000);
+    return () => window.clearTimeout(timer);
+  }, [data, working, load]);
+
+  async function create() {
+    setBusy(true); setError(""); setNote("");
+    try {
+      const chosen = data?.presets.recipes.find(r => r.id === recipe);
+      await call({ action: "create", recipe, title, brief, style, aspect: chosen?.aspect });
+      setNote("Video created below. Change the shots, then make the pictures.");
+      setTitle(""); setBrief("");
+      await load();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  const setup = data?.setup;
+  return <div className="shell">
+    <WorkspaceSidebar/>
+    <main className="main">
+      <header className="topbar compact-topbar"><div>
+        <p className="eyebrow">Create</p>
+        <h1>Video studio</h1>
+        <p className="subtitle">Cinematic ads and social videos, shot by shot: a still picture first, then Seedance brings it to life. Join the shots, add captions and music, upscale.</p>
+      </div><span className="mode-label">Nothing is made until you confirm the price</span></header>
+      {error && <div role="alert" className="error">{error}</div>}
+      {note && <div role="status" className="proposal-success">{note}</div>}
+
+      {setup && !setup.enabled && <section className="opp-run studio-off">
+        <div><h2>The Video studio is switched off</h2>
+          <p>It is built and ready for when you start making videos for clients. While it is off you can plan videos here, but nothing is generated and nothing is spent.</p>
+          <p className="muted">To switch it on: <a href="/settings">Settings</a> › Video studio › set “Video studio on” to 1.</p></div>
+      </section>}
+
+      {setup && <section className="opp-run">
+        <div><h2>How it works</h2></div>
+        <ol className="approval-history">
+          <li><strong>1 · Pictures</strong> · each shot starts as a still picture ({setup.still_model}, about {usd(setup.still_cost)} each). Make them again until they look right.</li>
+          <li><strong>2 · Animate</strong> · the picture becomes the first frame of a clip ({setup.video_model}). Prices are {setup.live_prices ? "live from OpenRouter" : "OpenRouter's list prices (live prices could not be read)"}; a 5 s clip at 720p is about $1.15.</li>
+          <li><strong>3 · Finish</strong> · your PC worker joins the clips with ffmpeg, adds captions and music, and can upscale it.</li>
+          <li><strong>Spending limit</strong> · one click never spends more than {usd(setup.max_spend)} (Settings › Video studio).{!setup.ai && " Add the OpenRouter key in Settings › AI first."}</li>
+        </ol>
+      </section>}
+
+      {data && <section className="opp-run">
+        <div><h2>New video</h2><p className="muted">Start from a tested recipe. You can change every shot.</p></div>
+        <div className="studio-recipes">{data.presets.recipes.map(r => <button type="button" key={r.id} className={`studio-recipe${recipe === r.id ? " studio-recipe-on" : ""}`}
+          onClick={() => setRecipe(r.id)}><strong>{r.label}</strong><span>{r.hint}</span><small>{data.presets.aspects.find(a => a.id === r.aspect)?.label}</small></button>)}
+          <button type="button" className={`studio-recipe${recipe === "" ? " studio-recipe-on" : ""}`} onClick={() => setRecipe("")}>
+            <strong>Blank</strong><span>One empty shot. Write your own, or let the AI plan it from the brief.</span></button></div>
+        <div className="discovery-form">
+          <label>Title (optional)<input maxLength={100} value={title} onChange={e => setTitle(e.target.value)}/></label>
+          <label>Style<select value={style} onChange={e => setStyle(e.target.value)}>{data.presets.styles.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
+          <label className="span-all">Brief (optional)<input maxLength={1200} value={brief} placeholder="e.g. 15 second Instagram ad for a Cologne real estate agent, luxury flats, call to book a viewing"
+            onChange={e => setBrief(e.target.value)}/></label>
+        </div>
+        <div className="opp-run-controls"><button type="button" className="button-gold" disabled={busy} onClick={() => void create()}>{busy ? "Creating…" : "Create video"}</button>
+          <small className="muted">Creating is free. Prices appear before anything is made.</small></div>
+      </section>}
+
+      {(data?.projects || []).map(p => <ProjectCard key={`${p.id}:${JSON.stringify(editable(p))}`} project={p} data={data!} onChange={load} setError={setError}/>)}
+    </main>
+  </div>;
+}

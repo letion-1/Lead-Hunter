@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '9');
-UPDATE schema_meta SET value = '9' WHERE key = 'schema_version' AND value < '9';
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '10');
+UPDATE schema_meta SET value = '10' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 10;
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -342,3 +342,34 @@ CREATE TABLE IF NOT EXISTS ad_events (
   created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ad_events_campaign ON ad_events (campaign_id, id);
+
+-- Schema 10: Video studio projects. A project is one video (an ad or a social clip) made
+-- of shots: each shot gets a still picture (image model), which is then animated (video
+-- model, e.g. Seedance 2.5); the clips are joined, captioned, given music and optionally
+-- upscaled. settings, shots and finish are JSON (see app/video-store.ts); files live in
+-- media video/<batch>/. Nothing is generated without a person confirming its price.
+CREATE TABLE IF NOT EXISTS video_projects (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch       TEXT NOT NULL,
+  title       TEXT NOT NULL DEFAULT '',
+  brief       TEXT NOT NULL DEFAULT '',
+  source      TEXT NOT NULL DEFAULT '',     -- '' or 'ad:<campaign id>:<ad id>' when made from an ad
+  settings    TEXT NOT NULL DEFAULT '{}',
+  shots       TEXT NOT NULL DEFAULT '[]',
+  finish      TEXT NOT NULL DEFAULT '{}',
+  spent_usd   REAL NOT NULL DEFAULT 0,      -- what OpenRouter charged so far
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+-- Schema 10: every confirmed spend, finished step and failure, append-only.
+CREATE TABLE IF NOT EXISTS video_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id  INTEGER NOT NULL,
+  action      TEXT NOT NULL CHECK (action IN ('CONFIRMED', 'DONE', 'FAILED')),
+  actor       TEXT NOT NULL DEFAULT '',
+  detail      TEXT NOT NULL DEFAULT '',
+  cost_usd    REAL NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS video_events_project ON video_events (project_id, id);

@@ -34,7 +34,7 @@ function key(): string {
   return value;
 }
 
-async function askJson(system: string, user: unknown, http: Fetch, timeout = 90000): Promise<Record<string, unknown>> {
+export async function askJson(system: string, user: unknown, http: Fetch, timeout = 90000): Promise<Record<string, unknown>> {
   const response = await http("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST", signal: AbortSignal.timeout(timeout),
     headers: { Authorization: `Bearer ${key()}`, "Content-Type": "application/json" },

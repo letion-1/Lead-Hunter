@@ -1,0 +1,290 @@
+// Video studio: presets, prices, the price confirmation, stills, clips and finishing with
+// ffmpeg (OpenRouter is faked; ffmpeg is real when it is installed).
+import { after, beforeEach, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const folder = mkdtempSync(path.join(tmpdir(), "lead-hunter-video-"));
+process.env.LEAD_HUNTER_DB = path.join(folder, "test.db");
+
+const db = await import("../app/lib/db.ts");
+const ai = await import("../app/lib/video-ai.ts");
+const presets = await import("../app/lib/video-presets.ts");
+const edit = await import("../app/lib/video-edit.ts");
+const store = await import("../app/video-store.ts");
+const files = await import("../app/lib/files.ts");
+
+const hasFfmpeg = (() => { try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); execFileSync("ffprobe", ["-version"], { stdio: "ignore" }); return true; } catch { return false; } })();
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("fake picture data")]);
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+/** A real little MP4 (colour bars with a tone), made with ffmpeg; a fake one without ffmpeg. */
+function sampleClip(seconds: number, sound = true): Buffer {
+  if (!hasFfmpeg) return Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(2000)]);
+  const out = path.join(folder, `sample-${seconds}-${sound}.mp4`);
+  execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", `testsrc=size=360x640:rate=24:duration=${seconds}`,
+    ...(sound ? ["-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`] : []), "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", ...(sound ? ["-c:a", "aac"] : []), "-shortest", out], { stdio: "ignore" });
+  return readFileSync(out);
+}
+
+const MODELS = { data: [
+  { id: "bytedance/seedance-2.5", name: "Seedance 2.5", supported_resolutions: ["480p", "720p", "1080p"], supported_durations: [-1, 4, 5, 6, 10, 30],
+    supported_frame_images: ["first_frame", "last_frame"], generate_audio: true,
+    pricing_skus: { video_tokens: 0.0000107, video_tokens_1080p: 0.0000117, video_tokens_without_audio: 0.0000107 } },
+  { id: "google/veo-3.1-fast", name: "Veo", supported_resolutions: ["720p", "1080p"], supported_durations: [4, 6, 8], supported_frame_images: ["first_frame"],
+    generate_audio: true, pricing_skus: { duration_seconds_with_audio: "0.12", duration_seconds_with_audio_720p: "0.10" } },
+  { id: "black-forest-labs/flux-video-upscale", pricing_skus: { cents_per_megapixel_second_precise: "3.5", cents_per_megapixel_second_creative: "5" } },
+  { id: "someone/text-only", name: "Text only", supported_frame_images: [], pricing_skus: { video_tokens: 0.000001 } },
+] };
+
+function fakeOpenRouter(opts: { clip?: Buffer; failVideo?: boolean } = {}) {
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  let jobs = 0;
+  const polls = new Map<string, number>();
+  const fn = (async (input: string | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    const body = init.body && typeof init.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : {};
+    calls.push({ url, body });
+    if (url.endsWith("/videos/models")) return json(MODELS);
+    if (url.endsWith("/api/v1/images")) return json({ data: [{ b64_json: PNG.toString("base64") }] });
+    if (url.endsWith("/api/v1/chat/completions")) return json({ choices: [{ message: { content: JSON.stringify({ title: "Agent ad",
+      shots: [{ beat: "A bright flat at sunrise", camera: "crane_up", seconds: 5, caption: "Ihr neues Zuhause" }, { beat: "Keys handed over", camera: "nope", seconds: 99, caption: "" }] }) } }] });
+    if (url.endsWith("/api/v1/videos") && init.method === "POST") return json({ id: `job${++jobs}`, polling_url: `/api/v1/videos/job${jobs}`, status: "pending" }, 202);
+    const content = /\/videos\/(job\d+)\/content/.exec(url);
+    if (content) return new Response(new Uint8Array(opts.clip || sampleClip(4)), { status: 200 });
+    const poll = /\/videos\/(job\d+)$/.exec(url);
+    if (poll) {
+      const n = (polls.get(poll[1]) || 0) + 1;
+      polls.set(poll[1], n);
+      if (opts.failVideo) return json({ id: poll[1], status: "failed", error: "content policy" });
+      return json(n < 2 ? { id: poll[1], status: "in_progress" } : { id: poll[1], status: "completed", unsigned_urls: ["x"], usage: { cost: 0.93 } });
+    }
+    return json({ error: "unexpected" }, 404);
+  }) as unknown as typeof fetch;
+  return { fn, calls };
+}
+
+async function waitIdle(id: number, ms = 60000) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    const project = await store.readProject(id);
+    if (project && !store.busy(project)) return project;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error("still busy");
+}
+
+const realFetch = globalThis.fetch;
+beforeEach(() => {
+  db.openSqlite().exec("DELETE FROM video_projects; DELETE FROM video_events;");
+  Object.assign(process.env, { OPENROUTER_API_KEY: "k", VIDEO_STUDIO_ENABLED: "1", VIDEO_MAX_SPEND_USD: "15" });
+  globalThis.fetch = realFetch;
+  (globalThis as { __videoModels?: { at: number } }).__videoModels!.at = 0;
+  (globalThis as { __videoModels?: { models: unknown[] } }).__videoModels!.models = [];
+});
+after(() => { globalThis.fetch = realFetch; db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
+
+describe("Video studio", () => {
+  test("presets build prompts with one camera move, the style and no on-screen text", () => {
+    const still = presets.stillPrompt("A red sports car in a garage.", "luxury", "9:16");
+    assert.match(still, /red sports car/);
+    assert.match(still, /gold highlights/);
+    assert.match(still, /vertical 9:16/);
+    assert.match(still, /No words, letters/);
+    const motion = presets.motionPrompt("The car door opens.", "orbit", "luxury");
+    assert.match(motion, /orbits slowly/);
+    assert.match(motion, /no on-screen text/);
+    assert.equal(presets.camera("unknown").id, "push_in");
+    assert.ok(presets.RECIPES.every(r => r.shots.every(s => presets.CAMERA.some(c => c.id === s.camera))));
+  });
+
+  test("prices: Seedance per video token, Veo per second, upscaling per megapixel-second", async () => {
+    assert.deepEqual(ai.dimensions("720p", "9:16"), { width: 720, height: 1280 });
+    assert.deepEqual(ai.dimensions("1080p", "16:9"), { width: 1920, height: 1080 });
+    assert.deepEqual(ai.dimensions("720p", "1:1"), { width: 720, height: 720 });
+    const { models, upscale, live } = await ai.videoModels(fakeOpenRouter().fn);
+    assert.equal(live, true);
+    assert.equal(models[0].id, "bytedance/seedance-2.5"); // recommended first
+    assert.ok(!models.some(m => m.id === "someone/text-only"), "models that cannot start from a picture are left out");
+    const seedance = models.find(m => m.id === "bytedance/seedance-2.5")!;
+    // 720 x 1280 x 24 fps x 5 s / 1024 = 108,000 tokens x $0.0000107 = $1.156
+    assert.equal(ai.clipCost(seedance, { seconds: 5, resolution: "720p", aspect: "9:16", audio: true }), 1.16);
+    assert.equal(ai.clipCost(seedance, { seconds: 5, resolution: "1080p", aspect: "16:9", audio: true }), 2.85);
+    const veo = models.find(m => m.id === "google/veo-3.1-fast")!;
+    assert.equal(ai.clipCost(veo, { seconds: 8, resolution: "720p", aspect: "16:9", audio: true }), 0.8);
+    assert.equal(ai.clipCost(veo, { seconds: 8, resolution: "1080p", aspect: "16:9", audio: true }), 0.96);
+    assert.equal(ai.clipCost({ ...veo, pricing: { weird: 1 } }, { seconds: 8, resolution: "720p", aspect: "16:9", audio: true }), null);
+    // 1440 x 2560 output = 3.69 MP x 15 s x 3.5 cents = $1.94
+    assert.equal(ai.upscaleCost(upscale, 720, 1280, 15), 1.94);
+    // Without a live answer the fallback list is used.
+    const offline = await ai.videoModels((async () => json({}, 500)) as unknown as typeof fetch);
+    (globalThis as { __videoModels?: { at: number } }).__videoModels!.at = 0;
+    assert.ok(offline.models.length > 0);
+  });
+
+  test("a recipe makes shots; edits are kept within limits", async () => {
+    const project = await store.createProject({ recipe: "real_estate_tour", style: "real_estate" });
+    assert.equal(project.shots.length, 4);
+    assert.equal(project.settings.aspect, "16:9");
+    assert.equal(project.title, "Property tour");
+    const next = store.applyEdits(project, { title: "  Villa  ", settings: { aspect: "9:16", resolution: "4K", style: "nope", sound: "both", model: "bad model!" },
+      shots: [{ id: project.shots[1].id, seconds: 99, camera: "zzz" }, { beat: "New closing shot" }] });
+    assert.equal(next.title, "Villa");
+    assert.equal(next.settings.aspect, "9:16");
+    assert.equal(next.settings.resolution, "720p");
+    assert.equal(next.settings.style, "real_estate");
+    assert.equal(next.settings.model, project.settings.model);
+    assert.equal(next.shots.length, 2);
+    assert.equal(next.shots[0].seconds, 30);
+    assert.equal(next.shots[0].camera, "push_in");
+    assert.equal(next.shots[1].beat, "New closing shot");
+  });
+
+  test("nothing runs while the studio is off, without the exact price, or above the limit", async () => {
+    const { fn } = fakeOpenRouter();
+    const project = await store.createProject({ recipe: "product_hero" });
+    process.env.VIDEO_STUDIO_ENABLED = "";
+    const off = await store.quote(project, "stills", [], fn);
+    assert.match(String(off.blocker), /switched off/);
+    assert.equal(off.total_usd, 0.12);
+    const refused = await store.startRun(project.id, "stills", [], off.hash, fn);
+    assert.equal(refused.code, 409);
+    process.env.VIDEO_STUDIO_ENABLED = "1";
+    const wrong = await store.startRun(project.id, "stills", [], "0".repeat(64), fn);
+    assert.match("error" in wrong ? wrong.error : "", /price or the shots changed/);
+    const clips = await store.quote(project, "clips", [], fn);
+    assert.match(String(clips.blocker), /needs its picture first/);
+    process.env.VIDEO_MAX_SPEND_USD = "0.5";
+    const pricey = await store.quote(project, "stills", [], fn);
+    assert.equal(pricey.blocker, null, "12 cents is under the limit");
+    process.env.VIDEO_MAX_SPEND_USD = "15";
+    assert.equal((await store.readProject(project.id))!.shots.every(s => s.still.state === "none"), true);
+  });
+
+  test("the AI storyboard writes shots; unknown cameras and lengths are fixed", async () => {
+    const project = await store.createProject({ brief: "Instagram ad for an estate agent in Cologne" });
+    const planned = await store.storyboard(project.id, fakeOpenRouter().fn);
+    assert.equal(planned.title, "Agent ad");
+    assert.equal(planned.shots.length, 2);
+    assert.equal(planned.shots[0].camera, "crane_up");
+    assert.equal(planned.shots[1].camera, "push_in");
+    assert.equal(planned.shots[1].seconds, 30);
+  });
+
+  test("pictures, then clips from the pictures, with real costs recorded", async () => {
+    const fake = fakeOpenRouter();
+    globalThis.fetch = fake.fn;
+    let project = await store.createProject({ recipe: "social_hook", style: "ugc" });
+    const priced = await store.quote(project, "stills", [], fake.fn);
+    assert.equal(priced.blocker, null);
+    const started = await store.startRun(project.id, "stills", [], priced.hash, fake.fn);
+    assert.equal(started.code, 200);
+    project = await waitIdle(project.id);
+    assert.ok(project.shots.every(s => s.still.state === "ready" && existsSync(files.diskPath(s.still.file))));
+    assert.equal(project.spent_usd, 0.08);
+    const imageCall = fake.calls.find(c => c.url.endsWith("/images"))!;
+    assert.equal(imageCall.body.aspect_ratio, "9:16");
+    assert.match(String(imageCall.body.prompt), /phone video look/);
+
+    // Shot 1 is 4 s, shot 2 is 6 s on Seedance 2.5 at 720p vertical.
+    const clipQuote = await store.quote(project, "clips", [], fake.fn);
+    assert.equal(clipQuote.blocker, null);
+    assert.equal(clipQuote.total_usd, Math.round((0.93 + 1.39) * 100) / 100);
+    const result = await store.runVideoJob({ id: project.id, action: "clips", shots: clipQuote.shots }, { http: fake.fn, every: 1 });
+    assert.ok(result);
+    project = (await store.readProject(project.id))!;
+    assert.ok(project.shots.every(s => s.clip.state === "ready" && s.clip.cost === 0.93));
+    assert.equal(project.spent_usd, Math.round((0.08 + 0.93 * 2) * 100) / 100);
+    const submit = fake.calls.find(c => c.url.endsWith("/api/v1/videos"))!;
+    assert.equal(submit.body.model, "bytedance/seedance-2.5");
+    assert.equal(submit.body.resolution, "720p");
+    assert.equal(submit.body.aspect_ratio, "9:16");
+    assert.equal(submit.body.duration, 4);
+    assert.equal(submit.body.generate_audio, true);
+    assert.match(String((submit.body.frame_images as { image_url: { url: string } }[])[0].image_url.url), /^data:image\/png;base64,/);
+    assert.match(String(submit.body.prompt), /whip pan/);
+
+    // A new picture marks the clip as made from an older picture.
+    await store.runVideoJob({ id: project.id, action: "stills", shots: [project.shots[0].id] }, { http: fake.fn });
+    project = (await store.readProject(project.id))!;
+    assert.match(project.shots[0].clip.error, /older picture/);
+    const events = await store.events(project.id);
+    assert.ok(events.some(e => e.action === "CONFIRMED"));
+    assert.ok(events.some(e => e.action === "DONE" && e.cost_usd === 0.93));
+  });
+
+  test("a refused video is shown on the shot and costs nothing", async () => {
+    const fake = fakeOpenRouter({ failVideo: true });
+    const project = await store.createProject({});
+    await store.runVideoJob({ id: project.id, action: "stills", shots: [project.shots[0].id] }, { http: fake.fn });
+    await store.runVideoJob({ id: project.id, action: "clips", shots: [project.shots[0].id] }, { http: fake.fn, every: 1 });
+    const after = (await store.readProject(project.id))!;
+    assert.equal(after.shots[0].clip.state, "failed");
+    assert.match(after.shots[0].clip.error, /content policy/);
+    assert.equal(after.spent_usd, 0.04);
+  });
+
+  test("music files are recognised by their bytes", () => {
+    assert.equal(store.musicKind(Buffer.from("ID3\u0004rest")), "mp3");
+    assert.equal(store.musicKind(Buffer.concat([Buffer.from([0, 0, 0, 20]), Buffer.from("ftypM4A ")])), "m4a");
+    assert.equal(store.musicKind(Buffer.from("RIFF\u0000\u0000\u0000\u0000WAVEfmt ")), "wav");
+    assert.equal(store.musicKind(Buffer.from("<html>")), "");
+  });
+
+  test("finishing joins the clips, adds captions and music", { skip: !hasFfmpeg && "ffmpeg is not installed" }, async () => {
+    const fake = fakeOpenRouter({ clip: sampleClip(4) });
+    let project = await store.createProject({ recipe: "social_hook" });
+    await store.saveProject(project.id, { settings: { resolution: "480p" } });
+    await store.runVideoJob({ id: project.id, action: "stills", shots: project.shots.map(s => s.id) }, { http: fake.fn });
+    await store.runVideoJob({ id: project.id, action: "clips", shots: project.shots.map(s => s.id) }, { http: fake.fn, every: 1 });
+    // Replace the second clip with a silent one: the join must still keep sound in step.
+    project = (await store.readProject(project.id))!;
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(files.diskPath(project.shots[1].clip.file), sampleClip(3, false));
+    const music = path.join(folder, "music.wav");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=3", music], { stdio: "ignore" });
+    const saved = await store.saveMusic(project.id, "track.wav", readFileSync(music));
+    assert.equal(saved.code, 200);
+    const finishQuote = await store.quote((await store.readProject(project.id))!, "finish", [], fake.fn);
+    assert.equal(finishQuote.blocker, null);
+    assert.equal(finishQuote.total_usd, 0);
+    await store.runVideoJob({ id: project.id, action: "finish" }, { http: fake.fn });
+    project = (await store.readProject(project.id))!;
+    assert.equal(project.finish.state, "ready", project.finish.error);
+    const info = await edit.probe(files.diskPath(project.finish.file));
+    assert.equal(info.width, 480);
+    assert.equal(info.height, 854);
+    assert.ok(info.audio);
+    assert.ok(Math.abs(info.duration - 7) < 0.3, `duration ${info.duration}`);
+    assert.equal(project.finish.seconds, 7);
+    const videos = await store.finishedVideos();
+    assert.equal(videos[0].file, project.finish.file);
+    assert.ok(store.projectHasFile(project, project.finish.file));
+    assert.ok(!store.projectHasFile(project, "video/abcdefabcdef/other.mp4"));
+  });
+
+  test("a video from an ad starts with the ad's chosen pictures", async () => {
+    db.openSqlite().exec("DELETE FROM ad_campaigns;");
+    const plan = { name: "x", ads: [{ id: "a1", angle: "Speed", primary_text: "Neue Objekte brauchen Videos.", headline: "Videos für Makler", description: "KI-Videos", cta: "CONTACT_US",
+      images: [{ file: "ads/abcdef123456/a1-1.png", prompt: "A bright living room", selected: true, state: "ready", error: "", hash: "" },
+        { file: "ads/abcdef123456/a1-2.png", prompt: "An agent", selected: false, state: "ready", error: "", hash: "" },
+        { file: "ads/abcdef123456/a1-3.png", prompt: "A house at dusk", selected: true, state: "ready", error: "", hash: "" }] }] };
+    for (const image of plan.ads[0].images) {
+      mkdirSync(path.dirname(files.diskPath(image.file)), { recursive: true });
+      (await import("node:fs")).writeFileSync(files.diskPath(image.file), PNG);
+    }
+    const row = await db.database().get<{ id: number }>(`INSERT INTO ad_campaigns (batch, status, website, plan, created_at, updated_at)
+      VALUES ('abcdef123456', 'DRAFT', 'https://intriguestudios.de/ai', ?, ?, ?) RETURNING id`, [JSON.stringify(plan), db.now(), db.now()]);
+    const project = await store.fromAd(Number(row?.id), "a1");
+    assert.equal(project.source, `ad:${row?.id}:a1`);
+    assert.equal(project.settings.aspect, "1:1");
+    assert.equal(project.shots.length, 2);
+    assert.ok(project.shots.every(s => s.still.state === "ready" && s.still.file.startsWith(`video/${project.batch}/`)));
+    assert.equal(project.shots[0].caption, "Videos für Makler");
+    assert.equal(project.shots[1].caption, "Get in touch");
+    assert.equal(project.brief, "Neue Objekte brauchen Videos.");
+  });
+});

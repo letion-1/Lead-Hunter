@@ -207,7 +207,7 @@ describe("automatic drafts, threading and the pipeline", () => {
     const patch = JSON.parse(calls[2].body);
     assert.equal(patch.subject, draft.title);
     assert.ok(patch.body.content.startsWith(draft.body));
-    assert.match(patch.body.content, /schrieb ich:\n> Guten Tag,/);
+    assert.match(patch.body.content, /schrieb ich:\n> Hallo /);
     assert.match(calls[3].url, /\/me\/messages\/DRAFT1\/send$/);
     assert.equal(calls.length, 4);
     assert.match((sent as { entry: { detail: string } }).entry.detail, /same conversation/);

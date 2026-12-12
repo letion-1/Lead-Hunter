@@ -25,7 +25,7 @@ test("only evidence that still holds can open a message", async () => {
   assert.equal(general[0].service, "ai_video_marketing");
   assert.ok(general.every(e => e.general && e.signal === "reviews"));
   assert.deepEqual(draftingEvidence({ ...lead, review_count: "0" }, research, [], "web_development").map(e => [e.signal, e.service]), [["listing", "web_development"]]);
-  assert.match(composeOutreach(lead, { ...general[0], signal: "listing" }, "en", "").body, /I came across Praxis Sonne on Google Maps\./);
+  assert.match(composeOutreach(lead, { ...general[0], signal: "listing" }, "en", "").body, /I came across Praxis Sonne in Düsseldorf on Google Maps\./);
   // Not researched yet: the general introduction is there straight away.
   assert.ok(draftingEvidence(lead, null, [opp("ai_receptionist", [])]).every(e => e.general));
   assert.ok(currentEvidenceKeys(lead, research, [opp("ai_video_marketing", [{ signal: "reviews", label: "R", url: "", detail: "" }])])
@@ -36,7 +36,7 @@ test("German and English drafts", async () => {
   const e: Evidence = { service: "ai_receptionist", signal: "phone_booking", label: "", url: "https://praxis-sonne.de/kontakt", quote: QUOTE, detail: "" };
   const de = composeOutreach(lead, e, "de", "Mara Klein");
   assert.match(de.title, /Praxis Sonne/);
-  assert.ok(de.body.startsWith("Guten Tag,"));
+  assert.ok(de.body.startsWith("Hallo Praxis Sonne-Team,"));
   assert.ok(de.body.includes(`„${QUOTE}“`));
   assert.ok(de.body.includes("Mara Klein\nINTRIGUE Studios"));
   assert.ok(de.body.trim().endsWith("antworten Sie einfach mit „Abmelden“."));
@@ -61,23 +61,55 @@ test("language follows the address", async () => {
 test("AI wording must keep the quote and add no numbers, links or emails", async () => {
   const e: Evidence = { service: "ai_receptionist", signal: "phone_booking", label: "", url: "u", quote: QUOTE, detail: "" };
   const draft = composeOutreach(lead, e, "de", "");
-  const ok = { title: "Frage zu Ihren Anrufen", body: draft.body.replace("Guten Tag,", "Hallo,") };
+  const ok = { title: "Frage zu Ihren Anrufen", body: draft.body.replace("Viele Grüße", "Beste Grüße") };
   assert.equal(acceptablePolish(draft, ok), true);
   assert.equal(acceptablePolish(draft, { ...ok, body: ok.body.replace(QUOTE, "Termine nur per Telefon") }), false);
   assert.equal(acceptablePolish(draft, { ...ok, body: ok.body + " Nur 99 Euro!" }), false);
   assert.equal(acceptablePolish(draft, { ...ok, body: ok.body + " https://intrigue.example" }), false);
   assert.equal(acceptablePolish(draft, { title: 1, body: ok.body }), false);
+  // The greeting stays, and no hype or exclamation marks are added.
+  assert.equal(acceptablePolish(draft, { ...ok, body: ok.body.replace(/^.*\n/, "Hallo,\n") }), false);
+  assert.equal(acceptablePolish(draft, { ...ok, body: ok.body.replace("Beste Grüße", "Beste Grüße!") }), false);
 });
 
 test("polish falls back to the rules draft when the AI misbehaves", async () => {
   const e: Evidence = { service: "ai_receptionist", signal: "phone_booking", label: "", url: "u", quote: QUOTE, detail: "" };
   const draft = composeOutreach(lead, e, "de", "");
   const reply = (content: string) => (async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }))) as never;
-  const good = await polishOutreach(draft, "de", "k", "m", reply(JSON.stringify({ title: "Kurze Frage", body: draft.body.replace("Guten Tag,", "Hallo,") })));
+  const good = await polishOutreach(draft, "de", "k", "m", reply(JSON.stringify({ title: "Kurze Frage", body: draft.body.replace("Viele Grüße", "Beste Grüße") })));
   assert.equal(good.polished, true);
   const bad = await polishOutreach(draft, "de", "k", "m", reply(JSON.stringify({ title: "Kurze Frage", body: "Kaufen Sie jetzt für 500 Euro!" + draft.body })));
   assert.equal(bad.polished, false);
   assert.equal(bad.draft, draft);
   const broken = await polishOutreach(draft, "de", "k", "m", (async () => { throw new Error("offline"); }) as never);
   assert.equal(broken.polished, false);
+});
+
+test("greeting: a first name when we know it, otherwise the team; never a bare Hello", async () => {
+  const { greeting, shortName, cityOf, generalOpening } = await import("../app/lib/greeting.ts");
+  assert.equal(greeting({ company: "Jonathan Quintana, P.A" }, "", "en"), "Hi Jonathan,");
+  assert.equal(greeting({ company: "Sunshine Homes" }, "jenna@sunshinehomes.com", "en"), "Hi Jenna,");
+  assert.equal(greeting({ company: "Sunshine Homes" }, "jenna.smith@sunshinehomes.com", "en"), "Hi Jenna,");
+  assert.equal(greeting({ company: "Berlin Agency GmbH" }, "info@berlin-agency.de", "en"), "Hi Berlin Agency team,");
+  assert.equal(greeting({ company: "LG Realty Group Inc. Miami Luxury Real Estate" }, "info@lg.com", "en"), "Hi LG Realty Group team,");
+  assert.equal(greeting({ company: "brandung GmbH" }, "info@brandung.de", "de"), "Hallo brandung-Team,");
+  assert.equal(shortName("3L World - Organizziamo solo Viaggi di nozze"), "3L World");
+  assert.equal(cityOf("1200 Brickell Ave, Miami, FL 33131, United States"), "Miami");
+  assert.equal(cityOf("Königsallee 1, 40212 Düsseldorf"), "Düsseldorf");
+  assert.equal(generalOpening({ company: "Jonathan Quintana, P.A", category: "Real estate agent", address: "1 Ocean Dr, Miami, FL 33139" }, "en"),
+    "I came across your profile on Google Maps while looking at real estate agents in Miami.");
+});
+
+test("a realtor's AI films email: personal, low-key, about their listings, with the examples link", async () => {
+  const realtor = { lead_number: "2", company: "Jonathan Quintana, P.A", category: "Real estate agent", website: "https://jq.com/",
+    address: "1 Ocean Dr, Miami, FL 33139", review_count: "117", review_rating: "5.0", email: "info@jq.com" } as never;
+  const [e] = draftingEvidence(realtor, { pages: [] }, []);
+  const draft = composeOutreach(realtor, e, "en", "Mara", "Imagine generating scroll-stopping AI video content!", "https://intriguestudios.de/ai", "https://intriguestudios.de/");
+  const lines = draft.body.split("\n");
+  assert.equal(lines[0], "Hi Jonathan,");
+  assert.match(draft.body, /looking at real estate agents in Miami/);
+  assert.match(draft.body, /show a property online/);
+  assert.match(draft.body, /https:\/\/intriguestudios\.de\/ai/);
+  assert.doesNotMatch(draft.body, /!|Imagine|impressive|strong base/);
+  assert.equal(draft.title, "A video idea for your listings");
 });

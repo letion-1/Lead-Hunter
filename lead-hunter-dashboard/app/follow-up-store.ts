@@ -96,21 +96,24 @@ export function composeFollowUp(company: string, step: Step, language: Language,
   const name = displayName(company) || (language === "de" ? "Ihr Unternehmen" : "your business");
   const question = firstQuestion(firstBody);
   const signature = signatureLines(sender, undefined, website);
+  // Greet the way the first email did ("Hi Jonathan," / "Hi Brandung team,").
+  const opening = firstBody.split("\n")[0].trim();
+  const hello = /^(hi|hallo|hello|guten tag)\b/i.test(opening) && opening.endsWith(",") ? opening : language === "de" ? "Guten Tag," : "Hello,";
   const title = /^(re|aw):/i.test(firstSubject) ? firstSubject : `${language === "de" ? "AW" : "Re"}: ${firstSubject}`;
   const body = language === "de"
     ? step === 1
-      ? ["Guten Tag,", "", "ich wollte kurz an meine E-Mail von letzter Woche erinnern.",
+      ? [hello, "", "ich wollte kurz an meine E-Mail von letzter Woche erinnern.",
         ...(question ? ["", `Meine Frage war: ${question}`] : []), "",
         ...(pageUrl ? [`Falls Sie sich vorab ein Bild machen möchten: Beispiele unserer Arbeit finden Sie hier: ${pageUrl}`, ""] : []),
         "Eine kurze Antwort genügt, auch wenn es gerade kein Thema ist.", "", "Viele Grüße", ...signature, "", OPT_OUT.de]
-      : ["Guten Tag,", "", `ich melde mich ein letztes Mal zu meiner Nachricht. Falls ${name} sich das später einmal ansehen möchte, antworten Sie einfach auf diese E-Mail.`,
+      : [hello, "", `ich melde mich ein letztes Mal zu meiner Nachricht. Falls ${name} sich das später einmal ansehen möchte, antworten Sie einfach auf diese E-Mail.`,
         "", ...(pageUrl ? [`Unsere Beispiele bleiben hier für Sie abrufbar: ${pageUrl}`, ""] : []), "Viele Grüße", ...signature, "", OPT_OUT.de]
     : step === 1
-      ? ["Hello,", "", "I wanted to follow up briefly on my email from last week.",
+      ? [hello, "", "I wanted to follow up briefly on my email from last week.",
         ...(question ? ["", `My question was: ${question}`] : []), "",
         ...(pageUrl ? [`In case it helps to see what this looks like, here are examples of our work: ${pageUrl}`, ""] : []),
         "A short reply is enough, even if it isn't a priority right now.", "", "Best regards", ...signature, "", OPT_OUT.en]
-      : ["Hello,", "", `This is my last note on this. If ${name} would like to look at it later, just reply to this email.`,
+      : [hello, "", `This is my last note on this. If ${name} would like to look at it later, just reply to this email.`,
         "", ...(pageUrl ? [`Our examples stay available here: ${pageUrl}`, ""] : []), "Best regards", ...signature, "", OPT_OUT.en];
   return { title: title.slice(0, 200), body: body.join("\n") };
 }

@@ -7,7 +7,7 @@ import {
   composeOutreach, currentEvidenceKeys, defaultLanguage, draftingEvidence, isServiceId, type Draft,
   type Evidence, type ServiceId,
 } from "./lib/outreach";
-import { emailLink, focusService, ownPitch, signatureWebsite } from "./lib/business-profile";
+import { emailLink, focusService, ownPitch, servicePage, signatureWebsite } from "./lib/business-profile";
 import { setting } from "./lib/settings";
 
 export type { Lead } from "./lib/db";
@@ -145,7 +145,8 @@ export async function prepareDraft(leadNumber: string, service?: ServiceId, lang
   const offer = evidence.signal === "no_website" ? "" : await ownPitch(evidence.service, lang);
   // Every email links the same examples page (the lead service's) and signs off with the homepage.
   return { code: 200, lead, service: evidence.service, language: lang,
-    draft: composeOutreach(lead, evidence, lang, senderName(), offer, await emailLink(), await signatureWebsite()) };
+    draft: composeOutreach(lead, evidence, lang, senderName(), offer,
+      (await emailLink()) || (await servicePage(evidence.service)), await signatureWebsite()) };
 }
 
 /** Save a new draft. `replace` overwrites an unapproved draft (for example after choosing another service). */

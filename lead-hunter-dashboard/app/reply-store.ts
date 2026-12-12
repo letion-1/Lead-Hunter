@@ -73,6 +73,8 @@ export function matchLead(message: Pick<InboxMessage, "from" | "subject" | "prev
 }
 
 async function insert(row: Omit<ReplyRow, "id" | "created_at">): Promise<ReplyRow | null> {
+  // A message the person deleted stays deleted.
+  if (row.message_id && await database().get("SELECT 1 AS one FROM dismissed_replies WHERE message_id = ?", [row.message_id])) return null;
   const created_at = now();
   const result = await database().get<{ id: number }>(`INSERT INTO replies (lead_number, kind, outcome, from_email, subject, snippet, received_at, source, message_id, actor, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(message_id) DO NOTHING RETURNING id`,
@@ -120,4 +122,20 @@ export async function logReply(leadNumber: string, kind: ReplyKind, outcome: Rep
 
 export async function setOutcome(id: number, outcome: ReplyOutcome): Promise<boolean> {
   return (await database().run("UPDATE replies SET outcome = ? WHERE id = ?", [outcome, id])).changes > 0;
+}
+
+/**
+ * Delete replies from the list. An Outlook message is remembered so the next inbox check
+ * does not add it again. The do-not-contact list is not touched: an opt-out stays blocked.
+ */
+export async function deleteReplies(ids: number[], actor: string): Promise<number> {
+  let deleted = 0;
+  for (const id of new Set(ids)) {
+    const row = await database().get<{ message_id: string | null }>("SELECT message_id FROM replies WHERE id = ?", [id]);
+    if (!row) continue;
+    if (row.message_id) await database().run(`INSERT INTO dismissed_replies (message_id, actor, removed_at) VALUES (?, ?, ?)
+      ON CONFLICT (message_id) DO NOTHING`, [row.message_id, actor, now()]);
+    deleted += (await database().run("DELETE FROM replies WHERE id = ?", [id])).changes;
+  }
+  return deleted;
 }

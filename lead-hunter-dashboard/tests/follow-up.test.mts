@@ -160,6 +160,13 @@ describe("reply tracking", () => {
     await reply.checkReplies(inbox);
     assert.equal((await dnc.blockedBy(TO))?.reason, "Replied to opt out");
     assert.equal((await follow.pipeline(LEAD)).stage, "opted_out");
+    // Deleting it removes it from the list for good, but the address stays blocked.
+    const [row] = await reply.replies(LEAD);
+    assert.equal(await reply.deleteReplies([row.id], "tester"), 1);
+    assert.equal((await reply.replies(LEAD)).length, 0);
+    assert.equal((await reply.checkReplies(inbox)).found.length, 0, "the next inbox check does not add it back");
+    assert.equal((await reply.replies(LEAD)).length, 0);
+    assert.equal((await dnc.blockedBy(TO))?.reason, "Replied to opt out");
   });
 });
 

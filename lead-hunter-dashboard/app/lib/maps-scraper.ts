@@ -40,5 +40,19 @@ export function searchLanguage(country: string): string {
   return LANGUAGES.find(([pattern]) => pattern.test(country))?.[1] || "en";
 }
 
+// Google is blocked in mainland China, so businesses there rarely list themselves on Google Maps.
+const MAINLAND_CHINA = /^(china|people'?s republic of china|prc|mainland china|中国|volksrepublik china)$/i;
+
+export function mapsWeakIn(country: string): boolean {
+  return MAINLAND_CHINA.test(country.trim());
+}
+
+/** Plain words for a search where Google Maps found nothing. */
+export function noResultsMessage(industry: string, city: string, country: string): string {
+  return `Google Maps found no businesses for "${industry}" in ${city}.` + (mapsWeakIn(country)
+    ? " Google Maps has very few business listings in mainland China, because Google is blocked there. Try Hong Kong, Taiwan or Singapore instead."
+    : " Try a more common wording (for example \"marketing agency\" instead of a long description) or another city.");
+}
+
 /** Allowed lead targets per run. */
 export const TARGETS = [10, 20, 30, 50, 100] as const;

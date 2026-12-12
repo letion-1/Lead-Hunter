@@ -50,6 +50,19 @@ describe("client search plan", () => {
     assert.equal(hunt.requestedMarket("Which businesses in Düsseldorf need videos?"), null);
   });
 
+  test("Asian countries are recognised and their city names are kept whole", () => {
+    assert.equal(hunt.requestedMarket("interior designers in Japan")?.country, "Japan");
+    assert.equal(hunt.requestedMarket("gyms in Seoul, South Korea")?.country, "South Korea");
+    assert.equal(hunt.requestedMarket("real estate agents in Malaysia")?.english, true);
+    // Korean, Thai and Japanese names survive: Hangul is not split into pieces, Thai vowel marks are allowed.
+    assert.equal(hunt.plainCity("서울"), "서울");
+    assert.equal(hunt.plainCity("Düsseldorf"), "Dusseldorf");
+    assert.ok(hunt.validPart("กรุงเทพมหานคร"));
+    assert.ok(hunt.validPart("東京"));
+    const plan = hunt.cleanPlan({ searches: [{ industry: "インテリアデザイン", city: "東京", country: "Japan" }, { industry: "marketing agency", city: "กรุงเทพมหานคร", country: "Thailand" }] });
+    assert.equal(plan.searches.length, 2);
+  });
+
   test("without an AI key, a question about the USA gets English searches in US cities", async () => {
     const plan = await hunt.planHunt("Find real estate agents in USA who'd need AI videos", (() => { throw new Error("no network"); }) as unknown as typeof fetch);
     assert.ok(plan.searches.length >= 3);
@@ -173,6 +186,6 @@ describe("search size", () => {
     assert.equal(hunt.cleanPlan({ searches: [], perSearch: 100 }).perSearch, 100);
     assert.equal(hunt.cleanPlan({ searches: [], perSearch: 50 }).perSearch, 50);
     assert.equal(hunt.cleanPlan({ searches: [], perSearch: 101 }).perSearch, 20);
-    assert.equal(hunt.HUNT_VERSION, 2);
+    assert.equal(hunt.HUNT_VERSION, 3);
   });
 });

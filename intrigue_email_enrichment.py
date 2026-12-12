@@ -230,7 +230,15 @@ def save_rows(rows: list[dict[str, str]]) -> None:
             writer = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
-        os.replace(name, DEST)
+        # On Windows the replace fails while another program reads the file; retry briefly.
+        for attempt in range(50):
+            try:
+                os.replace(name, DEST)
+                break
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.2)
     finally:
         if os.path.exists(name):
             os.unlink(name)

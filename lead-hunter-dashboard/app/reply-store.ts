@@ -93,10 +93,13 @@ async function act(row: ReplyRow, address: string): Promise<void> {
 export type CheckResult = { checked: number; found: ReplyRow[] };
 
 /** Read the inbox since the first live email and record new replies. */
-export async function checkReplies(post: Fetch = fetch): Promise<CheckResult> {
+export async function checkReplies(post: Fetch = fetch, after = ""): Promise<CheckResult> {
   const sent = await contacted();
   if (!sent.length) return { checked: 0, found: [] };
-  const since = sent.map(row => row.first).sort()[0];
+  // From the first email on, or (once the inbox has been checked) from a little before the last good check.
+  // Always reading from the very first email hit the 500-message limit as the inbox grew, so a reply could be missed.
+  const first = sent.map(row => row.first).sort()[0];
+  const since = after && after > first ? after : first;
   const messages = await inboxSince(since, 500, post);
   const found: ReplyRow[] = [];
   for (const message of messages) {

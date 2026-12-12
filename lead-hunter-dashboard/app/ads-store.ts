@@ -50,12 +50,28 @@ function asCampaign(row: unknown): Campaign {
   const r = row as Record<string, unknown>;
   const plan = parse<Plan | Record<string, never>>(r.plan, {});
   const meta = parse<MetaIds | Record<string, never>>(r.meta, {});
-  return {
+  const campaign: Campaign = {
     ...(r as unknown as Campaign), id: Number(r.id),
     research: { offer: null, competitors: [], searched: [], source: "none", note: "", pages: [], ...parse<Partial<Research>>(r.research, {}) },
     plan: "ads" in plan ? plan as Plan : null, meta: "campaign_id" in meta ? meta as MetaIds : null,
   };
+  // A build or picture job that stopped (PC worker off, out of date or restarted) left the campaign "being built"
+  // or its pictures "being made" forever. With no progress for 45 minutes it counts as stopped.
+  if (Date.now() - Date.parse(String(r.updated_at || "")) > STALLED_MS) {
+    if (campaign.status === "BUILDING") {
+      campaign.status = "FAILED";
+      campaign.step = "";
+      campaign.error = campaign.error || "The build stopped before it finished (is the PC worker running and up to date?). Build it again.";
+    }
+    for (const ad of campaign.plan?.ads || []) {
+      for (const image of ad.images) {
+        if (image.state === "making") Object.assign(image, { state: "failed", selected: false, error: "This picture was not finished. Make more pictures to try again." });
+      }
+    }
+  }
+  return campaign;
 }
+const STALLED_MS = 45 * 60_000;
 
 export async function readCampaign(id: number): Promise<Campaign | null> {
   const row = await database().get("SELECT * FROM ad_campaigns WHERE id = ?", [id]);

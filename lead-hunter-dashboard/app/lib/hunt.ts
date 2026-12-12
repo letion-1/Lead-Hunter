@@ -32,7 +32,7 @@ const FILE = "hunt_jobs/latest.json";
 export const PER_SEARCH = [10, 20, 30, 50, 100] as const;
 // Bumped when the worker's part of a client search changes. The worker writes it into the
 // search it runs, so the dashboard can tell when the PC worker still runs older code.
-export const HUNT_VERSION = 3;
+export const HUNT_VERSION = 4;
 export const MAX_SEARCHES = 6;
 const SERVICE_NAMES: Record<ServiceId, string> = {
   ai_receptionist: "AI receptionist (answers calls and enquiries)",
@@ -316,6 +316,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
       const searchCity = plainCity(search.city);
       try {
         const result = await runDiscoveryJob({ job, searchCity, xMode: null });
+        if (result && result.id !== job.id) throw new Error("Another search replaced this one before it finished. Ask again.");
         if (result?.status !== "completed") throw new Error(result?.message || "The search found nothing.");
         // Only businesses that are not in the list yet are added (see discoveryCandidates for how a match is found).
         const candidates = await discoveryCandidates(job.id);
@@ -330,7 +331,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
           message: [candidates.length > fresh.length ? `${candidates.length - fresh.length} already in your list` : "",
             fresh.length > withEmail.length ? `${fresh.length - withEmail.length} skipped, no email` : "",
             // Say so when the email lookup itself broke, so "no email" is not mistaken for the businesses having none.
-            /email (enrichment|worker)/i.test(result.message || "") ? "the email lookup did not run (see emails.log)" : ""].filter(Boolean).join(" · ") }) });
+            /email (enrichment|worker)|enrichment output/i.test(result.message || "") ? "the email lookup did not run (see emails.log)" : ""].filter(Boolean).join(" · ") }) });
       } catch (error) {
         await update({ searches: mark({ state: "failed", message: error instanceof Error ? error.message.slice(0, 240) : "Search failed" }) });
       }
@@ -351,9 +352,11 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
           : "No new businesses this time: the searches found nothing. Try other industries or cities." });
       return { added: 0, researched: 0 };
     }
-    // Research needs the research worker to be free; wait for a run that is already going (up to an hour).
+    // Locally, research needs the research process to be free: wait for a run that is already going (up to an hour).
+    // On the PC worker jobs run one at a time, so nothing else can be researching now. Waiting there only waited for
+    // a research run queued behind this search (which can't start until this one ends) or an old stuck status: an hour lost.
     await update({ step: `AI is reading the websites of ${added.length} new businesses and ranking them`, searches: skipped });
-    for (let n = 0; n < 720 && isRunning(await readResearchJob()); n++) await wait(5000);
+    if (!usesWorker()) for (let n = 0; n < 720 && isRunning(await readResearchJob()); n++) await wait(5000);
     const ai = Boolean(setting("OPENROUTER_API_KEY"));
     const leads = added.slice(0, 600);
     await runResearchBatch({ limit: leads.length, ai, leads });

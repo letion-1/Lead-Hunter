@@ -2,6 +2,7 @@
 import { allProposals, getResearchData, listProspects, reviewerName } from "../../lib/db";
 import { isRunning, readResearchJob } from "../../lib/research-runner";
 import { usableEmails } from "../../lib/email-quality";
+import { scannedEmails } from "../../lib/contact-enrichment-run";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { isServiceId, polishOutreach } from "../../lib/outreach";
 import { pipeline } from "../../follow-up-store";
@@ -20,6 +21,8 @@ export async function GET(request: Request) {
   if (!(await isLocalRequest(request))) return localOnly();
   try {
     const drafts = (await allProposals()) as Record<string, Proposal>;
+    // Emails found with "Find email" on Prospects count too (older scans were only kept there).
+    const scanned = await scannedEmails();
     const records = await Promise.all((await listProspects()).filter(lead => lead.human_decision !== "REJECTED").map(async lead => {
       const evidence = await outreachEvidence(lead.lead_number);
       const draft = drafts[lead.lead_number] || null;
@@ -28,7 +31,7 @@ export async function GET(request: Request) {
         company: lead.company,
         website: lead.website || "",
         // The best usable address (website-software addresses the scan picked up are skipped).
-        email: usableEmails([lead.email, lead.emails].filter(Boolean).join("; "), lead.website)[0] || "",
+        email: usableEmails([lead.email, lead.emails, ...(scanned.get(lead.lead_number) || [])].filter(Boolean).join("; "), lead.website)[0] || "",
         human_decision: lead.human_decision,
         eligible: evidence.length > 0,
         // Researched but nothing usable found, as opposed to not researched yet.

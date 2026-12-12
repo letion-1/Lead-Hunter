@@ -48,7 +48,8 @@ export async function pipeline(leadNumber: string, at = new Date()): Promise<Pip
   const interested = received.some(row => row.outcome === "interested");
   const base = { first, replies: received, interested, sent_steps: 0, next_step: null, due_at: "" };
   if (!first) return { ...base, stage: "not_contacted" };
-  const sent_steps = await sendOf(leadNumber, 2) ? 2 : await sendOf(leadNumber, 1) ? 1 : 0;
+  const second = await sendOf(leadNumber, 1);
+  const sent_steps = await sendOf(leadNumber, 2) ? 2 : second ? 1 : 0;
   const stopped = received.filter(row => row.kind !== "auto_reply");
   const stage: Stage | null = stopped.some(row => row.kind === "bounce") ? "bounced"
     : stopped.some(row => row.kind === "opt_out") || (await blockedBy(first.to_email)) ? "opted_out"
@@ -58,7 +59,14 @@ export async function pipeline(leadNumber: string, at = new Date()): Promise<Pip
   if (deal && STOPS_FOLLOW_UPS.includes(deal.stage)) return { ...base, sent_steps, stage: "stopped" };
   if (sent_steps >= 2) return { ...base, sent_steps, stage: "finished" };
   const next_step = (sent_steps + 1) as Step;
-  const due = new Date(new Date(first.created_at).getTime() + followUpDays()[next_step - 1] * 86_400_000);
+  const days = followUpDays();
+  let due = new Date(new Date(first.created_at).getTime() + days[next_step - 1] * 86_400_000);
+  // The last follow-up keeps its gap after the first one: when follow-up 1 went out late, follow-up 2 used to be
+  // due the very next day.
+  if (next_step === 2 && second) {
+    const gap = new Date(new Date(second.created_at).getTime() + (days[1] - days[0]) * 86_400_000);
+    if (gap > due) due = gap;
+  }
   return { ...base, sent_steps, next_step, due_at: due.toISOString(), stage: at >= due ? "due" : "waiting" };
 }
 

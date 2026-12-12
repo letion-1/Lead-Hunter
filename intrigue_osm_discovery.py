@@ -201,9 +201,13 @@ def main(argv=None):
     parser.add_argument("--industry", required=True)
     parser.add_argument("--city", required=True)
     parser.add_argument("--country", required=True)
-    parser.add_argument("--target", type=int, choices=[10, 20, 30, 50, 100], required=True)
+    # Any size from 1 to 200: client searches ask for twice the leads wanted (40, 60, 200) when only
+    # businesses with an email are kept, and the old fixed list refused those, so this fallback never ran.
+    parser.add_argument("--target", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if not 1 <= args.target <= 200:
+        parser.error("--target must be between 1 and 200")
     # Never write outside discovery_jobs; refuse symlinked or parent output.
     root = Path(__file__).resolve().parent
     output = args.output.resolve()

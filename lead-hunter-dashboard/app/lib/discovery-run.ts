@@ -139,6 +139,8 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
       "--industry", industry, "--city", searchCity, "--country", country,
       "--target", String(target), "--lang", searchLanguage(country), "--output", rawFile];
     let settled = false;
+    // This run's own result: the shared "latest" file may already belong to a newer search.
+    let final: DiscoveryJob | null = null;
     let sourceUsed: "google_maps" | "openstreetmap" | "licensed_keyword" | "x_api" | "x_brave" = "google_maps";
     let fallbackFailure = "";
 
@@ -180,12 +182,14 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
         if (found === 0) throw new Error(fallbackFailure || "Neither discovery provider returned usable business records. Check scraper.log and fallback.log.");
         const emails: { emailFound: number; warning?: string } = collectEmails ? await enrich() : { emailFound: 0 };
         await syncToStore(jobFile(id, "leads.csv"));
-        await saveJob({ ...job, status: "completed", found, exported,
+        final = { ...job, status: "completed", found, exported,
           emailFound: emails.emailFound, provider: sourceUsed, message: [scrapeWarning, emails.warning].filter(Boolean).join(" ") || undefined,
-          finishedAt: new Date().toISOString() });
+          finishedAt: new Date().toISOString() };
+        await saveJob(final);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown Discovery error";
-        await saveJob({ ...job, status: "failed", provider: sourceUsed, message, finishedAt: new Date().toISOString() });
+        final = { ...job, status: "failed", provider: sourceUsed, message, finishedAt: new Date().toISOString() };
+        await saveJob(final);
       } finally {
         resolveDone();
       }
@@ -341,5 +345,5 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
     else if (!binary) launchOsm("maps_missing");
     else launch(1);
   await done;
-  return await loadJob();
+  return final ?? await loadJob();
 }

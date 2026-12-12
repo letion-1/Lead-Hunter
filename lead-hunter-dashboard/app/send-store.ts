@@ -59,7 +59,9 @@ export async function liveSend(leadNumber: string, step: number): Promise<SendLo
 }
 
 export async function sentToday(): Promise<number> {
-  const since = new Date(); since.setHours(0, 0, 0, 0);
+  // The day starts at midnight UTC, the same day the send queue plans with. (The PC worker used
+  // its own clock and Vercel UTC, so the two could disagree about how many went out "today".)
+  const since = new Date(); since.setUTCHours(0, 0, 0, 0);
   const row = await database().get<{ n: number }>("SELECT COUNT(*) AS n FROM send_log WHERE mode = 'live' AND status = 'sent' AND created_at >= ?",
     [since.toISOString()]);
   return Number(row?.n || 0);

@@ -95,8 +95,13 @@ export async function sendNextQueued(post: Fetch = fetch, at = Date.now()): Prom
   if (!claimed.changes) return null;
   // Over today's limit (for example after single sends): wait for tomorrow instead of failing.
   if (await sentToday() >= dailyLimit()) {
+    // Behind the emails already waiting for that morning, still spaced out (they all used to get the same time
+    // and then went out back to back).
+    const morning = nextMorning(at);
+    const ahead = await database().get<{ n: number }>("SELECT COUNT(*) AS n FROM send_queue WHERE status = 'queued' AND id <> ? AND not_before >= ? AND not_before < ?",
+      [due.id, iso(morning), iso(morning + 86400_000)]);
     await database().run("UPDATE send_queue SET status = 'queued', not_before = ?, detail = ?, updated_at = ? WHERE id = ?",
-      [iso(nextMorning(at)), "Daily limit reached: moved to tomorrow morning.", now(), due.id]);
+      [iso(morning + Number(ahead?.n || 0) * SPACING_SECONDS * 1000), "Daily limit reached: moved to tomorrow morning.", now(), due.id]);
     return { ...due, status: "queued" };
   }
   const outcome = await sendApproved(due.lead_number, due.to_email, due.content_hash, post);

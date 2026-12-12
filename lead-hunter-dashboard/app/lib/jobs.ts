@@ -101,6 +101,11 @@ export async function finishJob(id: number, ok: boolean, result: unknown): Promi
   await (await controlDb()).run("UPDATE jobs SET status = ?, result = ?, finished_at = ? WHERE id = ?", [ok ? "done" : "failed", text, now(), id]);
 }
 
+/** A running job is still alive (its start time moves on, so it never looks stopped). */
+export async function heartbeat(id: number): Promise<void> {
+  await (await controlDb()).run("UPDATE jobs SET started_at = ? WHERE id = ? AND status = 'running'", [now(), id]);
+}
+
 /** Jobs left "running" by a worker that stopped (crash, PC turned off) go back to the queue once. */
 export async function requeueStale(maxMinutes = 60): Promise<number> {
   const since = new Date(Date.now() - maxMinutes * 60_000).toISOString();

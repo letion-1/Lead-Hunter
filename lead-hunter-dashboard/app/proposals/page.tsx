@@ -230,13 +230,18 @@ export default function ProposalPage() {
   async function approveTicked(thenSend: boolean) {
     setBusy(true); setError(""); setBulkNote("");
     try {
-      const sendNow = toSend.map(row => ({ lead_number: row.lead_number, to: row.email, content_hash: row.content_hash }));
+      let sendNow = toSend.map(row => ({ lead_number: row.lead_number, to: row.email, content_hash: row.content_hash }));
       let approved = 0;
       if (toApprove.length) {
         const json = await bulk("/api/proposals/bulk", { action: "approve", confirm: true,
           items: toApprove.map(row => ({ lead_number: row.lead_number, content_hash: row.content_hash })) });
         approved = json.done;
-        if (json.failed.length) setError(`${json.failed.length} could not be approved: ${json.failed[0].error}`);
+        if (json.failed.length) {
+          setError(`${json.failed.length} could not be approved, so ${json.failed.length === 1 ? "it was" : "they were"} not sent: ${json.failed[0].error}`);
+          // Only send what was really approved (these used to be queued and then refused one by one).
+          const failed = new Set((json.failed as { lead_number: string }[]).map(row => row.lead_number));
+          sendNow = sendNow.filter(item => !failed.has(item.lead_number));
+        }
       }
       if (thenSend && sendNow.length) {
         const json = await bulk("/api/send/bulk", { action: "queue", confirm: true, items: sendNow });

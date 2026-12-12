@@ -10,6 +10,7 @@ import { checkReplies } from "./reply-store";
 type Fetch = typeof fetch;
 export type SweepResult = {
   at: string; checked: number; found: number; opt_outs: number; bounces: number; drafted: number; error: string;
+  ok_at?: string; // the last check that read the inbox without an error
 };
 const FILE = "inbox/last-check.json";
 
@@ -19,9 +20,14 @@ export async function lastSweep(): Promise<SweepResult | null> {
 
 export async function sweepInbox(post: Fetch = fetch): Promise<SweepResult> {
   const result: SweepResult = { at: new Date().toISOString(), checked: 0, found: 0, opt_outs: 0, bounces: 0, drafted: 0, error: "" };
+  const previous = await lastSweep();
+  result.ok_at = previous?.ok_at || "";
   if (readToken() && canReadMail()) {
     try {
-      const checked = await checkReplies(post);
+      // Two days of overlap, so nothing that arrived while a check ran is skipped (repeats are ignored).
+      const after = result.ok_at ? new Date(Date.parse(result.ok_at) - 2 * 86_400_000).toISOString() : "";
+      const checked = await checkReplies(post, after);
+      result.ok_at = result.at;
       result.checked = checked.checked;
       result.found = checked.found.length;
       result.opt_outs = checked.found.filter(r => r.kind === "opt_out").length;

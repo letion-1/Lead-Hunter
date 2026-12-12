@@ -12,7 +12,7 @@ import { hostname } from "node:os";
 import { listWorkspaces, workspaceById, tenantFor } from "../app/lib/control";
 import { sweepInbox } from "../app/inbox-sweep";
 import { sendDue } from "../app/send-queue";
-import { claimJob, finishJob, requeueStale, runHandler, type JobKind } from "../app/lib/jobs";
+import { claimJob, finishJob, heartbeat, requeueStale, runHandler, type JobKind } from "../app/lib/jobs";
 import { loadSettings } from "../app/lib/settings";
 import { usePostgres } from "../app/lib/sql";
 import { runAs } from "../app/lib/tenant";
@@ -60,19 +60,32 @@ async function sweepAll(): Promise<void> {
   }
 }
 
+// Sending queued emails and checking the inbox run on their own timers, so a long client
+// search or research run (often over an hour) no longer holds up "Send selected" emails
+// or reply checks until it ends.
+let queueBusy = false;
+let sweepBusy = false;
+const background = once ? null : setInterval(() => {
+  if (stopping) return;
+  if (!queueBusy && Date.now() - lastQueue > 20_000) {
+    queueBusy = true;
+    lastQueue = Date.now();
+    void sendQueuesAll().catch(error => console.error("Send queue failed:", error instanceof Error ? error.message : error))
+      .finally(() => { queueBusy = false; });
+  }
+  if (!sweepBusy && Date.now() - lastSweep > 30 * 60_000) {
+    sweepBusy = true;
+    lastSweep = Date.now();
+    void sweepAll().catch(error => console.error("Inbox check failed:", error instanceof Error ? error.message : error))
+      .finally(() => { sweepBusy = false; });
+  }
+}, 5000);
+
 while (!stopping) {
   if (Date.now() - lastCleanup > 10 * 60_000) {
     const stale = await requeueStale().catch(() => 0);
     if (stale) console.log(`Marked ${stale} stuck job(s) as failed.`);
     lastCleanup = Date.now();
-  }
-  if (!once && Date.now() - lastSweep > 30 * 60_000) {
-    lastSweep = Date.now();
-    await sweepAll().catch(error => console.error("Inbox check failed:", error instanceof Error ? error.message : error));
-  }
-  if (!once && Date.now() - lastQueue > 20_000) {
-    lastQueue = Date.now();
-    await sendQueuesAll().catch(error => console.error("Send queue failed:", error instanceof Error ? error.message : error));
   }
   const job = await claimJob(name).catch(error => { console.error("Could not read the queue:", error instanceof Error ? error.message : error); return null; });
   if (!job) {
@@ -82,6 +95,8 @@ while (!stopping) {
   }
   const started = Date.now();
   console.log(`Job ${job.id}: ${job.kind} for workspace ${job.workspace_id}...`);
+  // A long job tells the queue it is still alive, so it is never mistaken for a stopped one.
+  const alive = setInterval(() => { void heartbeat(job.id).catch(() => undefined); }, 5 * 60_000);
   try {
     const workspace = await workspaceById(job.workspace_id);
     if (!workspace) throw new Error("The workspace no longer exists.");
@@ -95,7 +110,12 @@ while (!stopping) {
   } catch (error) {
     await finishJob(job.id, false, error).catch(() => undefined);
     console.error(`Job ${job.id} failed:`, error instanceof Error ? error.message : error);
+  } finally {
+    clearInterval(alive);
   }
   if (once) break;
 }
+if (background) clearInterval(background);
+// Let an email that is being sent right now finish before the worker exits.
+for (let n = 0; n < 60 && (queueBusy || sweepBusy); n++) await sleep(1000);
 process.exit(0);

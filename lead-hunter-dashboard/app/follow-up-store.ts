@@ -10,9 +10,10 @@ import { createHash } from "node:crypto";
 import { database, getProspect, getReview, now, reviewerName } from "./lib/db";
 import { blockedBy } from "./lib/do-not-contact";
 import { displayName, hasOptOut, OPT_OUT, signatureLines } from "./lib/outreach";
+import { nicheOf, VIDEO_COPY } from "./lib/greeting";
 import { readDraft, senderName, type Language } from "./proposal-store";
 import { readDeal, STOPS_FOLLOW_UPS, DEAL_LABELS } from "./deal-store";
-import { emailLink, signatureWebsite } from "./lib/business-profile";
+import { emailLink, onlyService, signatureWebsite } from "./lib/business-profile";
 import { findSent, replyInThread } from "./lib/outlook";
 import { replies, type ReplyRow } from "./reply-store";
 import { dailyLimit, deliver, inFlight, sendMode, sentToday, testRecipient, type SendLogRow, type SendOutcome } from "./send-store";
@@ -99,10 +100,16 @@ export function firstQuestion(body: string): string {
   return body.split("\n").map(line => line.trim()).find(line => line.endsWith("?") && line.split(/\s+/).length >= 4) || "";
 }
 
+/**
+ * `switchTo` is set when the first email pitched a service other than the one emails are now
+ * locked to ("Only pitch"): the follow-up then offers that service instead of repeating the old question.
+ */
 export function composeFollowUp(company: string, step: Step, language: Language, firstSubject: string, firstBody: string,
-  sender: string, pageUrl = "", website = ""): Pick<FollowUp, "title" | "body"> {
+  sender: string, pageUrl = "", website = "", switchTo?: { question: string; offer: string }): Pick<FollowUp, "title" | "body"> {
   const name = displayName(company) || (language === "de" ? "Ihr Unternehmen" : "your business");
-  const question = firstQuestion(firstBody);
+  const question = switchTo ? "" : firstQuestion(firstBody);
+  const pivot = switchTo ? ["", language === "de" ? `Eine andere Idee, die besser passen könnte: ${switchTo.offer}` : `A different idea that may fit better: ${switchTo.offer}`,
+    "", switchTo.question] : [];
   const signature = signatureLines(sender, undefined, website);
   // Greet the way the first email did ("Hi Jonathan," / "Hi Brandung team,").
   const opening = firstBody.split("\n")[0].trim();
@@ -111,14 +118,14 @@ export function composeFollowUp(company: string, step: Step, language: Language,
   const body = language === "de"
     ? step === 1
       ? [hello, "", "ich wollte kurz an meine E-Mail von letzter Woche erinnern.",
-        ...(question ? ["", `Meine Frage war: ${question}`] : []), "",
+        ...(question ? ["", `Meine Frage war: ${question}`] : []), ...pivot, "",
         ...(pageUrl ? [`Falls Sie sich vorab ein Bild machen möchten: Beispiele unserer Arbeit finden Sie hier: ${pageUrl}`, ""] : []),
         "Eine kurze Antwort genügt, auch wenn es gerade kein Thema ist.", "", "Viele Grüße", ...signature, "", OPT_OUT.de]
       : [hello, "", `ich melde mich ein letztes Mal zu meiner Nachricht. Falls ${name} sich das später einmal ansehen möchte, antworten Sie einfach auf diese E-Mail.`,
         "", ...(pageUrl ? [`Unsere Beispiele bleiben hier für Sie abrufbar: ${pageUrl}`, ""] : []), "Viele Grüße", ...signature, "", OPT_OUT.de]
     : step === 1
       ? [hello, "", "I wanted to follow up briefly on my email from last week.",
-        ...(question ? ["", `My question was: ${question}`] : []), "",
+        ...(question ? ["", `My question was: ${question}`] : []), ...pivot, "",
         ...(pageUrl ? [`In case it helps to see what this looks like, here are examples of our work: ${pageUrl}`, ""] : []),
         "A short reply is enough, even if it isn't a priority right now.", "", "Best regards", ...signature, "", OPT_OUT.en]
       : [hello, "", `This is my last note on this. If ${name} would like to look at it later, just reply to this email.`,
@@ -175,8 +182,12 @@ export async function createFollowUp(leadNumber: string, step: Step): Promise<Ou
   const first = (await pipeline(leadNumber)).first as SendLogRow;
   const proposal = await readDraft(leadNumber);
   const language: Language = proposal?.language || "de";
+  // Emails locked to one service (AI films): a first email that pitched something else is not repeated.
+  const only = await onlyService();
+  const switchTo = only === "ai_video_marketing" && proposal && proposal.service_id !== only && lead
+    ? VIDEO_COPY[nicheOf(lead)][language] : undefined;
   const text = composeFollowUp(lead?.company || "", step, language, first.subject, proposal?.body || "", senderName(),
-    await emailLink(), await signatureWebsite());
+    await emailLink(), await signatureWebsite(), switchTo);
   const stamp = now();
   const next: FollowUp = { lead_number: leadNumber, step, language, ...text, status: "DRAFT", approved_hash: "", approved_by: "",
     approved_at: "", created_at: prior?.created_at || stamp, updated_at: stamp };

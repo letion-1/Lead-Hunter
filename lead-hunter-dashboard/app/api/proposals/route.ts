@@ -11,6 +11,7 @@ import {
   prepareDraft, priceString, saveDraftEdits, saveNewDraft, type Proposal,
 } from "../../proposal-store";
 import { setting } from "../../lib/settings";
+import { onlyService } from "../../lib/business-profile";
 
 async function stageOf(leadNumber: string) {
   const state = await pipeline(leadNumber);
@@ -51,7 +52,7 @@ export async function GET(request: Request) {
     const research = isRunning(job) && job
       ? { running: true, queued: Boolean(job.queued), done: job.done || 0, total: job.total || 0 }
       : { running: false, queued: false, done: 0, total: 0 };
-    return Response.json({ records, research, aiConfigured: Boolean(setting("OPENROUTER_API_KEY")) },
+    return Response.json({ records, research, aiConfigured: Boolean(setting("OPENROUTER_API_KEY")), onlyService: (await onlyService()) || "" },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Draft listing failed", error);

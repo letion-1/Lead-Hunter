@@ -248,3 +248,14 @@ describe("automatic drafts, threading and the pipeline", () => {
       { id: "ai_automation", offered: true, pitch_de: "", pitch_en: "", page_url: "" }] });
   });
 });
+
+test("Only pitch: a follow-up to an email that pitched another service offers AI films instead", async () => {
+  const first = "Hi Mediastorm team,\n\nI came across Mediastorm.\n\nWhen the phone rings while your team is busy with a customer, what happens to that call today?\n\nWe set up AI phone assistants.";
+  const { VIDEO_COPY } = await import("../app/lib/greeting.ts");
+  const text = follow.composeFollowUp("Mediastorm GmbH", 1, "en", "Quick question about calls at Mediastorm", first, "Mara",
+    "https://intriguestudios.de/ai", "https://intriguestudios.de/", VIDEO_COPY.agency.en);
+  assert.ok(text.body.startsWith("Hi Mediastorm team,"));
+  assert.doesNotMatch(text.body, /phone|call/i);
+  assert.match(text.body, /A different idea that may fit better: We produce AI-generated ad films/);
+  assert.match(text.body, /https:\/\/intriguestudios\.de\/ai/);
+});

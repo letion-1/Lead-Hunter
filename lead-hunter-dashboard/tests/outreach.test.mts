@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  acceptablePolish, composeOutreach, currentEvidenceKeys, evidenceKey, defaultLanguage, draftingEvidence, polishOutreach, signatureLines, type Evidence,
+  acceptablePolish, composeOutreach, currentEvidenceKeys, evidenceKey, defaultLanguage, draftingEvidence, lockedEvidence, polishOutreach, signatureLines, type Evidence,
 } from "../app/lib/outreach.ts";
 
 const lead = { lead_number: "1", company: "Praxis Sonne", website: "https://praxis-sonne.de/", review_count: "120",
@@ -19,13 +19,16 @@ test("only evidence that still holds can open a message", async () => {
     ]),
     opp("ai_video_marketing", [{ signal: "reviews", label: "Reviews", url: "https://maps.google.com/?cid=1", detail: "4.8 stars" }]),
   ]);
-  assert.deepEqual(found.map(e => e.signal), ["phone_booking", "reviews"]);
+  // The star rating is never an opening any more (the user found it flattering and fake).
+  assert.deepEqual(found.map(e => e.signal), ["phone_booking"]);
   // Researched, nothing specific: a general introduction from the listing (AI films first), marked as such.
   const general = draftingEvidence(lead, research, [], undefined);
   assert.equal(general[0].service, "ai_video_marketing");
-  assert.ok(general.every(e => e.general && e.signal === "reviews"));
-  assert.deepEqual(draftingEvidence({ ...lead, review_count: "0" }, research, [], "web_development").map(e => [e.signal, e.service]), [["listing", "web_development"]]);
-  assert.match(composeOutreach(lead, { ...general[0], signal: "listing" }, "en", "").body, /I came across Praxis Sonne in Düsseldorf on Google Maps\./);
+  assert.ok(general.every(e => e.general && e.signal === "listing"));
+  assert.deepEqual(draftingEvidence(lead, research, [], "web_development").map(e => [e.signal, e.service]), [["listing", "web_development"]]);
+  const intro = composeOutreach(lead, general[0], "en", "").body;
+  assert.match(intro, /I came across your profile on Google Maps while looking at practices in Düsseldorf\./);
+  assert.doesNotMatch(intro, /stars|reviews|4\.8/);
   // Not researched yet: the general introduction is there straight away.
   assert.ok(draftingEvidence(lead, null, [opp("ai_receptionist", [])]).every(e => e.general));
   assert.ok(currentEvidenceKeys(lead, research, [opp("ai_video_marketing", [{ signal: "reviews", label: "R", url: "", detail: "" }])])
@@ -47,8 +50,10 @@ test("German and English drafts", async () => {
     ["Mara", "INTRIGUE Studios GmbH", "Königsallee 1, 40212 Düsseldorf"]);
   const en = composeOutreach(lead, { ...e, url: "https://x.com/praxis/status/1" }, "en", "");
   assert.match(en.body, /In your post on X you wrote/);
+  // An old "reviews" evidence row can no longer produce a star-rating line.
   const fact = composeOutreach(lead, { ...e, service: "ai_video_marketing", signal: "reviews", quote: "", detail: "4.8" }, "de", "");
-  assert.match(fact.body, /4,8 Sterne aus 120 Bewertungen/);
+  assert.doesNotMatch(fact.body, /Sterne|Bewertungen|4,8/);
+  assert.match(fact.body, /Ich bin bei Google Maps auf Ihr Profil gestoßen/);
   assert.notEqual(de.evidence_hash, en.evidence_hash);
 });
 
@@ -112,4 +117,34 @@ test("a realtor's AI films email: personal, low-key, about their listings, with 
   assert.match(draft.body, /https:\/\/intriguestudios\.de\/ai/);
   assert.doesNotMatch(draft.body, /!|Imagine|impressive|strong base/);
   assert.equal(draft.title, "A video idea for your listings");
+});
+
+test("Only pitch: every draft offers AI films, tailored to the kind of business, never the receptionist", async () => {
+  const { nicheOf } = await import("../app/lib/greeting.ts");
+  const agency = { lead_number: "3", company: "Mediastorm GmbH", category: "Marketing agency", website: "https://mediastorm.de/",
+    address: "Hauptstraße 1, 50667 Köln", review_count: "40", review_rating: "4.9", email: "info@mediastorm.de" } as never;
+  const phones = [opp("ai_receptionist", [{ signal: "phone_booking", label: "Phone", url: "https://mediastorm.de/kontakt", quote: QUOTE }])];
+  const agencyResearch = { evidence_status: "read", pages: [{ url: "https://mediastorm.de/kontakt", excerpt: QUOTE }] };
+  // Unlocked, the phone evidence would pitch the receptionist; locked, it is AI films only.
+  assert.equal(draftingEvidence(agency, agencyResearch, phones)[0].service, "ai_receptionist");
+  const locked = lockedEvidence(agency, agencyResearch, phones, "ai_video_marketing");
+  assert.ok(locked.length && locked.every(e => e.service === "ai_video_marketing" && e.general));
+  const draft = composeOutreach(agency, locked[0], "en", "Mara", "", "https://intriguestudios.de/ai", "https://intriguestudios.de/");
+  assert.equal(draft.body.split("\n")[0], "Hi Mediastorm team,");
+  assert.match(draft.title, /AI video for your clients' ads/);
+  assert.match(draft.body, /ad films/);
+  assert.doesNotMatch(draft.body + draft.title, /calls|phone|receptionist|stars|!/i);
+  assert.match(draft.body, /https:\/\/intriguestudios\.de\/ai/);
+  // A missing website is not an opening for a video pitch.
+  const bare = { ...(agency as object), website: "" } as never;
+  const noSite = lockedEvidence(bare, { evidence_status: "no_website", pages: [] },
+    [opp("ai_video_marketing", [{ signal: "no_website", label: "No site", url: "", detail: "" }])], "ai_video_marketing");
+  assert.ok(noSite.every(e => e.signal !== "no_website"));
+  // Niches.
+  assert.equal(nicheOf({ category: "Real estate agent" }), "real_estate");
+  assert.equal(nicheOf({ category: "Werbeagentur" }), "agency");
+  assert.equal(nicheOf({ category: "Italian restaurant" }), "hospitality");
+  assert.equal(nicheOf({ category: "Zahnarzt" }), "health");
+  assert.equal(nicheOf({ category: "Automation consultant" }), "general");
+  assert.equal(nicheOf({ category: "Roofing contractor" }), "trades");
 });

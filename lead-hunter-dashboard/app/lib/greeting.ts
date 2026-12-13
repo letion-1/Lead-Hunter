@@ -87,16 +87,38 @@ export function cityOf(address: string): string {
   return "";
 }
 
-export type Niche = "real_estate" | "general";
+export type Niche = "real_estate" | "agency" | "hospitality" | "fitness" | "beauty" | "health" | "automotive" |
+  "trades" | "retail" | "general";
 
-/** What kind of business this is, for the opening and the question. */
+// Checked in order: the first match wins, so "marketing agency" is never read as a shop.
+const NICHE_PATTERNS: [Niche, RegExp][] = [
+  ["real_estate", /real ?estate|realt(or|y)|immobilien|makler|property|properties|estate agent|homes\b|apartment|wohnung/],
+  ["agency", /agenc|agentur|marketing|werbe|advertis|media|medien|creative|kreativ|branding|design studio|social media|\bpr\b|public relations|production|produktion/],
+  ["hospitality", /restaurant|caf[eé]|bistro|\bbar\b|pizzeria|bakery|bäckerei|catering|hotel|hostel|pension|resort|gasthof|brauerei|brewery|winery|weingut/],
+  ["fitness", /gym|fitness|yoga|pilates|crossfit|personal trainer|sportstudio|martial|kampfsport|dance|tanzschule/],
+  ["beauty", /salon|friseur|hair|barber|beauty|kosmetik|\bspa\b|nail|nagel|tattoo|wellness|massage/],
+  ["health", /dentist|dental|zahn|clinic|klinik|praxis|doctor|arzt|ärzt|physio|therap|medical|medizin|chiropract|optician|optiker/],
+  ["automotive", /car dealer|car repair|autohaus|automobil|autowerkstatt|auto repair|auto service|kfz|garage|werkstatt|vehicle|fahrzeug|motors\b/],
+  ["trades", /construct|bau|roof|dach|plumb|sanitär|electric|elektro|handwerk|tischler|schreiner|carpent|maler|painter|landscap|garten|solar|heizung|hvac|kitchen|küche|interior|innenaus/],
+  ["retail", /shop|store|boutique|geschäft|laden|fashion|\bmode\b|jewel|schmuck|furniture|möbel|florist|blumen/],
+];
+
+/** What kind of business this is, for the opening, the question and the video idea. */
 export function nicheOf(lead: LeadLike): Niche {
   const text = `${lead.category || ""} ${lead.company || ""}`.toLowerCase();
-  return /real ?estate|realt(or|y)|immobilien|makler|property|properties|estate agent|homes\b|apartment|wohnung/.test(text) ? "real_estate" : "general";
+  return NICHE_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0] || "general";
 }
 
 const NICHE_WORDS: Record<Niche, { en: string; de: string }> = {
   real_estate: { en: "real estate agents", de: "Immobilienmaklern" },
+  agency: { en: "agencies", de: "Agenturen" },
+  hospitality: { en: "restaurants and hotels", de: "Restaurants und Hotels" },
+  fitness: { en: "gyms and studios", de: "Studios" },
+  beauty: { en: "salons", de: "Salons" },
+  health: { en: "practices", de: "Praxen" },
+  automotive: { en: "car businesses", de: "Autohäusern und Werkstätten" },
+  trades: { en: "local trades businesses", de: "Handwerksbetrieben" },
+  retail: { en: "shops", de: "Geschäften" },
   general: { en: "", de: "" },
 };
 
@@ -112,8 +134,8 @@ export function generalOpening(lead: LeadLike, language: Language): string {
   return `I came across ${shortName(lead.company || "") || "your business"}${city ? ` in ${city}` : ""} on Google Maps.`;
 }
 
-/** For AI films: a question and one concrete line that fit the kind of business. */
-type Copy = { subject?: string; question: string; offer: string };
+/** For AI films: a subject, a question and one concrete line that fit the kind of business. */
+type Copy = { subject: string; question: string; offer: string };
 export const VIDEO_COPY: Record<Niche, { en: Copy; de: Copy }> = {
   real_estate: {
     en: { subject: "A video idea for your listings", question: "How do you show a property online today, before someone books a viewing?",
@@ -121,10 +143,58 @@ export const VIDEO_COPY: Record<Niche, { en: Copy; de: Copy }> = {
     de: { subject: "Eine Video-Idee für Ihre Exposés", question: "Wie zeigen Sie eine Immobilie heute online, bevor jemand einen Besichtigungstermin bucht?",
       offer: "Wir machen aus einem Exposé einen kurzen KI-Film (Räume, Licht, Umgebung), den Sie noch in derselben Woche posten können." },
   },
+  agency: {
+    en: { subject: "AI video for your clients' ads", question: "When a client needs a new ad video, how long does it usually take from brief to finished cut?",
+      offer: "We produce AI-generated ad films and product videos that agencies deliver under their own name, in days rather than weeks and without a shoot." },
+    de: { subject: "KI-Videos für die Kampagnen Ihrer Kunden", question: "Wenn ein Kunde ein neues Werbevideo braucht, wie lange dauert es bei Ihnen vom Briefing bis zum fertigen Schnitt?",
+      offer: "Wir produzieren KI-generierte Werbefilme und Produktvideos, die Agenturen unter eigenem Namen liefern, in Tagen statt Wochen und ohne Dreh." },
+  },
+  hospitality: {
+    en: { subject: "A short film idea for {company}", question: "What do guests usually look at online before they decide to book or come in?",
+      offer: "We make short AI films of the place, the food and the atmosphere, ready for your website, Instagram and Google profile." },
+    de: { subject: "Eine Film-Idee für {company}", question: "Was sehen sich Gäste online meist an, bevor sie buchen oder vorbeikommen?",
+      offer: "Wir machen kurze KI-Filme von Ort, Küche und Atmosphäre, fertig für Website, Instagram und Ihr Google-Profil." },
+  },
+  fitness: {
+    en: { subject: "A video idea for new members", question: "How do people get a feel for your classes before they come in for the first time?",
+      offer: "We make short AI films that show a class, the space and the coaches, so new members know what to expect before they sign up." },
+    de: { subject: "Eine Video-Idee für neue Mitglieder", question: "Wie bekommen Interessenten heute ein Gefühl für Ihre Kurse, bevor sie das erste Mal vorbeikommen?",
+      offer: "Wir machen kurze KI-Filme, die Kurs, Räume und Trainer zeigen, damit neue Mitglieder vorher wissen, was sie erwartet." },
+  },
+  beauty: {
+    en: { subject: "A video idea for {company}", question: "How do new clients see your work today before they book their first appointment?",
+      offer: "We make short AI films of your results and your space for Instagram and your booking page, without a photo shoot." },
+    de: { subject: "Eine Video-Idee für {company}", question: "Wie sehen neue Kunden heute Ihre Arbeit, bevor sie den ersten Termin buchen?",
+      offer: "Wir machen kurze KI-Filme von Ihren Ergebnissen und Räumen für Instagram und Ihre Buchungsseite, ohne Fotoshooting." },
+  },
+  health: {
+    en: { subject: "A short video idea for your practice", question: "Which treatment do patients ask the most questions about before their first visit?",
+      offer: "We make short, calm AI explainer films that walk patients through a treatment or the practice before they arrive." },
+    de: { subject: "Eine kurze Video-Idee für Ihre Praxis", question: "Zu welcher Behandlung haben Patienten vor dem ersten Termin die meisten Fragen?",
+      offer: "Wir machen kurze, ruhige KI-Erklärfilme, die Patienten vorab durch eine Behandlung oder die Praxis führen." },
+  },
+  automotive: {
+    en: { subject: "A video idea for your vehicles", question: "How do you show a car online today, before someone comes in for a test drive?",
+      offer: "We turn your vehicle photos into short AI films for your listings and social channels, ready the same week." },
+    de: { subject: "Eine Video-Idee für Ihre Fahrzeuge", question: "Wie zeigen Sie ein Fahrzeug heute online, bevor jemand zur Probefahrt kommt?",
+      offer: "Wir machen aus Ihren Fahrzeugfotos kurze KI-Filme für Inserate und Social Media, fertig in derselben Woche." },
+  },
+  trades: {
+    en: { subject: "A video idea for your finished projects", question: "How do you show new customers the quality of your work before they ask for a quote?",
+      offer: "We turn photos of your finished projects into short AI before-and-after films for your website and social channels." },
+    de: { subject: "Eine Video-Idee für Ihre Referenzen", question: "Wie zeigen Sie neuen Kunden die Qualität Ihrer Arbeit, bevor sie ein Angebot anfragen?",
+      offer: "Wir machen aus Fotos Ihrer fertigen Projekte kurze KI-Vorher-nachher-Filme für Website und Social Media." },
+  },
+  retail: {
+    en: { subject: "A product video idea for {company}", question: "Which of your products do people need to see in use before they buy?",
+      offer: "We make short AI product films from your existing photos, for your shop, Instagram and ads, without a shoot." },
+    de: { subject: "Eine Produktvideo-Idee für {company}", question: "Welche Ihrer Produkte müssen Kunden in Aktion sehen, bevor sie kaufen?",
+      offer: "Wir machen aus Ihren vorhandenen Fotos kurze KI-Produktfilme für Shop, Instagram und Anzeigen, ohne Dreh." },
+  },
   general: {
-    en: { question: "Which of your services do customers find hardest to picture before they contact you?",
+    en: { subject: "An idea for videos at {company}", question: "Which of your services do customers find hardest to picture before they contact you?",
       offer: "We make short AI films that show exactly that in a few seconds, for your website and social channels." },
-    de: { question: "Welche Ihrer Leistungen können sich Kunden vorab am schwersten vorstellen?",
+    de: { subject: "Eine Idee für Videos von {company}", question: "Welche Ihrer Leistungen können sich Kunden vorab am schwersten vorstellen?",
       offer: "Wir machen kurze KI-Filme, die genau das in wenigen Sekunden zeigen, für Website und Social Media." },
   },
 };

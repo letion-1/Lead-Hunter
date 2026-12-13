@@ -25,8 +25,6 @@ const compact = (value: string) => value.replace(/\s+/g, " ").trim().toLocaleLow
 const FACTS: Record<string, { de: string; en: string }> = {
   no_website: { de: "Bei Google Maps habe ich zu {company} keine eigene Website gefunden.",
     en: "I couldn't find a website for {company} on Google Maps." },
-  reviews: { de: "{company} hat bei Google {rating} Sterne aus {reviews} Bewertungen.",
-    en: "{company} has {rating} stars from {reviews} Google reviews." },
   no_https: { de: "Mir ist aufgefallen, dass Ihre Website noch ohne sichere Verbindung (https) geladen wird.",
     en: "I noticed that your website still loads without a secure connection (https)." },
   not_mobile_friendly: { de: "Mir ist aufgefallen, dass Ihre Website nicht für Smartphones angepasst zu sein scheint.",
@@ -130,7 +128,6 @@ function holds(lead: Lead, research: ResearchPages, e: Omit<Evidence, "service">
   if (e.quote) return QUOTABLE.has(e.signal) && quotable(e.quote) && quoteOnPage(research, e.url, e.quote);
   if (!FACTS[e.signal]) return false;
   if (e.signal === "no_website") return research.evidence_status === "no_website" && !(lead.website || "").trim();
-  if (e.signal === "reviews") return Number(lead.review_count) > 0 && Number(lead.review_rating) > 0;
   if (e.signal === "ssl_error") return research.evidence_status === "SSLError";
   if (e.signal === "listing") return Boolean((lead.company || "").trim());
   return (research.pages || []).some(page => page.url === e.url);
@@ -164,20 +161,28 @@ const GENERAL_ORDER: ServiceId[] = ["ai_video_marketing", "web_development", "ai
 
 /**
  * The website was read but gave nothing specific to open with. Rather than a dead end, the
- * draft can open with a checkable fact from the listing: their Google rating, or just that we
- * found them on Google Maps. Still a draft a person reads and approves before anything is sent.
+ * draft opens with where we found them (Google Maps, their kind of business and city).
+ * Their star rating is never used: the user found "has 5.0 stars" openers flattering and
+ * fake. Still a draft a person reads and approves before anything is sent.
  */
 function generalEvidence(lead: Lead, service?: ServiceId): Evidence[] {
-  const reviews = Number(lead.review_count) > 0 && Number(lead.review_rating) > 0;
-  const fact = reviews
-    ? { signal: "reviews", label: `${Number(lead.review_rating).toFixed(1)} stars, ${Number(lead.review_count)} reviews`, detail: "Public review rating" }
-    : { signal: "listing", label: "Found on Google Maps", detail: "Google Maps listing" };
+  const fact = { signal: "listing", label: "Found on Google Maps", detail: "Google Maps listing" };
   if (!(lead.company || "").trim()) return [];
   return GENERAL_ORDER.filter(id => !service || id === service)
     .map(id => ({ service: id, ...fact, url: "", quote: "", general: true }));
 }
 const STRONG_FACTS = new Set(["no_website", "ssl_error", "no_https"]);
 const WEAK_FACTS = new Set(["social_profiles", "contact_form", "online_booking", "whatsapp_contact"]);
+
+/**
+ * "Only pitch" (My business): every draft pitches this one service, whatever else fits.
+ * Evidence found for it opens the email; otherwise the plain Google Maps introduction does.
+ * A missing website is not an opening here (that line belongs to a website pitch).
+ */
+export function lockedEvidence(lead: Lead, research: ResearchPages | null, opps: Opportunity[], service: ServiceId): Evidence[] {
+  const own = research ? draftingEvidence(lead, research, opps, service).filter(e => e.service === service && e.signal !== "no_website") : [];
+  return own.length ? own : generalEvidence(lead, service);
+}
 
 /** Keys of all evidence that still holds today, for checking whether a saved draft is current. */
 export function currentEvidenceKeys(lead: Lead, research: ResearchPages | null, opps: Opportunity[]): Set<string> {
@@ -209,11 +214,9 @@ function observation(lead: Lead, e: Evidence, language: Language): string {
       ? `${fromX ? "In Ihrem Beitrag auf X schreiben Sie" : "Auf Ihrer Website habe ich gelesen"}: „${e.quote}“`
       : `${fromX ? "In your post on X you wrote" : "On your website I read"}: "${e.quote}"`;
   }
-  const rating = Number(lead.review_rating || 0);
-  return fill(FACTS[e.signal][language], {
-    company, reviews: String(Number(lead.review_count || 0)),
-    rating: language === "de" ? rating.toFixed(1).replace(".", ",") : rating.toFixed(1),
-  });
+  // Unknown signals (such as the retired star-rating fact) fall back to the plain introduction.
+  if (!FACTS[e.signal]) return generalOpening(lead, language);
+  return fill(FACTS[e.signal][language], { company });
 }
 
 export type Draft = { title: string; body: string; source_url: string; source_quote: string; evidence_hash: string };

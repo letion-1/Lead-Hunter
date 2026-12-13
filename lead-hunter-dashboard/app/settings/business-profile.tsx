@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 type ServiceId = "ai_receptionist" | "ai_automation" | "ai_video_marketing" | "web_development" | "custom_app";
 type Service = { id: ServiceId; offered: boolean; pitch_de: string; pitch_en: string; page_url: string };
 type Profile = { website: string; name: string; summary: string; ideal_clients: string; tone: string; proof_points: string;
-  focus_service: ServiceId | ""; services: Service[]; analyzed_at: string; updated_at: string };
+  focus_service: ServiceId | ""; only_service: ServiceId | ""; services: Service[]; analyzed_at: string; updated_at: string };
 
 const LABELS: Record<ServiceId, string> = {
   ai_receptionist: "AI receptionist", ai_automation: "AI automation", ai_video_marketing: "AI video (generative video marketing)",
@@ -68,6 +68,18 @@ export default function BusinessProfile() {
       <label>Ideal clients<textarea rows={2} value={profile.ideal_clients} disabled={ro} onChange={e => set({ ideal_clients: e.target.value })} /></label>
       <label>Tone<input value={profile.tone} disabled={ro} onChange={e => set({ tone: e.target.value })} /></label>
       <label>Proof points (clients, results)<textarea rows={2} value={profile.proof_points} disabled={ro} onChange={e => set({ proof_points: e.target.value })} /></label>
+    </div>
+
+    <h3>Only pitch</h3>
+    <p className="muted">Every first email and follow-up pitches only this service and links only its page, whatever else would fit the prospect. Each email still adapts the idea to the kind of business (for example listing films for realtors, client ad videos for agencies). Choose &quot;Any service that fits&quot; to let Lead Hunter pick again.</p>
+    <div className="opp-run-controls">
+      <select value={profile.only_service} disabled={ro} aria-label="Only pitch"
+        onChange={e => set({ only_service: e.target.value as ServiceId | "" })}>
+        {profile.services.map(s => <option key={s.id} value={s.id}>{LABELS[s.id]}</option>)}
+        <option value="">Any service that fits (no lock)</option>
+      </select>
+      {profile.only_service && !profile.services.find(s => s.id === profile.only_service)?.page_url &&
+        <small className="muted">Add the link to this service&apos;s page below so emails can show your examples.</small>}
     </div>
 
     <h3>Services</h3>

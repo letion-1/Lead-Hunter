@@ -37,6 +37,11 @@ describe("business profile", () => {
         VALUES (?, ?, ?, 'medium', 't', 'h', 'q', '[]', ?, 'rules', ?)`,
         [LEAD, service, fit, JSON.stringify([{ signal: "quote_request", label: "Quotes", url: "https://beispiel.de/s", quote: QUOTE }]), db.now()]);
     }
+    // Out of the box every email pitches AI films ("Only pitch"), even when automation fits better.
+    assert.equal((await profile.readProfile()).only_service, "ai_video_marketing");
+    assert.equal((await store.prepareDraft(LEAD) as { service: string }).service, "ai_video_marketing", "locked to AI films by default");
+    assert.match((await store.prepareDraft(LEAD, "ai_automation") as { error: string }).error, /Only pitch/);
+    await profile.saveProfile({ only_service: "" });
     assert.equal((await store.prepareDraft(LEAD) as { service: string }).service, "ai_automation", "without a lead service, the best fit wins");
     await profile.saveProfile({ focus_service: "ai_video_marketing" });
     const prepared = await store.prepareDraft(LEAD, undefined, "de") as { service: string; draft: { body: string } };

@@ -39,7 +39,8 @@ async function seed() {
 }
 const LEAD = "imp-" + "a".repeat(24);
 
-before(async () => db.openSqlite());
+// These tests cover choosing between services, so the default "Only pitch" (AI films) lock is lifted.
+before(async () => { db.openSqlite(); await (await import("../app/lib/business-profile.ts")).saveProfile({ only_service: "" }); });
 beforeEach(seed);
 after(async () => { db.closeDb(); rmSync(folder, { recursive: true, force: true }); });
 

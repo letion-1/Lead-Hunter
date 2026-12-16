@@ -46,7 +46,9 @@ export async function queueSends(items: QueueItem[], at = Date.now()): Promise<{
   // Slots already taken today (sent plus waiting for today) and on later days.
   const endOfToday = nextMorning(at, 1) - MORNING_UTC * 3600_000;
   let todayUsed = (await sentToday()) + open.filter(row => Date.parse(row.not_before) < endOfToday).length;
-  let cursor = Math.max(at, ...open.map(row => Date.parse(row.not_before) + SPACING_SECONDS * 1000));
+  // Only emails still planned for today push new ones back. (Emails already moved to a later
+  // morning used to push every new batch to tomorrow too: "0 today" with room left today.)
+  let cursor = Math.max(at, ...open.filter(row => Date.parse(row.not_before) < endOfToday).map(row => Date.parse(row.not_before) + SPACING_SECONDS * 1000));
   const perDay = new Map<number, number>();
   for (const row of open) {
     const t = Date.parse(row.not_before);
@@ -88,7 +90,17 @@ export async function queueSends(items: QueueItem[], at = Date.now()): Promise<{
 export async function sendNextQueued(post: Fetch = fetch, at = Date.now()): Promise<QueueRow | null> {
   // A send cut off midway (closed tab, stopped worker) is tried again; sendApproved never emails a prospect twice.
   await database().run("UPDATE send_queue SET status = 'queued', updated_at = ? WHERE status = 'sending' AND updated_at < ?", [now(), iso(at - 10 * 60_000)]);
-  const due = await database().get<QueueRow>("SELECT * FROM send_queue WHERE status = 'queued' AND not_before <= ? ORDER BY not_before, id LIMIT 1", [iso(at)]);
+  let due = await database().get<QueueRow>("SELECT * FROM send_queue WHERE status = 'queued' AND not_before <= ? ORDER BY not_before, id LIMIT 1", [iso(at)]);
+  // Emails that wait for a later morning only because of the daily limit go out today after
+  // all when there is room again (for example after "Emails per day" was raised), still spaced.
+  if (!due && await sentToday() < dailyLimit()) {
+    const endOfToday = nextMorning(at) - MORNING_UTC * 3600_000;
+    const last = await database().get<{ at: string }>("SELECT MAX(updated_at) AS at FROM send_queue WHERE status IN ('sent', 'sending')");
+    const plannedToday = await database().get<{ n: number }>("SELECT COUNT(*) AS n FROM send_queue WHERE status = 'queued' AND not_before > ? AND not_before < ?", [iso(at), iso(endOfToday)]);
+    if (!Number(plannedToday?.n) && (!last?.at || at - Date.parse(last.at) >= SPACING_SECONDS * 1000)) {
+      due = await database().get<QueueRow>("SELECT * FROM send_queue WHERE status = 'queued' AND not_before >= ? ORDER BY not_before, id LIMIT 1", [iso(endOfToday)]);
+    }
+  }
   if (!due) return null;
   // Claim it, so two callers never send the same email.
   const claimed = await database().run("UPDATE send_queue SET status = 'sending', updated_at = ? WHERE id = ? AND status = 'queued'", [now(), due.id]);

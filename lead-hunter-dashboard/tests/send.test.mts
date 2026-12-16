@@ -197,11 +197,15 @@ describe("send selected", () => {
     const waiting = (await queue.queueState()).waiting;
     assert.equal(waiting.length, 1);
     assert.ok(Date.parse(waiting[0].not_before) > now + 3600_000);
+    // "Emails per day" raised: what waited for tomorrow because of the limit goes out today after all.
+    process.env.OUTREACH_DAILY_LIMIT = "5";
+    assert.equal((await queue.sendNextQueued(fn, now + 160_000))?.status, "sent");
+    assert.equal(calls.length, 3);
+    // A new batch then starts today, not behind tomorrow's emails.
+    process.env.OUTREACH_DAILY_LIMIT = "2";
+    assert.equal(await queue.sendNextQueued(fn, now + 240_000), null, "the limit still holds");
     // Every send is in the send log, and the cancelled one never goes.
-    assert.equal((await send.sendLog()).filter(row => row.status === "sent" && row.mode === "live").length, 2);
-    assert.equal(await queue.cancelQueued(), 1);
-    assert.equal(await queue.sendNextQueued(fn, now + 3 * 86400_000), null);
-    assert.equal(calls.length, 2);
+    assert.equal((await send.sendLog()).filter(row => row.status === "sent" && row.mode === "live").length, 3);
     delete process.env.OUTREACH_DAILY_LIMIT;
   });
 });

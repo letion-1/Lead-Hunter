@@ -13,7 +13,7 @@ export const SETTINGS: Spec[] = [
   { key: "OUTREACH_SIGNATURE", label: "Signature lines (use \\n between lines)", group: "Outreach" },
   { key: "OUTREACH_SEND_MODE", label: "Send mode (test or live)", group: "Outreach" },
   { key: "OUTREACH_TEST_RECIPIENT", label: "Test emails go to", group: "Outreach" },
-  { key: "OUTREACH_DAILY_LIMIT", label: "Emails per day", group: "Outreach", shared: true },
+  { key: "OUTREACH_DAILY_LIMIT", label: "Emails per day (at most 200; 30 to 50 is safest from one mailbox)", group: "Outreach", shared: true },
   { key: "FOLLOW_UP_DAYS", label: "Follow-up days (e.g. 3,7)", group: "Outreach", shared: true },
   { key: "ANALYTICS_MIN_SAMPLE", label: "Emails before a lesson", group: "Analytics", shared: true },
   { key: "OPENROUTER_API_KEY", label: "OpenRouter API key (AI wording and research)", group: "AI", secret: true },

@@ -139,10 +139,14 @@ async function pool(): Promise<PgPool> {
   pg.default.types.setTypeParser(20, value => Number(value));
   const url = String(process.env.DATABASE_URL);
   const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
-  holder.__leadHunterPg = new pg.default.Pool({
-    connectionString: url, max: Number(process.env.DATABASE_POOL_MAX) || 3, idleTimeoutMillis: 10_000,
+  const created = new pg.default.Pool({
+    connectionString: url, max: Number(process.env.DATABASE_POOL_MAX) || 3, idleTimeoutMillis: 10_000, keepAlive: true,
     ssl: local || process.env.DATABASE_SSL === "off" ? undefined : { rejectUnauthorized: false },
-  }) as unknown as PgPool;
+  });
+  // A dropped idle connection (Wi-Fi blip, Supabase restart: "read ECONNRESET") is thrown away and
+  // replaced on the next query. Without this listener it stopped the whole worker.
+  created.on("error", error => console.error("Database connection dropped; reconnecting on the next query:", error.message));
+  holder.__leadHunterPg = created as unknown as PgPool;
   return holder.__leadHunterPg;
 }
 

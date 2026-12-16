@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import FalconMark from "./falcon-mark";
 import { useMode } from "./use-mode";
 import { Icon, type IconName } from "./icons";
 
@@ -46,14 +47,14 @@ export default function WorkspaceSidebar() {
 
   return <>
     <div className="mobile-workspace-bar">
-      <Link href="/overview" className="mobile-brand"><span className="mobile-mark">I<span>.</span></span><span>INTRIGUE <b>LEAD HUNTER</b></span></Link>
+      <Link href="/overview" className="mobile-brand"><span className="mobile-mark"><FalconMark/></span><span>LEAD HUNTER <b>BY INTRIGUE</b></span></Link>
       <button className="mobile-nav-toggle" type="button" aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} onClick={() => setOpen(value => !value)}><Icon name={open ? "close" : "menu"}/></button>
     </div>
     {open && <button type="button" aria-label="Close navigation" className="nav-scrim" onClick={() => setOpen(false)}/>}
     <aside className={`sidebar${open ? " sidebar-open" : ""}`} aria-label="Main navigation">
       <Link href="/overview" className="brand" aria-label="INTRIGUE Lead Hunter Overview">
-        <span className="brand-symbol">I<span>.</span></span>
-        <span className="brand-copy"><strong>INTRIGUE</strong><small>LEAD HUNTER</small></span>
+        <span className="brand-symbol"><FalconMark/></span>
+        <span className="brand-copy"><strong>LEAD HUNTER</strong><small>BY INTRIGUE</small></span>
       </Link>
       <div className="workspace-tag"><span className="status-spark"/> {mode === "hosted" ? "Online workspace" : "Local workspace"} <span className="tag-version">v3</span></div>
       <nav className="nav-sections" aria-label="Workspace pages">

@@ -73,7 +73,7 @@ export default function DiscoveryPage() {
     if (!window.confirm("Cancel this search? You can start a new one right away.")) return;
     setError("");
     try {
-      const response = await fetch("/api/discovery", { method: "DELETE" });
+      const response = await fetch("/api/discovery", { method: "DELETE", headers: { "X-Intrigue-Local": "1" } });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not cancel the search");
       setJob(result.job || null);

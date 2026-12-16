@@ -1,6 +1,7 @@
 "use client";
 // Sign in, set up the first owner, or accept an invite (hosted mode).
 import { useEffect, useState } from "react";
+import FalconMark from "../components/falcon-mark";
 
 type Auth = {
   mode: "local" | "hosted"; needs_setup: boolean; user: { email: string } | null;
@@ -40,7 +41,7 @@ export default function LoginPage() {
 
   const mode = !auth ? null : auth.mode === "local" ? "local" : auth.invite ? "invite" : auth.needs_setup ? "setup" : "login";
   return <main className="auth-page"><div className="auth-card">
-    <span className="brand-symbol" aria-hidden="true">I<span>.</span></span>
+    <span className="brand-symbol" aria-hidden="true"><FalconMark/></span>
     <p className="eyebrow">INTRIGUE Lead Hunter</p>
     <h1>{mode === "setup" ? "Set up Lead Hunter" : mode === "invite" ? `Join ${auth?.invite?.workspace}` : "Sign in"}</h1>
     {error && <div role="alert" className="error">{error}</div>}

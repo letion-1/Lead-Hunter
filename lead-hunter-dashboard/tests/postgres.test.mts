@@ -137,6 +137,36 @@ describe("postgres", () => {
     assert.equal((await jobs.openJobs()).length, 0);
   });
 
+  test("a Discovery search the worker never picks up says so, and a lost one fails instead of running forever", async () => {
+    const run = await import("../app/lib/discovery-run.ts");
+    const status = await import("../app/lib/discovery-status.ts");
+    const old = new Date(Date.now() - 30 * 60_000).toISOString();
+    const job = { id: "11111111-2222-3333-4444-555555555555", status: "running" as const, industry: "architects", city: "Düsseldorf", country: "Germany", target: 50, startedAt: old };
+    await run.saveJob(job);
+    const id = await jobs.startJob("discovery", { job, searchCity: "Dusseldorf", xMode: null });
+    await pg.query("UPDATE lh_control.jobs SET created_at = $1 WHERE id = $2", [old, id]);
+    // Old searches have no queueId saved: the queue job is found by the search id.
+    const waiting = await status.checkDiscovery(await run.loadJob());
+    assert.equal(waiting?.status, "running");
+    assert.match(String(waiting?.waiting), /worker is probably not running/);
+    // The worker took it, then went quiet (PC asleep): the run fails with a plain reason.
+    assert.equal((await jobs.claimJob("pc"))?.id, id);
+    await pg.query("UPDATE lh_control.jobs SET started_at = $1 WHERE id = $2", [old, id]);
+    const lost = await status.checkDiscovery(await run.loadJob());
+    assert.equal(lost?.status, "failed");
+    assert.match(String(lost?.message), /stopped in the middle/);
+    assert.equal((await run.loadJob())?.status, "failed", "saved, so a new search is no longer blocked");
+    assert.equal((await jobs.readJob(id))?.status, "failed");
+    // Cancel from the page: a queued search is taken off the queue.
+    const next = { ...job, id: "66666666-2222-3333-4444-555555555555", startedAt: new Date().toISOString() };
+    const nextId = await jobs.startJob("discovery", { job: next, searchCity: "Dusseldorf", xMode: null });
+    await run.saveJob({ ...next, queueId: nextId });
+    assert.equal((await status.checkDiscovery(await run.loadJob()))?.status, "running");
+    assert.equal((await status.cancelDiscovery((await run.loadJob())!)).message, "Search cancelled.");
+    assert.equal((await jobs.readJob(nextId))?.status, "failed");
+    assert.equal((await jobs.openJobs()).length, 0);
+  });
+
   test("Ready for draft queues research behind a run that is already going, and skips leads researched by then", async () => {
     const runner = await import("../app/lib/research-runner.ts");
     assert.equal(await runner.startResearch({ limit: 1, ai: false, leads: ["imp-aaaaaaaaaaaaaaaaaaaaaaaa"] }), "started");

@@ -113,3 +113,23 @@ export async function requeueStale(maxMinutes = 60): Promise<number> {
     "UPDATE jobs SET status = 'failed', result = 'The worker stopped before finishing.', finished_at = ? WHERE status = 'running' AND started_at < ?",
     [now(), since])).changes;
 }
+
+/** The newest queue job of this workspace whose payload mentions `text` (e.g. a discovery run id). */
+export async function findJob(kind: JobKind, text: string): Promise<JobRow | null> {
+  const tenant = currentTenant();
+  const row = await (await controlDb()).get<JobRow>(
+    "SELECT * FROM jobs WHERE workspace_id = ? AND kind = ? AND payload LIKE ? ORDER BY id DESC LIMIT 1",
+    [tenant?.workspaceId || 1, kind, `%${text}%`]);
+  return row ? { ...row, id: Number(row.id), workspace_id: Number(row.workspace_id) } : null;
+}
+
+/** Mark a job failed with a reason. A job a worker is running keeps running; its result then wins. */
+export async function stopJob(id: number, reason: string): Promise<void> {
+  await (await controlDb()).run("UPDATE jobs SET status = 'failed', result = ?, finished_at = ? WHERE id = ? AND status IN ('queued', 'running')",
+    [reason, now(), id]);
+}
+
+/** How many queued or running jobs of this workspace come before job `id`. */
+export async function jobsAhead(id: number): Promise<number> {
+  return (await openJobs()).filter(job => Number(job.id) < id).length;
+}

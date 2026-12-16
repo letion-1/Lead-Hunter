@@ -30,7 +30,14 @@ export type DiscoveryJob = {
   found?: number;
   exported?: number;
   message?: string;
+  /** Hosted mode: the queue job that runs this search (lets the page tell "waiting" from "stuck"). */
+  queueId?: number;
+  /** Shown while running, e.g. "Waiting for the PC worker". Set by the status check, never saved. */
+  waiting?: string;
 };
+
+/** A whole search (Maps, fallback and website emails) is stopped after this long. */
+export const DISCOVERY_DEADLINE_MINUTES = 90;
 
 export type MapRow = Record<string, string>;
 
@@ -143,6 +150,10 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
     let final: DiscoveryJob | null = null;
     let sourceUsed: "google_maps" | "openstreetmap" | "licensed_keyword" | "x_api" | "x_brave" = "google_maps";
     let fallbackFailure = "";
+    // Every helper program this run starts, so a run that hangs can be stopped (see deadline below).
+    const children = new Set<ReturnType<typeof spawn>>();
+    const track = (child: ReturnType<typeof spawn>) => { children.add(child); child.once("close", () => children.delete(child)); return child; };
+    let timedOut = false;
 
     // Additional enrichment reads ONLY the selected job's exported leads.csv.
     const enrich = async (): Promise<{ emailFound: number; warning?: string }> => {
@@ -153,9 +164,9 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
       }
       return new Promise(resolve => {
         const logFd = openSync(path.join(folder, "emails.log"), "a");
-        const proc = spawn(python, [worker, path.join(folder, "leads.csv")], {
+        const proc = track(spawn(python, [worker, path.join(folder, "leads.csv")], {
           cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd], env: workerEnv(),
-        });
+        }));
         closeSync(logFd);
         let done = false;
         const complete = async (warning?: string) => {
@@ -198,6 +209,7 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
     // INTRIGUE_DISCOVERY_OSM_FALLBACK_V1: local-only, one small OSM category lookup.
     // Public Nominatim/Overpass are NOT a production-scale business data backend.
     const launchOsm = (reason: string): void => {
+      if (timedOut) { void finish(); return; }
       const python = pythonExe();
       const osm = path.join(root, "intrigue_osm_discovery.py");
       if (!existsSync(python) || !existsSync(osm)) {
@@ -206,11 +218,11 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
         return;
       }
       const logFd = openSync(path.join(folder, "fallback.log"), "a");
-      const proc = spawn(python, [osm,
+      const proc = track(spawn(python, [osm,
         "--industry", industry, "--city", city, "--country", country,
         "--target", String(target), "--output", rawFile], {
         cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd], env: workerEnv(),
-      });
+      }));
       closeSync(logFd);
       let answered = false;
       proc.once("error", error => {
@@ -247,11 +259,11 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
         void finish(); return;
       }
       const logFd = openSync(path.join(folder, "keyword.log"), "a");
-      const proc = spawn(process.execPath, [script,
+      const proc = track(spawn(process.execPath, [script,
         "--industry", industry, "--city", city, "--country", country,
         "--target", String(target), "--output", rawFile], {
         cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd], env: workerEnv(),
-      });
+      }));
       closeSync(logFd);
       let responded = false;
       proc.once("error", error => {
@@ -279,12 +291,12 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
         void finish(); return;
       }
       const logFd = openSync(path.join(folder, "x.log"), "a");
-      const proc = spawn(python, [worker, "--mode", mode,
+      const proc = track(spawn(python, [worker, "--mode", mode,
         "--industry", industry, "--city", city, "--country", country,
         "--target", String(target), "--output", rawFile], {
         cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd],
         env: workerEnv(),
-      });
+      }));
       closeSync(logFd);
       let responded = false;
       proc.once("error", error => {
@@ -307,12 +319,13 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
 
     // One bounded retry if Maps returns an empty file. Never delete previous jobs.
     const launch = (attempt: number): void => {
+      if (timedOut) { void finish(); return; }
       if (!binary || !existsSync(mapsPython) || !existsSync(mapsWorker)) { launchOsm("maps_missing"); return; }
       const fd = openSync(path.join(folder, "maps.log"), "a");
-      const child = spawn(mapsPython, workerArgs(binary), {
+      const child = track(spawn(mapsPython, workerArgs(binary), {
         cwd: root, windowsHide: true, stdio: ["ignore", fd, fd],
         env: workerEnv(),
-      });
+      }));
       closeSync(fd);
       let answered = false;
       child.once("error", error => {
@@ -339,6 +352,18 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
         })().catch(error => { void finish(error instanceof Error ? error.message : "Discovery callback failed"); });
       });
     };
+    // A search that hangs (a stuck browser, a website that never answers) is stopped after
+    // DISCOVERY_DEADLINE_MINUTES: whatever businesses were found are still saved; with none, the run fails
+    // with a plain message instead of showing "running" forever.
+    const deadline = setTimeout(() => {
+      timedOut = true;
+      fallbackFailure = `The search was stopped after ${DISCOVERY_DEADLINE_MINUTES} minutes without finding businesses. Try again, or try a smaller target.`;
+      for (const child of children) child.kill();
+      // Inside the email step, killing it lets finish() save the businesses with the emails found so far.
+      if (!settled) void finish(`The search was stopped after ${DISCOVERY_DEADLINE_MINUTES} minutes; these are the businesses found until then.`);
+    }, DISCOVERY_DEADLINE_MINUTES * 60_000);
+    deadline.unref?.();
+    void done.then(() => clearTimeout(deadline));
     if (providerRequested === "osm") launchOsm("");
     else if (providerRequested === "keyword") launchKeyword();
     else if (providerRequested === "x") launchX(xMode!);

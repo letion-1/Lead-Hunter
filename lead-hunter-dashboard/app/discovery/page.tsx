@@ -21,6 +21,7 @@ type Job = {
   found?: number;
   exported?: number;
   message?: string;
+  waiting?: string;
 };
 type Lead = { company: string; category: string; website: string; phone: string; address: string; email?: string; emails?: string; email_status?: string };
 
@@ -67,6 +68,19 @@ export default function DiscoveryPage() {
     const interval = setInterval(() => { void load(); }, 4000);
     return () => clearInterval(interval);
   }, [load]);
+
+  async function cancel() {
+    if (!window.confirm("Cancel this search? You can start a new one right away.")) return;
+    setError("");
+    try {
+      const response = await fetch("/api/discovery", { method: "DELETE" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not cancel the search");
+      setJob(result.job || null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not cancel the search");
+    }
+  }
 
   async function start(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -174,8 +188,9 @@ export default function DiscoveryPage() {
             <p><strong>Website emails:</strong> {job.collectEmails ? "Included in this search" : "Not scanned in this search"}</p>
             <p><strong>Source:</strong> {job.provider === "licensed_keyword" ? "Licensed keyword candidates (manual review)" : job.provider === "openstreetmap" ? "OpenStreetMap (broad category match; ODbL)" : job.provider === "google_maps" ? "Google Maps" : job.provider === "x_api" ? "Posts on X (official API)" : job.provider === "x_brave" ? "Posts on X (Brave search; websites need checking)" : job.providerRequested === "osm" ? "OpenStreetMap category search" : "Google Maps / pending"}</p>
             {job.status === "completed" && job.message && <p className="discovery-note">{job.message}</p>}
-            {job.status === "running" && <p className="discovery-wait">Scraper running. This can take several minutes. You can leave this page open.</p>}
-            {job.status === "failed" && <p className="error">{job.message || "Run failed"}. See the job's scraper.log inside lead_data/discovery_jobs.</p>}
+            {job.status === "running" && <p className="discovery-wait">{job.waiting || "Scraper running. This can take several minutes (up to 90 with website emails). You can leave this page open."}</p>}
+            {job.status === "running" && <button type="button" className="discovery-download" onClick={() => void cancel()}>Cancel search</button>}
+            {job.status === "failed" && <p className="error">{job.message || "Run failed"}{job.message === "Search cancelled." ? "" : " See the job's scraper.log inside lead_data/discovery_jobs if this keeps happening."}</p>}
             {job.status === "completed" && <><div className="discovery-results"><div><strong>{job.found ?? 0}</strong><span>Unique businesses found</span></div><div><strong>{job.exported ?? 0}</strong><span>Saved to export</span></div>{job.collectEmails && <div><strong>{job.emailFound ?? 0}</strong><span>Businesses with emails</span></div>}</div><a className="discovery-download" href="/api/discovery?download=1">Export results CSV</a><a className="discovery-download" style={{ marginLeft: 12 }} href="/discovery/import">Review &amp; Import Leads</a></>}
           </>}
         </section>

@@ -6,6 +6,7 @@ import { TARGETS } from "../../lib/maps-scraper";
 import { cleanText, csvCell, jobFile, loadJob, saveJob, type DiscoveryJob, type MapRow } from "../../lib/discovery-run";
 import { readStored } from "../../lib/files";
 import { openJobs, startJob, usesWorker } from "../../lib/jobs";
+import { cancelDiscovery, checkDiscovery } from "../../lib/discovery-status";
 import { setting } from "../../lib/settings";
 import { isLocalRequest, isLocalWrite, localOnly } from "../../lib/local-request";
 
@@ -14,7 +15,7 @@ const localRequest = (request: Request) => isLocalRequest(request);
 export async function GET(request: Request) {
   if (!(await localRequest(request))) return localOnly();
   try {
-    const job = await loadJob();
+    const job = await checkDiscovery(await loadJob());
     if (!job) return Response.json({ job: null, preview: [] }, { headers: { "Cache-Control": "no-store" } });
     const content = job.status === "completed" ? await readStored(jobFile(job.id, "leads.csv")) : null;
     if (content !== null) {
@@ -70,7 +71,7 @@ export async function POST(request: Request) {
     if (![industry, city, country].every(valid) || !(TARGETS as readonly number[]).includes(target)) {
       return Response.json({ error: "Check the city, country, industry, and target." }, { status: 400 });
     }
-    const previous = await loadJob();
+    const previous = await checkDiscovery(await loadJob());
     if (previous?.status === "running" && Date.now() - Date.parse(previous.startedAt) < 3 * 3600_000) {
       return Response.json({ error: "A discovery run is already in progress." }, { status: 409 });
     }
@@ -82,9 +83,24 @@ export async function POST(request: Request) {
     };
     await saveJob(job);
     const queued = await startJob("discovery", { job, searchCity, xMode });
+    // Remember the queue job, so the page can tell "waiting for the worker" from "stuck".
+    if (queued > 0) await saveJob({ ...job, queueId: queued });
     return Response.json({ job, queued: queued > 0, waiting_jobs: usesWorker() ? (await openJobs()).length : 0 }, { status: 202 });
   } catch (error) {
     console.error("Discovery start failed:", error);
     return Response.json({ error: "Unable to start discovery. Check the development server terminal." }, { status: 500 });
+  }
+}
+
+/** Cancel the running search, so it no longer blocks a new one. */
+export async function DELETE(request: Request) {
+  if (!(await isLocalWrite(request))) return localOnly();
+  try {
+    const job = await loadJob();
+    if (!job || job.status !== "running") return Response.json({ job });
+    return Response.json({ job: await cancelDiscovery(job) });
+  } catch (error) {
+    console.error("Discovery cancel failed:", error);
+    return Response.json({ error: "Could not cancel the search." }, { status: 500 });
   }
 }

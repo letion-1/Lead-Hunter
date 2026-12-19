@@ -49,6 +49,10 @@ export type VideoSettings = {
   faces: string[];
   /** Send each clip its piece of the song so the lips match the vocals. */
   lipsync: boolean;
+  /** Quick create (one picture or one video, Higgsfield style): "image" or "video"; "" for shot-by-shot videos. */
+  quick: "" | "image" | "video";
+  /** Quick pictures: the picture model; quick videos: start from the first photo; the audio was already cut to length. */
+  image_model: string; first_frame: boolean; song_cut: boolean;
 };
 export type Finish = { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean; started: string };
 export type Project = {
@@ -71,6 +75,7 @@ const blankAsset = (): Asset => ({ file: "", state: "none", error: "", cost: 0, 
 const DEFAULTS: VideoSettings = {
   aspect: "9:16", resolution: "720p", model: "", audio: true, style: "cinematic", sound: "clip", music: "", music_volume: 0.8, captions: true, upscale: false,
   song: "", song_name: "", song_seconds: 0, song_start: 0, song_length: 0, faces: [], lipsync: true,
+  quick: "", image_model: "", first_frame: false, song_cut: false,
 };
 const parse = <T>(value: unknown, fallback: T): T => { try { return (JSON.parse(String(value)) as T) ?? fallback; } catch { return fallback; } };
 const text = (value: unknown, max: number) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -148,6 +153,30 @@ export async function createProject(input: CreateInput, extra: { source?: string
 }
 
 /** A video project from an ad on the Ads page: its chosen pictures become the shots' stills. */
+export type QuickInput = { kind?: unknown; prompt?: unknown; aspect?: unknown; model?: unknown; image_model?: unknown;
+  seconds?: unknown; resolution?: unknown; audio?: unknown; first_frame?: unknown };
+/**
+ * Quick create, like Higgsfield: one picture or one video from a prompt and up to 4 photos.
+ * It is a project with one shot, so prices, the spending limit and the worker work as for
+ * every other video. Photos and audio are uploaded to it next (face and song routes).
+ */
+export async function createQuick(input: QuickInput): Promise<Project> {
+  const kind = input.kind === "video" ? "video" : "image";
+  const prompt = text(input.prompt, 3000);
+  const shot = newShot(1, prompt, "static", clampSeconds(Number(input.seconds) || 5));
+  shot.still_prompt = prompt;
+  shot.beat = prompt;
+  const project = await createProject({ title: `${kind === "video" ? "Video" : "Picture"}: ${prompt.slice(0, 60) || "untitled"}`,
+    aspect: isAspect(input.aspect) ? input.aspect : "9:16" }, { source: `quick:${kind}`, shots: [shot] });
+  const resolution = (["480p", "720p", "1080p"] as const).find(r => r === input.resolution);
+  return await change(project.id, p => {
+    Object.assign(p.settings, { quick: kind, sound: "clip", captions: false, first_frame: input.first_frame === true,
+      image_model: typeof input.image_model === "string" ? input.image_model.slice(0, 120) : "", audio: input.audio !== false });
+    if (typeof input.model === "string" && input.model) p.settings.model = input.model.slice(0, 120);
+    if (resolution) p.settings.resolution = resolution;
+  }) as Project;
+}
+
 export async function fromAd(campaignId: number, adId: string): Promise<Project> {
   const campaign = await readCampaign(campaignId);
   const ad = campaign?.plan?.ads.find(a => a.id === adId);
@@ -308,6 +337,7 @@ export async function saveSong(id: number, name: string, data: Buffer, seconds: 
   const old = project.settings.song;
   const updated = await change(id, p => {
     Object.assign(p.settings, { song: file, song_name: text(name.replace(/\.[a-z0-9]+$/i, ""), 80), song_seconds: Math.round(length * 10) / 10, sound: "song", captions: false });
+    if (p.settings.quick) Object.assign(p.settings, { song_cut: true, song_start: 0 });
     if (p.settings.song_start >= length && length > 0) p.settings.song_start = 0;
   });
   if (validVideoFile(old) && old !== file) await removeMedia(old);
@@ -395,9 +425,30 @@ export async function removeProject(id: number): Promise<Outcome> {
 
 // ------------------------------------------------------------------ prices
 const modelFor = (models: VideoModel[], id: string) => models.find(m => m.id === id);
-const shotStill = (project: Project, shot: Shot) => shot.still_prompt.trim() || stillPrompt(shot.beat, project.settings.style, project.settings.aspect);
+const shotStill = (project: Project, shot: Shot) => project.settings.quick ? withReferences(shot.still_prompt, project)
+  : shot.still_prompt.trim() || stillPrompt(shot.beat, project.settings.style, project.settings.aspect);
+
+/** The @image numbers a quick prompt uses (@image1 = the first photo). */
+export const mentionedImages = (prompt: string) => [...new Set([...prompt.matchAll(/@image(\d+)/gi)].map(m => Number(m[1])))];
+/**
+ * Quick create: "@image2" in a prompt points at the second photo. The models get the photos
+ * in order, so each mention becomes words they understand. A video started from the first
+ * photo gets that photo as its first frame, and the other photos become references 1, 2, ...
+ */
+export function withReferences(prompt: string, project: Project): string {
+  const set = project.settings;
+  const fromFrame = set.quick === "video" && set.first_frame;
+  return prompt.replace(/@image(\d+)/gi, (_, n: string) => {
+    const index = Number(n);
+    if (fromFrame && index === 1) return "the first frame";
+    const reference = fromFrame ? index - 1 : index;
+    return set.quick === "image" ? `the person or thing in attached image ${reference}` : `the person or thing in reference image ${reference}`;
+  }).trim();
+}
 const lipSync = (project: Project) => isMusicVideo(project) && project.settings.lipsync;
-const shotMotion = (project: Project, shot: Shot) => `${motionPrompt(shot.beat, shot.camera, project.settings.style)}${lipSync(project) ? ` ${LIP_SYNC}` : ""}`;
+const shotMotion = (project: Project, shot: Shot) => `${project.settings.quick ? withReferences(shot.beat, project) : motionPrompt(shot.beat, shot.camera, project.settings.style)}${lipSync(project) ? ` ${LIP_SYNC}` : ""}`;
+/** Quick videos are made straight from the prompt and photos, without a picture step. */
+const needsStill = (project: Project) => project.settings.quick !== "video";
 
 /** Which shots an action is for: the ones asked for, else every shot that still needs it. */
 function targets(project: Project, action: Action, wanted: string[]): Shot[] {
@@ -421,18 +472,23 @@ export async function quote(project: Project, action: Action, wanted: string[] =
   else if (busy(project)) blocker = "Wait until the current step is finished.";
   else if (!shots.length) blocker = action === "stills" ? "Every shot has a picture. Pick a shot to make its picture again." : "Every shot has a clip. Pick a shot to make it again.";
 
+  if (set.quick) {
+    const missing = mentionedImages(project.shots[0]?.beat || "").find(n => n < 1 || n > set.faces.length);
+    if (missing !== undefined) blocker ||= `The prompt mentions @image${missing}, but there ${set.faces.length === 1 ? "is 1 photo" : `are ${set.faces.length} photos`}.`;
+  }
   if (action === "stills") {
     for (const shot of shots) {
       if (!shot.beat.trim() && !shot.still_prompt.trim()) blocker ||= `Describe shot ${project.shots.indexOf(shot) + 1} first.`;
       lines.push({ label: `Picture for shot ${project.shots.indexOf(shot) + 1}`, usd: stillCost() });
     }
-    if (isMusicVideo(project) && !project.settings.faces.length) blocker ||= "Add at least one photo of your face first, so every picture shows you.";
+    if (isMusicVideo(project) && !project.settings.quick && !project.settings.faces.length) blocker ||= "Add at least one photo of your face first, so every picture shows you.";
     note = "Pictures are cheap: make them again until each one looks right, before animating.";
   } else if (action === "clips") {
     if (!model) blocker ||= `The video model ${set.model || videoModelId()} is not available on OpenRouter.`;
     for (const shot of shots) {
       const n = project.shots.indexOf(shot) + 1;
-      if (shot.still.state !== "ready") blocker ||= `Shot ${n} needs its picture first.`;
+      if (needsStill(project) && shot.still.state !== "ready") blocker ||= `Shot ${n} needs its picture first.`;
+      if (project.settings.quick === "video" && project.settings.first_frame && !project.settings.faces.length) blocker ||= "Add the photo the video starts from.";
       if (model && (shot.seconds < model.min || shot.seconds > model.max)) blocker ||= `Shot ${n} is ${shot.seconds} s; ${model.label} makes ${model.min} to ${model.max} s.`;
       if (model && !model.resolutions.includes(set.resolution)) blocker ||= `${model.label} does not make ${set.resolution}. Pick ${model.resolutions.join(" or ")}.`;
       const usd = model ? clipCost(model, { seconds: shot.seconds, resolution: set.resolution, aspect: set.aspect, audio: set.audio && model.audio }) : null;
@@ -444,7 +500,8 @@ export async function quote(project: Project, action: Action, wanted: string[] =
       const over = shots.find(s => project.settings.song_seconds > 0 && spans[project.shots.indexOf(s)].end > project.settings.song_seconds + 0.5);
       if (over) blocker ||= `Shot ${project.shots.indexOf(over) + 1} runs past the end of the song. Make the shots shorter or start earlier in the song.`;
     }
-    note = lipSync(project) ? "Each clip gets its own part of the song and is lip-synced to it. Clips take 1 to 5 minutes each and are made at the same time."
+    if (project.settings.quick) note = lipSync(project) ? "Lip-synced to your audio. Videos take 1 to 5 minutes." : "Videos take 1 to 5 minutes.";
+    else note = lipSync(project) ? "Each clip gets its own part of the song and is lip-synced to it. Clips take 1 to 5 minutes each and are made at the same time."
       : "Clips take 1 to 5 minutes each and are made at the same time.";
   } else {
     const missing = project.shots.findIndex(s => s.clip.state !== "ready");
@@ -470,7 +527,7 @@ export async function quote(project: Project, action: Action, wanted: string[] =
   if (total > maxSpend()) blocker ||= `This costs $${total.toFixed(2)}, more than your limit of $${maxSpend().toFixed(2)} per click (Settings > Video studio). Do fewer shots at once.`;
   const hash = createHash("sha256").update(JSON.stringify(["video-v1", project.id, action, shots.map(s => [s.id, s.seconds, action === "stills" ? shotStill(project, s) : shotMotion(project, s), s.still.file]),
     action === "finish" ? [set.captions, set.sound, set.music, set.upscale, project.shots.map(s => [s.caption, s.clip.file])] : [set.model, set.resolution, set.aspect, set.audio],
-    [set.song, set.song_start, set.faces, set.lipsync, songSpans(project)], lines, total])).digest("hex");
+    [set.song, set.song_start, set.faces, set.lipsync, songSpans(project), set.image_model, set.first_frame], lines, total])).digest("hex");
   return { action, shots: shots.map(s => s.id), lines, total_usd: total, hash, blocker, note };
 }
 
@@ -540,7 +597,7 @@ async function faceImages(project: Project): Promise<string[]> {
 async function makeShotStill(project: Project, shot: Shot, http: Fetch): Promise<void> {
   const n = project.shots.indexOf(shot) + 1;
   try {
-    const data = await makeStill(shot.still.prompt || shotStill(project, shot), project.settings.aspect, http, await faceImages(project));
+    const data = await makeStill(shot.still.prompt || shotStill(project, shot), project.settings.aspect, http, await faceImages(project), project.settings.image_model);
     const file = `video/${project.batch}/${shot.id}-still-${stamp()}.${imageKind(data) || "png"}`;
     await saveMedia(file, data);
     await record(project.id, shot.id, "still", { file, state: "ready", error: "", cost: stillCost() }, stillCost(), `Picture for shot ${n}`);
@@ -553,8 +610,17 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
   const n = project.shots.indexOf(shot) + 1;
   const set = project.settings;
   try {
-    const still = validVideoFile(shot.still.file) ? await readMedia(shot.still.file) : null;
-    if (!still) throw new Error("The shot's picture is missing. Make it again.");
+    const faces = await faceImages(project);
+    let firstFrame: string | undefined;
+    let images = faces;
+    if (needsStill(project)) {
+      const still = validVideoFile(shot.still.file) ? await readMedia(shot.still.file) : null;
+      if (!still) throw new Error("The shot's picture is missing. Make it again.");
+      firstFrame = dataUrl(still, mediaType(shot.still.file));
+    } else if (set.first_frame) {
+      if (!faces.length) throw new Error("The photo the video starts from is missing. Add it again.");
+      [firstFrame, ...images] = faces;
+    }
     const { models } = await videoModels(http);
     const model = modelFor(models, set.model || videoModelId());
     let song: string | undefined;
@@ -562,11 +628,14 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
     if (lipSync(project)) {
       if (!validVideoFile(set.song) || !(await mediaToDisk(set.song))) throw new Error("The song is missing. Add it again.");
       songAt = songSpans(project)[project.shots.indexOf(shot)].start;
-      song = dataUrl(await cutSong(diskPath(set.song), songAt, shot.seconds), "audio/mpeg");
+      if (set.song_cut) {
+        const audio = await readMedia(set.song);
+        if (!audio) throw new Error("The audio is missing. Add it again.");
+        song = dataUrl(audio, mediaType(set.song));
+      } else song = dataUrl(await cutSong(diskPath(set.song), songAt, shot.seconds), "audio/mpeg");
     }
     const job = await submitVideo({ model: set.model || videoModelId(), prompt: shot.clip.prompt || shotMotion(project, shot), seconds: shot.seconds,
-      resolution: set.resolution, aspect: set.aspect, audio: set.audio && (model?.audio ?? true), firstFrame: dataUrl(still, mediaType(shot.still.file)),
-      images: await faceImages(project), song }, http);
+      resolution: set.resolution, aspect: set.aspect, audio: set.audio && (model?.audio ?? true), firstFrame, images, song }, http);
     const { data, cost } = await waitForVideo(job, http, { every });
     const file = `video/${project.batch}/${shot.id}-clip-${stamp()}.mp4`;
     await saveMedia(file, data);

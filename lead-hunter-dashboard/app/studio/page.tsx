@@ -5,6 +5,7 @@
 // first and only runs after you confirm it.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
+import QuickCreate, { type QuickData, type QuickProject } from "./quick-create";
 
 type AssetState = "none" | "making" | "ready" | "failed";
 type Asset = { file: string; state: AssetState; error: string; cost: number; prompt: string };
@@ -21,7 +22,7 @@ type Preset = { id: string; label: string; hint: string };
 type Recipe = Preset & { aspect: string; shots: unknown[] };
 type Model = { id: string; label: string; resolutions: string[]; min: number; max: number; audio: boolean };
 type Payload = {
-  projects: Project[]; models: Model[];
+  projects: Project[]; models: Model[]; image_models: { id: string; label: string }[];
   presets: { camera: Preset[]; styles: Preset[]; recipes: Recipe[]; aspects: { id: string; label: string }[] };
   setup: { enabled: boolean; ai: boolean; live_prices: boolean; video_model: string; still_model: string; still_cost: number; max_spend: number; admin: boolean; worker_jobs: number };
 };
@@ -306,6 +307,7 @@ export default function StudioPage() {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- first load from the server
   useEffect(() => { void load().catch(e => setError(String(e))); }, [load]);
   const working = data?.projects.some(p => p.busy);
+  const isQuick = (p: Project) => p.source.startsWith("quick:");
   useEffect(() => {
     if (!working) return;
     const timer = window.setTimeout(() => void load(), 6000);
@@ -330,7 +332,7 @@ export default function StudioPage() {
       <header className="topbar compact-topbar"><div>
         <p className="eyebrow">Create</p>
         <h1>Video studio</h1>
-        <p className="subtitle">Cinematic ads and social videos, shot by shot: a still picture first, then Seedance brings it to life. Join the shots, add captions and music, upscale.</p>
+        <p className="subtitle">Make a picture or a video from a prompt and your photos. For longer videos, build them shot by shot further down.</p>
       </div><span className="mode-label">Nothing is made until you confirm the price</span></header>
       {error && <div role="alert" className="error">{error}</div>}
       {note && <div role="status" className="proposal-success">{note}</div>}
@@ -341,6 +343,10 @@ export default function StudioPage() {
           <p className="muted">To switch it on again: <a href="/settings">Settings</a> › Video studio › clear “Video studio on” or set it to 1.</p></div>
       </section>}
 
+      {data && setup && <QuickCreate data={data as unknown as QuickData} projects={data.projects.filter(isQuick) as unknown as QuickProject[]} onChange={load}/>}
+
+      <details className="studio-advanced">
+      <summary>Shot-by-shot videos (storyboard, music videos, joining clips)</summary>
       {setup && <section className="opp-run">
         <div><h2>How it works</h2></div>
         <ol className="approval-history">
@@ -367,7 +373,8 @@ export default function StudioPage() {
           <small className="muted">Creating is free. Prices appear before anything is made.</small></div>
       </section>}
 
-      {(data?.projects || []).map(p => <ProjectCard key={`${p.id}:${JSON.stringify(editable(p))}`} project={p} data={data!} onChange={load} setError={setError}/>)}
+      {(data?.projects || []).filter(p => !isQuick(p)).map(p => <ProjectCard key={`${p.id}:${JSON.stringify(editable(p))}`} project={p} data={data!} onChange={load} setError={setError}/>)}
+      </details>
     </main>
   </div>;
 }

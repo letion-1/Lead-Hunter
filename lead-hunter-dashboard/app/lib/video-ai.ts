@@ -100,6 +100,21 @@ export async function videoModels(http: Fetch = fetch): Promise<{ models: VideoM
 }
 
 /** Pixel size of a clip, the way the video models count it. */
+/** Picture models on OpenRouter (output: image), for the quick create panel. Falls back to the default model. */
+export async function imageModels(http: Fetch = fetch): Promise<{ id: string; label: string }[]> {
+  const fallback = [{ id: stillModelId(), label: "Nano Banana (Gemini 2.5 Flash Image)" }];
+  try {
+    const response = await http(`${API}/models?output_modalities=image`, { headers: auth(), signal: AbortSignal.timeout(15000) });
+    const json = await response.json() as { data?: { id?: string; name?: string; architecture?: { output_modalities?: string[] } }[] };
+    const models = (json.data || []).filter(m => m.id && (m.architecture?.output_modalities || ["image"]).includes("image"))
+      .map(m => ({ id: String(m.id), label: String(m.name || m.id).replace(/^[^:]+:\s*/, "") }));
+    if (!response.ok || !models.length) return fallback;
+    return [...models.filter(m => m.id === stillModelId()), ...models.filter(m => m.id !== stillModelId())].slice(0, 40);
+  } catch {
+    return fallback;
+  }
+}
+
 export function dimensions(resolution: Resolution, aspect: Aspect): { width: number; height: number } {
   const short = resolution === "1080p" ? 1080 : resolution === "480p" ? 480 : 720;
   const [a, b] = aspect.split(":").map(Number);
@@ -149,8 +164,8 @@ const fromDataUrl = (value: string) => {
  * person's face for a music video), the picture is made through chat completions, where
  * Nano Banana sees the photos and keeps that person's face.
  */
-export async function makeStill(prompt: string, aspect: Aspect, http: Fetch = fetch, references: string[] = []): Promise<Buffer> {
-  if (references.length) return makeStillWithReferences(prompt, aspect, references, http);
+export async function makeStill(prompt: string, aspect: Aspect, http: Fetch = fetch, references: string[] = [], model = ""): Promise<Buffer> {
+  if (references.length || model) return makeStillWithReferences(prompt, aspect, references, http, model || stillModelId());
   const response = await http(`${API}/images`, {
     method: "POST", signal: AbortSignal.timeout(180000), headers: { ...auth(), "Content-Type": "application/json" },
     body: JSON.stringify({ model: stillModelId(), prompt: prompt.slice(0, 3000), aspect_ratio: aspect, n: 1 }),
@@ -171,15 +186,15 @@ export async function makeStill(prompt: string, aspect: Aspect, http: Fetch = fe
   return data;
 }
 
-async function makeStillWithReferences(prompt: string, aspect: Aspect, references: string[], http: Fetch): Promise<Buffer> {
+async function makeStillWithReferences(prompt: string, aspect: Aspect, references: string[], http: Fetch, model = stillModelId()): Promise<Buffer> {
   const content = [
-    { type: "text", text: `${prompt.slice(0, 3000)} The person in this picture is the person in the reference photos: keep their exact face, ` +
-      "skin tone, hairline and features. Do not copy the photos' background, clothes or pose." },
+    { type: "text", text: references.length ? `${prompt.slice(0, 3000)} Use the reference photos: any person in them keeps their exact face, ` +
+      "skin tone, hairline and features." : prompt.slice(0, 3000) },
     ...references.slice(0, 4).map(url => ({ type: "image_url", image_url: { url } })),
   ];
   const response = await http(`${API}/chat/completions`, {
     method: "POST", signal: AbortSignal.timeout(180000), headers: { ...auth(), "Content-Type": "application/json" },
-    body: JSON.stringify({ model: stillModelId(), modalities: ["image", "text"], image_config: { aspect_ratio: aspect }, messages: [{ role: "user", content }] }),
+    body: JSON.stringify({ model, modalities: ["image", "text"], image_config: { aspect_ratio: aspect }, messages: [{ role: "user", content }] }),
   });
   const json = await response.json().catch(() => ({})) as {
     choices?: { message?: { images?: { image_url?: { url?: string } }[] } }[]; error?: { message?: string };

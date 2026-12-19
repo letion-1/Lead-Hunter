@@ -951,7 +951,11 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .quick-thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
 .quick-thumb{position:relative;width:84px;height:84px}
 .quick-thumb img{width:100%;height:100%;object-fit:cover;border-radius:10px}
-.quick-thumb button{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:none;background:#000a;color:#fff;cursor:pointer;line-height:1}
+.quick-thumb-pick{all:unset;display:block;width:100%;height:100%;position:relative;cursor:pointer;border-radius:10px}
+.quick-thumb-pick:focus-visible{outline:2px solid var(--gold,#b08a4a);outline-offset:2px}
+.quick-tag{position:absolute;left:4px;bottom:4px;padding:2px 6px;border-radius:6px;background:#000b;color:#fff;font-size:11px;font-weight:600}
+.quick-thumb-remove{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:none;background:#000a;color:#fff;cursor:pointer;line-height:1}
+.error-text{color:var(--danger,#b3261e);font-weight:400}
 .quick-add{display:flex;align-items:center;justify-content:center;width:84px;height:84px;border-radius:10px;border:1px dashed var(--hairline);cursor:pointer;color:var(--text-2);font-size:13px}
 .quick-results{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:8px}
 .quick-result{margin:0;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:var(--r-sm);border:1px solid var(--hairline);background:var(--glass-sunken)}

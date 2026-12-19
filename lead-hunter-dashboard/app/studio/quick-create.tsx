@@ -3,7 +3,7 @@
 // (and, for a video, audio to lip-sync to), choose the model, length and format, see the
 // price, generate. Each result is a one-shot project on the server, so the spending limit,
 // prices and the worker are the same as for shot-by-shot videos.
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 type Asset = { file: string; state: "none" | "making" | "ready" | "failed"; error: string; cost: number };
 export type QuickProject = {
@@ -99,6 +99,20 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const promptBox = useRef<HTMLTextAreaElement>(null);
+
+  /** Put "@imageN" into the prompt where the cursor is. */
+  function mention(n: number) {
+    const tag = `@image${n}`;
+    const box = promptBox.current;
+    const at = box?.selectionStart ?? prompt.length;
+    const before = prompt.slice(0, at);
+    const after = prompt.slice(box?.selectionEnd ?? at);
+    const text = `${before}${before && !/\s$/.test(before) ? " " : ""}${tag}${after && !/^\s/.test(after) ? " " : ""}${after}`;
+    setPrompt(text);
+    requestAnimationFrame(() => { box?.focus(); const end = text.length - after.length; box?.setSelectionRange(end, end); });
+  }
+  const missing = [...new Set([...prompt.matchAll(/@image(\d+)/gi)].map(m => Number(m[1])))].filter(n => n < 1 || n > photos.length);
 
   const lengths = chosen ? Array.from({ length: chosen.max - chosen.min + 1 }, (_, n) => chosen.min + n) : [5];
   const length = lengths.includes(seconds) ? seconds : lengths[0];
@@ -115,6 +129,7 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
   /** Step 1: make the item, upload the photos and audio, and get the exact price. */
   async function price() {
     if (!prompt.trim()) { setError("Write a prompt first."); return; }
+    if (missing.length) { setError(`The prompt mentions @image${missing[0]}, but there ${photos.length === 1 ? "is 1 photo" : `are ${photos.length} photos`}.`); return; }
     setBusy(true); setError(""); setNote("Getting the price…");
     let id = 0;
     try {
@@ -160,9 +175,10 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
     </div>
 
     <label className="quick-prompt">Prompt
-      <textarea rows={4} maxLength={3000} value={prompt} disabled={Boolean(pending)} onChange={e => setPrompt(e.target.value)}
-        placeholder={kind === "video" ? "e.g. The man in the photo raps to the crowd at a packed house party, phone flashlights, haze, handheld camera"
-          : "e.g. The man in the photo in a cream suit on a Nairobi rooftop at sunset, editorial photo"}/>
+      <textarea ref={promptBox} rows={4} maxLength={3000} value={prompt} disabled={Boolean(pending)} onChange={e => setPrompt(e.target.value)}
+        placeholder={kind === "video" ? "e.g. @image1 raps to the crowd at a packed house party wearing the chain from @image2, phone flashlights, haze, handheld camera"
+          : "e.g. @image1 in a cream suit on a Nairobi rooftop at sunset, editorial photo"}/>
+      {missing.length > 0 && <small className="error-text">@image{missing[0]} has no photo yet: add {missing[0] - photos.length} more photo{missing[0] - photos.length === 1 ? "" : "s"} or change the number.</small>}
     </label>
 
     <div className="quick-suggest">
@@ -174,12 +190,15 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
     </div>
 
     <div className="quick-photos">
-      <strong>Photos</strong> <small className="muted">up to 4, e.g. your face from the front and slightly turned</small>
+      <strong>Photos</strong> <small className="muted">up to 4. Click a photo to put its @image tag in the prompt, e.g. &quot;@image1 wearing the jacket from @image2&quot;</small>
       <div className="quick-thumbs">
         {photos.map((p, n) => <span key={`${p.name}${n}`} className="quick-thumb">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={URL.createObjectURL(p)} alt={`Photo ${n + 1}`}/>
-          <button type="button" aria-label="Remove photo" disabled={Boolean(pending)} onClick={() => setPhotos(photos.filter((_, i) => i !== n))}>×</button>
+          <button type="button" className="quick-thumb-pick" title={`Insert @image${n + 1}`} disabled={Boolean(pending)} onClick={() => mention(n + 1)}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={URL.createObjectURL(p)} alt={`Photo ${n + 1}`}/>
+            <span className="quick-tag">@image{n + 1}{kind === "video" && firstFrame && n === 0 ? " · start" : ""}</span>
+          </button>
+          <button type="button" className="quick-thumb-remove" aria-label="Remove photo" disabled={Boolean(pending)} onClick={() => setPhotos(photos.filter((_, i) => i !== n))}>×</button>
         </span>)}
         {photos.length < 4 && <label className="quick-add">+ Add<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={Boolean(pending)}
           onChange={e => { setPhotos([...photos, ...Array.from(e.target.files || [])].slice(0, 4)); e.target.value = ""; }}/></label>}

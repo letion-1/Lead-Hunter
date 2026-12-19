@@ -431,6 +431,31 @@ describe("Video studio", () => {
     assert.equal((await store.readProject(plain.id))!.shots[0].clip.state, "ready");
   });
 
+  test("quick create: @image tags point at the photos in order", async () => {
+    const fake = fakeOpenRouter();
+    let vid = await store.createQuick({ kind: "video", prompt: "@image1 raps wearing the chain from @image3", seconds: 5, first_frame: true });
+    await store.saveFace(vid.id, PNG);
+    await store.saveFace(vid.id, PNG);
+    vid = (await store.readProject(vid.id))!;
+    assert.match(String((await store.quote(vid, "clips", [], fake.fn)).blocker), /mentions @image3, but there are 2 photos/);
+    await store.saveFace(vid.id, PNG);
+    vid = (await store.readProject(vid.id))!;
+    assert.equal((await store.quote(vid, "clips", [], fake.fn)).blocker, null);
+    // Photo 1 is the first frame, so photo 3 is the second reference.
+    assert.equal(store.withReferences(vid.shots[0].beat, vid), "the first frame raps wearing the chain from the person or thing in reference image 2");
+    await store.runVideoJob({ id: vid.id, action: "clips", shots: vid.shots.map(s => s.id) }, { http: fake.fn, every: 1 });
+    const submit = fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).at(-1)!;
+    assert.match(String(submit.body.prompt), /reference image 2/);
+    assert.equal((submit.body.input_references as unknown[]).length, 2);
+
+    const pic = await store.createQuick({ kind: "image", prompt: "@IMAGE2 next to @image1" });
+    await store.saveFace(pic.id, PNG);
+    await store.saveFace(pic.id, PNG);
+    assert.equal(store.withReferences(pic.shots[0].beat, (await store.readProject(pic.id))!),
+      "the person or thing in attached image 2 next to the person or thing in attached image 1");
+    assert.deepEqual(store.mentionedImages("@image1 and @image1 and @image4"), [1, 4]);
+  });
+
   test("a video from an ad starts with the ad's chosen pictures", async () => {
     db.openSqlite().exec("DELETE FROM ad_campaigns;");
     const plan = { name: "x", ads: [{ id: "a1", angle: "Speed", primary_text: "Neue Objekte brauchen Videos.", headline: "Videos für Makler", description: "KI-Videos", cta: "CONTACT_US",

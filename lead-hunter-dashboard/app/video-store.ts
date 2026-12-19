@@ -425,9 +425,28 @@ export async function removeProject(id: number): Promise<Outcome> {
 
 // ------------------------------------------------------------------ prices
 const modelFor = (models: VideoModel[], id: string) => models.find(m => m.id === id);
-const shotStill = (project: Project, shot: Shot) => shot.still_prompt.trim() || stillPrompt(shot.beat, project.settings.style, project.settings.aspect);
+const shotStill = (project: Project, shot: Shot) => project.settings.quick ? withReferences(shot.still_prompt, project)
+  : shot.still_prompt.trim() || stillPrompt(shot.beat, project.settings.style, project.settings.aspect);
+
+/** The @image numbers a quick prompt uses (@image1 = the first photo). */
+export const mentionedImages = (prompt: string) => [...new Set([...prompt.matchAll(/@image(\d+)/gi)].map(m => Number(m[1])))];
+/**
+ * Quick create: "@image2" in a prompt points at the second photo. The models get the photos
+ * in order, so each mention becomes words they understand. A video started from the first
+ * photo gets that photo as its first frame, and the other photos become references 1, 2, ...
+ */
+export function withReferences(prompt: string, project: Project): string {
+  const set = project.settings;
+  const fromFrame = set.quick === "video" && set.first_frame;
+  return prompt.replace(/@image(\d+)/gi, (_, n: string) => {
+    const index = Number(n);
+    if (fromFrame && index === 1) return "the first frame";
+    const reference = fromFrame ? index - 1 : index;
+    return set.quick === "image" ? `the person or thing in attached image ${reference}` : `the person or thing in reference image ${reference}`;
+  }).trim();
+}
 const lipSync = (project: Project) => isMusicVideo(project) && project.settings.lipsync;
-const shotMotion = (project: Project, shot: Shot) => `${project.settings.quick ? shot.beat : motionPrompt(shot.beat, shot.camera, project.settings.style)}${lipSync(project) ? ` ${LIP_SYNC}` : ""}`;
+const shotMotion = (project: Project, shot: Shot) => `${project.settings.quick ? withReferences(shot.beat, project) : motionPrompt(shot.beat, shot.camera, project.settings.style)}${lipSync(project) ? ` ${LIP_SYNC}` : ""}`;
 /** Quick videos are made straight from the prompt and photos, without a picture step. */
 const needsStill = (project: Project) => project.settings.quick !== "video";
 
@@ -453,6 +472,10 @@ export async function quote(project: Project, action: Action, wanted: string[] =
   else if (busy(project)) blocker = "Wait until the current step is finished.";
   else if (!shots.length) blocker = action === "stills" ? "Every shot has a picture. Pick a shot to make its picture again." : "Every shot has a clip. Pick a shot to make it again.";
 
+  if (set.quick) {
+    const missing = mentionedImages(project.shots[0]?.beat || "").find(n => n < 1 || n > set.faces.length);
+    if (missing !== undefined) blocker ||= `The prompt mentions @image${missing}, but there ${set.faces.length === 1 ? "is 1 photo" : `are ${set.faces.length} photos`}.`;
+  }
   if (action === "stills") {
     for (const shot of shots) {
       if (!shot.beat.trim() && !shot.still_prompt.trim()) blocker ||= `Describe shot ${project.shots.indexOf(shot) + 1} first.`;

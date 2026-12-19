@@ -17,14 +17,20 @@ type Fetch = typeof fetch;
 export type ProfileService = { id: ServiceId; offered: boolean; pitch_de: string; pitch_en: string; page_url: string };
 export type BusinessProfile = {
   website: string; name: string; summary: string; ideal_clients: string; tone: string; proof_points: string;
-  focus_service: ServiceId | ""; services: ProfileService[]; analyzed_at: string; updated_at: string;
+  focus_service: ServiceId | "";
+  /** "Only pitch": every first email and follow-up pitches this service and links only its page. "" = any service that fits. */
+  only_service: ServiceId | "";
+  services: ProfileService[]; analyzed_at: string; updated_at: string;
 };
+
+/** The current goal is one AI video client, so new and existing workspaces pitch only AI films until this is changed. */
+export const DEFAULT_ONLY_SERVICE: ServiceId = "ai_video_marketing";
 
 const LIMITS = { name: 120, summary: 1200, ideal_clients: 800, tone: 300, proof_points: 1000, pitch: 400, website: 300 };
 const text = (value: unknown, max: number) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 export function emptyProfile(): BusinessProfile {
-  return { website: "", name: "", summary: "", ideal_clients: "", tone: "", proof_points: "", focus_service: "",
+  return { website: "", name: "", summary: "", ideal_clients: "", tone: "", proof_points: "", focus_service: "", only_service: DEFAULT_ONLY_SERVICE,
     services: SERVICE_IDS.map(id => ({ id, offered: true, pitch_de: "", pitch_en: "", page_url: "" })), analyzed_at: "", updated_at: "" };
 }
 
@@ -40,11 +46,13 @@ export function cleanProfile(input: unknown, base: BusinessProfile = emptyProfil
       page_url: next.page_url === undefined ? prior.page_url : pageUrl(next.page_url) } : prior;
   });
   const focus = String(raw.focus_service ?? base.focus_service);
+  const only = String(raw.only_service ?? base.only_service);
   return {
     website: text(raw.website ?? base.website, LIMITS.website), name: text(raw.name ?? base.name, LIMITS.name),
     summary: text(raw.summary ?? base.summary, LIMITS.summary), ideal_clients: text(raw.ideal_clients ?? base.ideal_clients, LIMITS.ideal_clients),
     tone: text(raw.tone ?? base.tone, LIMITS.tone), proof_points: text(raw.proof_points ?? base.proof_points, LIMITS.proof_points),
     focus_service: (SERVICE_IDS as readonly string[]).includes(focus) ? focus as ServiceId : "",
+    only_service: (SERVICE_IDS as readonly string[]).includes(only) ? only as ServiceId : "",
     services, analyzed_at: String(raw.analyzed_at ?? base.analyzed_at).slice(0, 40), updated_at: String(base.updated_at).slice(0, 40),
   };
 }
@@ -80,6 +88,11 @@ export async function focusService(): Promise<ServiceId | null> {
   return profile.focus_service || null;
 }
 
+/** The one service every draft must pitch ("Only pitch" in My business), or null for any service that fits. */
+export async function onlyService(): Promise<ServiceId | null> {
+  return (await readProfile()).only_service || null;
+}
+
 /** The business's own wording for a service's offer line, if it gave one. */
 export async function ownPitch(service: string, language: "de" | "en"): Promise<string> {
   const entry = (await readProfile()).services.find(s => s.id === service);
@@ -92,6 +105,8 @@ export async function ownPitch(service: string, language: "de" | "en"): Promise<
  */
 export async function emailLink(): Promise<string> {
   const profile = await readProfile();
+  // "Only pitch" wins: emails link that service's page and nothing else.
+  if (profile.only_service) return profile.services.find(s => s.id === profile.only_service)?.page_url || "";
   const focus = profile.services.find(s => s.id === profile.focus_service);
   return focus?.offered ? focus.page_url : "";
 }

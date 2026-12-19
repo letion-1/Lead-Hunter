@@ -31,7 +31,7 @@ type QueueState = { waiting: QueueRowView[]; recent: QueueRowView[]; mode: "live
 const bulkHeaders = { "Content-Type": "application/json", "x-intrigue-local": "1" };
 const clock = (value: string) => new Date(value).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 type ResearchState = { running: boolean; queued: boolean; done: number; total: number };
-type Payload = { records: RecordView[]; aiConfigured: boolean; research?: ResearchState };
+type Payload = { records: RecordView[]; aiConfigured: boolean; research?: ResearchState; onlyService?: string };
 
 /** Ticked on Prospects and pressed "Ready for draft" (stored as a shortlist decision), not emailed yet. */
 const isPicked = (row: RecordView) => row.human_decision === "SHORTLIST" && row.stage === "not_contacted";
@@ -75,7 +75,7 @@ export default function ProposalPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [service, setService] = useState<OfferId>("ai_receptionist");
+  const [service, setService] = useState<OfferId>("ai_video_marketing");
   const [language, setLanguage] = useState<Language | "auto">("auto");
   const [useAi, setUseAi] = useState(false);
   const [title, setTitle] = useState("");
@@ -117,7 +117,7 @@ export default function ProposalPage() {
   useEffect(() => {
     if (!selected) return;
     const draft = selected.draft;
-    setService(draft?.service_id || selected.services[0] || "ai_receptionist");
+    setService(draft?.service_id || selected.services[0] || "ai_video_marketing");
     setLanguage(draft?.language || "auto");
     setTitle(draft?.title || "");
     setBody(draft?.body || "");
@@ -482,7 +482,7 @@ export default function ProposalPage() {
                 <select value={service} onChange={e => setService(e.target.value as OfferId)} disabled={busy || selected.draft?.status === "APPROVED"}>
                   {legacyLabels[service] && <option value={service}>{legacyLabels[service]}</option>}
                   {options.map(opt => <option key={opt.id} value={opt.id} disabled={!selected.services.includes(opt.id)}>
-                    {opt.label}{selected.services[0] === opt.id ? " (best match)" : selected.services.includes(opt.id) ? "" : selected.services.length ? " (nothing on their site points to this)" : " (research the prospect first)"}
+                    {opt.label}{payload?.onlyService && payload.onlyService !== opt.id ? " (off: Only pitch in Settings > My business)" : selected.services[0] === opt.id ? " (best match)" : selected.services.includes(opt.id) ? "" : selected.services.length ? " (nothing on their site points to this)" : " (research the prospect first)"}
                   </option>)}
                 </select>
               </label>

@@ -4,10 +4,10 @@ import {
   type Lead, type ProposalRow,
 } from "./lib/db";
 import {
-  composeOutreach, currentEvidenceKeys, defaultLanguage, draftingEvidence, isServiceId, type Draft,
+  composeOutreach, currentEvidenceKeys, defaultLanguage, draftingEvidence, isServiceId, lockedEvidence, type Draft,
   type Evidence, type ServiceId,
 } from "./lib/outreach";
-import { emailLink, focusService, ownPitch, servicePage, signatureWebsite } from "./lib/business-profile";
+import { emailLink, focusService, onlyService, ownPitch, servicePage, signatureWebsite } from "./lib/business-profile";
 import { setting } from "./lib/settings";
 
 export type { Lead } from "./lib/db";
@@ -74,10 +74,17 @@ export function evidenceHash(research: Research): string {
   ])).digest("hex");
 }
 
-/** Evidence a new outreach draft can open with, best opportunity first. */
+/**
+ * Evidence a new outreach draft can open with, best opportunity first. With "Only pitch" set
+ * (My business), only that service is ever offered, whatever else fits the prospect.
+ */
 export async function outreachEvidence(leadNumber: string, service?: ServiceId): Promise<Evidence[]> {
   const lead = await getProspect(leadNumber);
-  return lead ? draftingEvidence(lead, (await readResearch(leadNumber)), (await opportunitiesFor(leadNumber)), service) : [];
+  if (!lead) return [];
+  const only = await onlyService();
+  if (only && service && service !== only) return [];
+  const research = await readResearch(leadNumber), opps = await opportunitiesFor(leadNumber);
+  return only ? lockedEvidence(lead, research, opps, only) : draftingEvidence(lead, research, opps, service);
 }
 
 /** True while the evidence the draft was written from is still found in the latest research. */
@@ -133,6 +140,10 @@ export async function prepareDraft(leadNumber: string, service?: ServiceId, lang
   const lead = await getProspect(leadNumber);
   if (!lead) return { code: 404, error: "Lead not found" };
   if (lead.human_decision === "REJECTED") return { code: 409, error: "This prospect was rejected in review." };
+  const only = await onlyService();
+  if (only && service && service !== only) {
+    return { code: 409, error: `Emails are set to pitch only ${offers[only].en}. To write about another service, change "Only pitch" in Settings > My business.` };
+  }
   const found = await outreachEvidence(leadNumber, service);
   const focus = service ? null : await focusService();
   const evidence = (focus && found.find(item => item.service === focus)) || found[0];

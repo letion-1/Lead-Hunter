@@ -376,6 +376,61 @@ describe("Video studio", () => {
     assert.match(String((await store.quote((await store.readProject(project.id))!, "finish", [], fake.fn)).blocker), /another part of the song/);
   });
 
+  test("quick create: a picture from a chosen model, and a video straight from photos and cut audio", async () => {
+    const fake = fakeOpenRouter();
+    // Picture: the chosen model, through chat completions, with the photo.
+    let pic = await store.createQuick({ kind: "image", prompt: "A man in a cream suit on a rooftop", aspect: "4:3", image_model: "openai/gpt-image-1" });
+    assert.equal(pic.settings.quick, "image");
+    assert.equal(pic.shots.length, 1);
+    await store.saveFace(pic.id, PNG);
+    pic = (await store.readProject(pic.id))!;
+    const picQuote = await store.quote(pic, "stills", [], fake.fn);
+    assert.equal(picQuote.blocker, null);
+    await store.runVideoJob({ id: pic.id, action: "stills", shots: picQuote.shots }, { http: fake.fn });
+    pic = (await store.readProject(pic.id))!;
+    assert.equal(pic.shots[0].still.state, "ready", pic.shots[0].still.error);
+    const still = fake.calls.find(c => c.url.endsWith("/chat/completions") && c.body.modalities)!;
+    assert.equal(still.body.model, "openai/gpt-image-1");
+    assert.deepEqual(still.body.image_config, { aspect_ratio: "4:3" });
+    assert.match(JSON.stringify(still.body.messages), /cream suit/);
+
+    // Video: no picture step; the first photo is the first frame, the second a reference, the audio is sent as cut.
+    let vid = await store.createQuick({ kind: "video", prompt: "He raps to the crowd", aspect: "9:16", seconds: 6, resolution: "480p", first_frame: true });
+    assert.equal(vid.settings.resolution, "480p");
+    assert.match(String((await store.quote(vid, "clips", [], fake.fn)).blocker), /photo the video starts from/);
+    await store.saveFace(vid.id, PNG);
+    await store.saveFace(vid.id, PNG);
+    const header = Buffer.alloc(44);
+    header.write("RIFF", 0); header.write("WAVE", 8); header.write("fmt ", 12); header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22); header.writeUInt32LE(8000, 24); header.writeUInt32LE(16000, 28);
+    header.write("data", 36); header.writeUInt32LE(16000 * 6, 40);
+    await store.saveSong(vid.id, "Push Song.wav", Buffer.concat([header, Buffer.alloc(16000 * 6)]), 0);
+    vid = (await store.readProject(vid.id))!;
+    assert.equal(vid.settings.song_cut, true);
+    assert.equal(vid.settings.song_seconds, 6);
+    const vidQuote = await store.quote(vid, "clips", [], fake.fn);
+    assert.equal(vidQuote.blocker, null);
+    assert.match(vidQuote.note, /Lip-synced/);
+    await store.runVideoJob({ id: vid.id, action: "clips", shots: vidQuote.shots }, { http: fake.fn, every: 1 });
+    vid = (await store.readProject(vid.id))!;
+    assert.equal(vid.shots[0].clip.state, "ready", vid.shots[0].clip.error);
+    const submit = fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).at(-1)!;
+    assert.equal(submit.body.duration, 6);
+    assert.match(String(submit.body.prompt), /^He raps to the crowd/);
+    assert.ok(submit.body.frame_images);
+    const refs = submit.body.input_references as { type: string; audio_url?: { url: string } }[];
+    assert.equal(refs.filter(r => r.type === "image_url").length, 1);
+    assert.match(refs.find(r => r.type === "audio_url")!.audio_url!.url, /^data:audio\/wav;base64,UklGR/);
+
+    // Without photos or audio: a plain text-to-video, no frame.
+    const plain = await store.createQuick({ kind: "video", prompt: "Waves at night", seconds: 5 });
+    await store.runVideoJob({ id: plain.id, action: "clips", shots: plain.shots.map(s => s.id) }, { http: fake.fn, every: 1 });
+    const last = fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).at(-1)!;
+    assert.equal(last.body.frame_images, undefined);
+    assert.equal(last.body.input_references, undefined);
+    assert.equal((await store.readProject(plain.id))!.shots[0].clip.state, "ready");
+  });
+
   test("a video from an ad starts with the ad's chosen pictures", async () => {
     db.openSqlite().exec("DELETE FROM ad_campaigns;");
     const plan = { name: "x", ads: [{ id: "a1", angle: "Speed", primary_text: "Neue Objekte brauchen Videos.", headline: "Videos für Makler", description: "KI-Videos", cta: "CONTACT_US",

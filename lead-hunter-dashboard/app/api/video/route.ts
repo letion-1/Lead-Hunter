@@ -2,13 +2,13 @@
 // Steps that cost money need the exact price the person saw (quote hash), a confirmation
 // and an owner or admin; see video-store.ts.
 import {
-  busy, createProject, events, fromAd, listProjects, quote, readProject, removeProject, saveProject, startRun, storyboard, studioEnabled,
+  busy, createProject, createQuick, events, fromAd, listProjects, quote, readProject, removeProject, saveProject, startRun, storyboard, studioEnabled,
   type Action, type Project,
 } from "../../video-store";
 import { adminOnly, isAdmin, isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { openJobs } from "../../lib/jobs";
 import { setting } from "../../lib/settings";
-import { maxSpend, stillCost, stillModelId, videoModelId, videoModels } from "../../lib/video-ai";
+import { FALLBACK_MODELS, imageModels, maxSpend, stillCost, stillModelId, videoModelId, videoModels } from "../../lib/video-ai";
 import { ASPECTS, CAMERA, RECIPES, STYLES } from "../../lib/video-presets";
 
 export const maxDuration = 300;
@@ -21,10 +21,13 @@ async function view(project: Project) {
 
 export async function GET(request: Request) {
   if (!(await isLocalRequest(request))) return localOnly();
-  const { models, live } = setting("OPENROUTER_API_KEY") ? await videoModels() : { models: [], live: false };
+  const key = Boolean(setting("OPENROUTER_API_KEY"));
+  const [{ models, live }, images] = await Promise.all([key ? videoModels() : { models: FALLBACK_MODELS, live: false },
+    key ? imageModels() : [{ id: stillModelId(), label: stillModelId() }]]);
   return Response.json({
     projects: await Promise.all((await listProjects()).map(view)),
     presets: { camera: CAMERA, styles: STYLES, recipes: RECIPES, aspects: ASPECTS },
+    image_models: images,
     models: models.map(m => ({ id: m.id, label: m.label, resolutions: m.resolutions, min: m.min, max: m.max, audio: m.audio })),
     setup: { enabled: studioEnabled(), ai: Boolean(setting("OPENROUTER_API_KEY")), live_prices: live, video_model: videoModelId(), still_model: stillModelId(),
       still_cost: stillCost(), max_spend: maxSpend(), admin: isAdmin(), worker_jobs: (await openJobs("video_studio")).length },
@@ -41,6 +44,7 @@ export async function POST(request: Request) {
         aspect: String(body.aspect || ""), style: String(body.style || "") });
       return Response.json({ project: await view(project) });
     }
+    if (body.action === "quick") return Response.json({ project: await view(await createQuick(body)) });
     if (body.action === "from_ad") {
       const project = await fromAd(Number(body.campaign), String(body.ad || ""));
       return Response.json({ project: await view(project), note: "Made a video from the ad. Its pictures are the first frames; check the shots, then animate." });

@@ -49,7 +49,7 @@ export async function POST(request: Request) {
     if (!Number.isInteger(id) || id < 1) return Response.json({ error: "Invalid video" }, { status: 400 });
     const project = await readProject(id);
     if (!project) return Response.json({ error: "Video not found." }, { status: 404 });
-    const shots = Array.isArray(body.shots) ? body.shots.map(String).slice(0, 20) : [];
+    const shots = Array.isArray(body.shots) ? body.shots.map(String).slice(0, 30) : [];
     let outcome;
     switch (body.action) {
       case "save": outcome = await saveProject(id, (body.project && typeof body.project === "object" ? body.project : {}) as Record<string, unknown>); break;

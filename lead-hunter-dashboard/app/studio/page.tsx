@@ -9,8 +9,9 @@ import WorkspaceSidebar from "../components/workspace-sidebar";
 type AssetState = "none" | "making" | "ready" | "failed";
 type Asset = { file: string; state: AssetState; error: string; cost: number; prompt: string };
 type Shot = { id: string; beat: string; camera: string; seconds: number; caption: string; still_prompt: string; still: Asset; clip: Asset };
-type Settings = { aspect: string; resolution: string; model: string; audio: boolean; style: string; sound: "clip" | "music" | "both" | "none";
-  music: string; music_volume: number; captions: boolean; upscale: boolean };
+type Settings = { aspect: string; resolution: string; model: string; audio: boolean; style: string; sound: "clip" | "music" | "both" | "none" | "song";
+  music: string; music_volume: number; captions: boolean; upscale: boolean;
+  song: string; song_name: string; song_seconds: number; song_start: number; song_length: number; faces: string[]; lipsync: boolean };
 type Project = {
   id: number; batch: string; title: string; brief: string; source: string; settings: Settings; shots: Shot[]; spent_usd: number; created_at: string; busy: boolean;
   finish: { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean };
@@ -37,6 +38,7 @@ async function call(body: object) {
 const usd = (n: number) => `$${n.toFixed(2)}`;
 const media = (project: Project, file: string) => `/api/video/media?id=${project.id}&file=${encodeURIComponent(file)}`;
 const STEP_LABEL: Record<Step, string> = { stills: "Make pictures", clips: "Animate", finish: "Finish video" };
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
 function editable(p: Project) {
   return { title: p.title, brief: p.brief, settings: { ...p.settings },
@@ -109,21 +111,27 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
     await act({ action: "run", step: quote.action, shots: quote.shots, quote_hash: quote.hash, confirm: true });
     setQuote(null);
   }
-  async function upload(file: File | undefined) {
+  async function upload(file: File | undefined, to: "music" | "song" | "face" = "music") {
     if (!file) return;
-    setBusy(true); setError(""); setNote("");
+    setBusy(true); setError(""); setNote(to === "song" ? "Uploading the song…" : "");
     try {
       await save();
       const form = new FormData();
       form.set("id", String(project.id));
       form.set("file", file);
-      const response = await fetch("/api/video/music", { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
-      const json = await response.json();
+      const response = await fetch(`/api/video/${to}`, { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
+      const json = await response.json().catch(() => ({ error: response.status === 413 ? "The file is too large." : "Upload failed" }));
       if (!response.ok) throw new Error(json.error || "Upload failed");
-      setNote(json.note || "Music added.");
+      setNote(json.note || "Added.");
       await onChange();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
+  const music = Boolean(project.settings.song);
+  const songStart = Number(edits.settings.song_start) || 0;
+  const spans = edits.shots.map((_, n) => {
+    const start = songStart + edits.shots.slice(0, n).reduce((sum, s) => sum + Number(s.seconds || 0), 0);
+    return { start, end: start + Number(edits.shots[n].seconds || 0) };
+  });
 
   const adLink = project.source.startsWith("ad:") ? "/ads" : "";
   return <section className="opp-run studio-project" id={`video-${project.id}`}>
@@ -143,7 +151,8 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
       <h3>Look and format</h3>
       <div className="discovery-form">
         <label className="span-all">Title<input maxLength={100} value={edits.title} onChange={e => setEdits({ ...edits, title: e.target.value })}/></label>
-        <label className="span-all">Brief (what the video is about, for whom, what they should do)<textarea maxLength={1200} style={{ minHeight: 70 }} value={edits.brief}
+        <label className="span-all">{music ? "Lyrics and ideas (paste the lyrics; add settings, outfits, the vibe)" : "Brief (what the video is about, for whom, what they should do)"}
+          <textarea maxLength={6000} style={{ minHeight: music ? 140 : 70 }} value={edits.brief}
           onChange={e => setEdits({ ...edits, brief: e.target.value })}/></label>
         <label>Format<select value={edits.settings.aspect} onChange={e => set({ aspect: e.target.value })}>
           {data.presets.aspects.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select></label>
@@ -165,6 +174,39 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
       </div>
     </div>
 
+    <div className="approval-panel">
+      <h3>Music video {music ? "" : <small className="muted">(optional: add your song to make this a lip-synced music video)</small>}</h3>
+      <div className="discovery-form">
+        <label>Your song (WAV, MP3 or M4A; only music you have the rights to)<input type="file" accept=".wav,.mp3,.m4a,audio/*" disabled={busy || project.busy}
+          onChange={e => void upload(e.target.files?.[0], "song")}/>
+          {music && <small className="muted">{project.settings.song_name}{project.settings.song_seconds ? ` · ${clock(project.settings.song_seconds)}` : ""}{" "}
+            <audio src={media(project, project.settings.song)} controls preload="none"/></small>}</label>
+        {music && <>
+          <label>Start in the song at (seconds)<input type="number" min={0} step={0.1} max={Math.max(0, project.settings.song_seconds - 4) || undefined}
+            value={edits.settings.song_start} onChange={e => set({ song_start: Number(e.target.value) })}/>
+            <small className="muted">{clock(Number(edits.settings.song_start) || 0)}. For a 30 s promo, start where the hook begins.</small></label>
+          <label>Seconds of the song to use (0 = to the end)<input type="number" min={0} value={edits.settings.song_length}
+            onChange={e => set({ song_length: Number(e.target.value) })}/>
+            <small className="muted">The AI plans shots for exactly this much. Your shots now: {totalSeconds} s.</small></label>
+          <label className="studio-check"><input type="checkbox" checked={edits.settings.lipsync} onChange={e => set({ lipsync: e.target.checked })}/> Lip-sync every clip to its part of the song</label>
+        </>}
+        <div className="span-all">
+          <strong>Face photos</strong> <small className="muted">({project.settings.faces.length}/4) 2 or 3 clear photos: front-on and slightly turned, good light, no sunglasses.</small>
+          <div className="proposal-actions">
+            {project.settings.faces.map(f => <span key={f} style={{ display: "inline-flex", flexDirection: "column", gap: 4 }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={media(project, f)} alt="Face photo" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8 }}/>
+              <button type="button" className="proposal-secondary" disabled={busy || project.busy}
+                onClick={() => void act({ action: "save", project: { ...edits, settings: { ...edits.settings, faces: project.settings.faces.filter(x => x !== f) } } }, "Photo removed.")}>Remove</button>
+            </span>)}
+            {project.settings.faces.length < 4 && <label className="proposal-secondary">Add photo<input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy}
+              onChange={e => void upload(e.target.files?.[0], "face")}/></label>}
+          </div>
+        </div>
+      </div>
+      {music && <small className="muted">Plan the shots with AI after pasting the lyrics: it splits the song into shots of 5 to 10 s, back to back. Each clip is lip-synced to its own part of the song, and the finished video plays your original track.</small>}
+    </div>
+
     {edits.shots.map((shot, index) => {
       const saved = project.shots.find(s => s.id === shot.id);
       const cam = data.presets.camera.find(c => c.id === shot.camera);
@@ -180,7 +222,7 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
           {saved?.clip.state === "ready" && saved.clip.error && <small className="ads-warning">{saved.clip.error}</small>}
         </div>
         <div>
-          <h3>Shot {index + 1}</h3>
+          <h3>Shot {index + 1}{music && spans[index] && <small className="muted"> · song {clock(spans[index].start)}–{clock(spans[index].end)}</small>}</h3>
           <div className="discovery-form">
             <label className="span-all">What happens<textarea maxLength={600} style={{ minHeight: 60 }} value={shot.beat} onChange={e => setShot(shot.id, { beat: e.target.value })}/></label>
             <label>Camera<select value={shot.camera} onChange={e => setShot(shot.id, { camera: e.target.value })}>
@@ -205,7 +247,7 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
         </div>
       </article>;
     })}
-    {edits.shots.length < 8 && <div><button type="button" className="proposal-secondary" onClick={() => setEdits(e => ({ ...e,
+    {edits.shots.length < 30 && <div><button type="button" className="proposal-secondary" onClick={() => setEdits(e => ({ ...e,
       shots: [...e.shots, { id: `new${Date.now()}`, beat: "", camera: "push_in", seconds: 5, caption: "", still_prompt: "" }] }))}>Add a shot</button></div>}
 
     <div className="approval-panel">
@@ -213,7 +255,8 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
       <div className="discovery-form">
         <label>Sound<select value={edits.settings.sound} onChange={e => set({ sound: e.target.value as Settings["sound"] })}>
           <option value="clip">The clips&apos; own sound</option><option value="music">Music only</option>
-          <option value="both">Music under the clips&apos; sound</option><option value="none">Silent</option></select></label>
+          <option value="both">Music under the clips&apos; sound</option><option value="none">Silent</option>
+          {music && <option value="song">Your song (music video)</option>}</select></label>
         <label>Music track (MP3, M4A or WAV, up to 4 MB; only music you may use)<input type="file" accept=".mp3,.m4a,.wav,audio/*" disabled={busy}
           onChange={e => void upload(e.target.files?.[0])}/>
           {project.settings.music && <small className="muted">Added. <audio src={media(project, project.settings.music)} controls preload="none"/></small>}</label>
@@ -317,7 +360,7 @@ export default function StudioPage() {
         <div className="discovery-form">
           <label>Title (optional)<input maxLength={100} value={title} onChange={e => setTitle(e.target.value)}/></label>
           <label>Style<select value={style} onChange={e => setStyle(e.target.value)}>{data.presets.styles.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
-          <label className="span-all">Brief (optional)<input maxLength={1200} value={brief} placeholder="e.g. 15 second Instagram ad for a Cologne real estate agent, luxury flats, call to book a viewing"
+          <label className="span-all">Brief (optional)<input maxLength={6000} value={brief} placeholder="e.g. 15 second Instagram ad for a Cologne real estate agent, luxury flats, call to book a viewing"
             onChange={e => setBrief(e.target.value)}/></label>
         </div>
         <div className="opp-run-controls"><button type="button" className="button-gold" disabled={busy} onClick={() => void create()}>{busy ? "Creating…" : "Create video"}</button>

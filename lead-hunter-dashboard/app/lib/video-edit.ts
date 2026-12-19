@@ -3,12 +3,13 @@
 // nothing a person types is ever part of a command line.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 export type Caption = { text: string; start: number; end: number };
-export type Sound = "clip" | "music" | "both" | "none";
+/** "song": a music video. The artist's song plays from where the video starts in it, in place of the clips' sound. */
+export type Sound = "clip" | "music" | "both" | "none" | "song";
 
 const FONTS = [
   process.env.VIDEO_FONT || "", process.env.SOCIAL_FONT || "",
@@ -42,6 +43,22 @@ export async function probe(file: string): Promise<{ duration: number; width: nu
   };
   const video = out.streams?.find(s => s.codec_type === "video");
   return { duration: Number(out.format?.duration) || 0, width: video?.width || 0, height: video?.height || 0, audio: Boolean(out.streams?.some(s => s.codec_type === "audio")) };
+}
+
+/**
+ * A piece of a song as a small MP3, for a clip to lip-sync to. Made on the worker, where
+ * ffmpeg is.
+ */
+export async function cutSong(song: string, start: number, seconds: number): Promise<Buffer> {
+  const work = await mkdtemp(path.join(tmpdir(), "lh-song-"));
+  try {
+    const out = path.join(work, "piece.mp3");
+    await run(ffmpegPath(), ["-y", "-ss", Math.max(0, start).toFixed(3), "-t", Math.max(0.5, seconds).toFixed(3), "-i", path.resolve(song),
+      "-vn", "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "160k", out]);
+    return await readFile(out);
+  } finally {
+    await rm(work, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 const ENCODE = ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"];
@@ -89,7 +106,8 @@ function wrap(text: string, width: number): string[] {
  * Captions (white on a soft dark box, lower third, each only while its shot plays) and the
  * sound: the clips' own sound, a music track, both (music quieter under the clip sound), or none.
  */
-export async function finish(input: string, output: string, opts: { captions: Caption[]; music?: string; sound: Sound; musicVolume?: number }): Promise<void> {
+export async function finish(input: string, output: string,
+  opts: { captions: Caption[]; music?: string; sound: Sound; musicVolume?: number; song?: { file: string; start: number } }): Promise<void> {
   const info = await probe(input);
   const captions = opts.captions.filter(c => c.text.trim());
   const work = await mkdtemp(path.join(tmpdir(), "lh-video-"));
@@ -117,11 +135,14 @@ export async function finish(input: string, output: string, opts: { captions: Ca
     const args = ["-y", "-i", path.resolve(input)];
     const music = opts.music && (opts.sound === "music" || opts.sound === "both") ? path.resolve(opts.music) : "";
     if (music) args.push("-stream_loop", "-1", "-i", music);
+    const song = opts.sound === "song" && opts.song ? opts.song : null;
+    if (song) args.push("-ss", Math.max(0, song.start).toFixed(3), "-i", path.resolve(song.file));
     const graph: string[] = [`[0:v]${filters.length ? filters.join(",") : "null"}[v]`];
     const fadeOut = Math.max(0, info.duration - 1.5).toFixed(2);
     const volume = Math.min(1, Math.max(0.05, opts.musicVolume ?? 0.8));
     let audio = "";
-    if (opts.sound === "clip") audio = "0:a";
+    if (song) { graph.push(`[1:a]aresample=48000,afade=t=out:st=${fadeOut}:d=1.5[a]`); audio = "[a]"; }
+    else if (opts.sound === "clip") audio = "0:a";
     else if (music && opts.sound === "music") { graph.push(`[1:a]volume=${volume},afade=t=out:st=${fadeOut}:d=1.5[a]`); audio = "[a]"; }
     else if (music && opts.sound === "both") {
       graph.push(`[1:a]volume=${(volume * 0.4).toFixed(2)},afade=t=out:st=${fadeOut}:d=1.5[m]`, `[0:a][m]amix=inputs=2:duration=first:normalize=0[a]`);

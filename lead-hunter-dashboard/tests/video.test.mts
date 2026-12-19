@@ -50,6 +50,8 @@ function fakeOpenRouter(opts: { clip?: Buffer; failVideo?: boolean } = {}) {
     calls.push({ url, body });
     if (url.endsWith("/videos/models")) return json(MODELS);
     if (url.endsWith("/api/v1/images")) return json({ data: [{ b64_json: PNG.toString("base64") }] });
+    if (url.endsWith("/api/v1/chat/completions") && body.modalities) return json({ choices: [{ message: { images: [{ type: "image_url",
+      image_url: { url: `data:image/png;base64,${PNG.toString("base64")}` } }] } }] });
     if (url.endsWith("/api/v1/chat/completions")) return json({ choices: [{ message: { content: JSON.stringify({ title: "Agent ad",
       shots: [{ beat: "A bright flat at sunrise", camera: "crane_up", seconds: 5, caption: "Ihr neues Zuhause" }, { beat: "Keys handed over", camera: "nope", seconds: 99, caption: "" }] }) } }] });
     if (url.endsWith("/api/v1/videos") && init.method === "POST") return json({ id: `job${++jobs}`, polling_url: `/api/v1/videos/job${jobs}`, status: "pending" }, 202);
@@ -266,6 +268,112 @@ describe("Video studio", () => {
     assert.equal(videos[0].file, project.finish.file);
     assert.ok(store.projectHasFile(project, project.finish.file));
     assert.ok(!store.projectHasFile(project, "video/abcdefabcdef/other.mp4"));
+  });
+
+  test("music video: a song and face photos; shots fill the song back to back", async () => {
+    let project = await store.createProject({ recipe: "music_promo" });
+    assert.equal(project.shots.length, 3);
+    assert.equal(project.settings.sound, "song");
+    assert.equal(project.settings.captions, false);
+    assert.equal(project.settings.style, "house_party");
+    // A 60 s WAV: 44100 Hz, 16-bit stereo = 176400 bytes a second.
+    const header = Buffer.alloc(44);
+    header.write("RIFF", 0); header.write("WAVE", 8); header.write("fmt ", 12); header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20); header.writeUInt16LE(2, 22); header.writeUInt32LE(44100, 24); header.writeUInt32LE(176400, 28);
+    header.write("data", 36); header.writeUInt32LE(176400 * 60, 40);
+    assert.equal(store.wavSeconds(Buffer.concat([header, Buffer.alloc(1000)])), 1000 / 176400);
+    assert.equal(store.wavSeconds(Buffer.concat([header, Buffer.alloc(176400 * 2)])), 2);
+    const song = await store.saveSong(project.id, "On Gad.wav", Buffer.concat([header, Buffer.alloc(100)]), 162.2);
+    assert.equal(song.code, 200);
+    project = (await store.readProject(project.id))!;
+    assert.equal(project.settings.song_name, "On Gad");
+    assert.equal(project.settings.song_seconds, 162.2);
+    assert.equal(store.isMusicVideo(project), true);
+
+    // Pictures need a face first.
+    assert.match(String((await store.quote(project, "stills")).blocker), /photo of your face/);
+    assert.equal((await store.saveFace(project.id, Buffer.from("not a photo"))).code, 400);
+    assert.equal((await store.saveFace(project.id, PNG)).code, 200);
+    project = (await store.readProject(project.id))!;
+    assert.equal(project.settings.faces.length, 1);
+    assert.equal((await store.quote(project, "stills")).blocker, null);
+
+    // Start at the hook; the shots run back to back from there.
+    await store.saveProject(project.id, { settings: { song_start: 42.5 } });
+    project = (await store.readProject(project.id))!;
+    assert.deepEqual(store.songSpans(project), [{ start: 42.5, end: 52.5 }, { start: 52.5, end: 62.5 }, { start: 62.5, end: 72.5 }]);
+    assert.equal(store.songLength(project), 30);
+    // Removing a face through save works; adding one through save does not.
+    await store.saveProject(project.id, { settings: { faces: [...project.settings.faces, "video/abcdefabcdef/face-x.png"] } });
+    assert.equal((await store.readProject(project.id))!.settings.faces.length, 1);
+    assert.ok(store.projectHasFile(project, project.settings.song) && store.projectHasFile(project, project.settings.faces[0]));
+  });
+
+  test("planned music video shots last exactly as long as the song piece", () => {
+    const shot = (seconds: number) => ({ id: `s${seconds}`, beat: "b", camera: "push_in", seconds, caption: "", still_prompt: "",
+      still: { file: "", state: "none", error: "", cost: 0, prompt: "", started: "" }, clip: { file: "", state: "none", error: "", cost: 0, prompt: "", started: "" } }) as never;
+    const short = [shot(10), shot(8)];
+    store.fitToSong(short, 30);
+    assert.equal(short.reduce((n: number, s: { seconds: number }) => n + s.seconds, 0), 30);
+    const long = [shot(10), shot(10), shot(10), shot(10)];
+    store.fitToSong(long, 32);
+    assert.equal(long.reduce((n: number, s: { seconds: number }) => n + s.seconds, 0), 32);
+    assert.ok(long.every((s: { seconds: number }) => s.seconds >= 4 && s.seconds <= 10));
+  });
+
+  test("music video stills use the face; clips get the face and their part of the song; the finish plays the song",
+    { skip: !hasFfmpeg && "ffmpeg is not installed" }, async () => {
+    const fake = fakeOpenRouter({ clip: sampleClip(4) });
+    let project = await store.createProject({ recipe: "music_promo" });
+    const songFile = path.join(folder, "song.wav");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", songFile], { stdio: "ignore" });
+    await store.saveSong(project.id, "Send It.wav", readFileSync(songFile), 0);
+    await store.saveFace(project.id, PNG);
+    project = (await store.readProject(project.id))!;
+    assert.ok(Math.abs(project.settings.song_seconds - 20) < 0.1, `song ${project.settings.song_seconds}`);
+    await store.saveProject(project.id, { settings: { song_start: 6, resolution: "480p" },
+      shots: project.shots.map(s => ({ id: s.id, seconds: 4 })) });
+    project = (await store.readProject(project.id))!;
+
+    await store.runVideoJob({ id: project.id, action: "stills", shots: project.shots.map(s => s.id) }, { http: fake.fn });
+    const still = fake.calls.find(c => c.url.endsWith("/chat/completions") && c.body.modalities)!;
+    assert.deepEqual(still.body.image_config, { aspect_ratio: "9:16" });
+    const content = (still.body.messages as { content: { type: string; image_url?: { url: string } }[] }[])[0].content;
+    assert.equal(content.filter(c => c.type === "image_url").length, 1);
+    assert.ok(!fake.calls.some(c => c.url.endsWith("/api/v1/images")));
+
+    const clipQuote = await store.quote((await store.readProject(project.id))!, "clips", [], fake.fn);
+    assert.equal(clipQuote.blocker, null);
+    assert.match(clipQuote.note, /lip-synced/);
+    await store.runVideoJob({ id: project.id, action: "clips", shots: clipQuote.shots }, { http: fake.fn, every: 1 });
+    project = (await store.readProject(project.id))!;
+    assert.deepEqual(project.shots.map(s => s.clip.song_at), [6, 10, 14]);
+    const submits = fake.calls.filter(c => c.url.endsWith("/api/v1/videos"));
+    assert.equal(submits.length, 3);
+    for (const submit of submits) {
+      const refs = submit.body.input_references as { type: string; image_url?: { url: string }; audio_url?: { url: string } }[];
+      assert.equal(refs.filter(r => r.type === "image_url").length, 1);
+      const audio = refs.find(r => r.type === "audio_url")!;
+      assert.match(audio.audio_url!.url, /^data:audio\/mpeg;base64,/);
+      const piece = path.join(folder, `piece-${submits.indexOf(submit)}.mp3`);
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(piece, Buffer.from(audio.audio_url!.url.split(",")[1], "base64"));
+      assert.ok(Math.abs((await edit.probe(piece)).duration - 4) < 0.15);
+      assert.match(String(submit.body.prompt), /reference audio/);
+      assert.ok(submit.body.frame_images);
+    }
+
+    // The finished video is as long as the shots and plays the song.
+    await store.runVideoJob({ id: project.id, action: "finish" }, { http: fake.fn });
+    project = (await store.readProject(project.id))!;
+    assert.equal(project.finish.state, "ready", project.finish.error);
+    const info = await edit.probe(files.diskPath(project.finish.file));
+    assert.ok(info.audio);
+    assert.ok(Math.abs(info.duration - 12) < 0.3, `duration ${info.duration}`);
+
+    // Moving the start makes the lip sync wrong: finishing is blocked until the clips are made again.
+    await store.saveProject(project.id, { settings: { song_start: 8 } });
+    assert.match(String((await store.quote((await store.readProject(project.id))!, "finish", [], fake.fn)).blocker), /another part of the song/);
   });
 
   test("a video from an ad starts with the ad's chosen pictures", async () => {

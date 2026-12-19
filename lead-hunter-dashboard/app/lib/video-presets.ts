@@ -67,6 +67,11 @@ export const STYLES: Preset[] = [
     prompt: "Moody night look, deep shadows, wet reflective streets, neon and practical lights, teal and amber colour contrast." },
   { id: "tech", label: "Sleek tech", hint: "Futuristic, glass, blue light.",
     prompt: "Sleek futuristic tech look, glass and brushed metal, cool blue and white light, minimal and precise." },
+  { id: "house_party", label: "House party, phone footage", hint: "Packed room, phone flashlights, haze. Music video look.",
+    prompt: "Raw music video footage filmed on a phone at a packed house party at night, low ceiling, a crowd holding up phones with bright flashlights, " +
+      "light haze in the air, warm practical lamps and hard phone light on the performer, real and energetic, slight grain." },
+  { id: "performance_stage", label: "Performance, stage lights", hint: "Concert stage, smoke, strong backlight.",
+    prompt: "Live performance music video, dark stage, strong coloured backlight and beams cutting through smoke, crowd silhouettes, high contrast, cinematic." },
   { id: "brand_navy_gold", label: "INTRIGUE navy and gold", hint: "Your brand colours: deep navy with warm gold.",
     prompt: "Premium look in deep navy blue (#101d32) and warm gold (#c3a46a) tones, elegant and calm, soft directional light." },
 ];
@@ -98,6 +103,11 @@ export const RECIPES: Recipe[] = [
     { camera: "dolly_zoom", seconds: 5, beat: "A moment of realisation on the character's face.", caption: "" },
     { camera: "pull_out", seconds: 5, beat: "Wide final shot, the brand's world in full view.", caption: "Coming soon" },
   ] },
+  { id: "music_promo", label: "Music promo (3 shots, 30 s)", hint: "You performing your song, lip-synced. Add your song and face photos.", aspect: "9:16", shots: [
+    { camera: "handheld", seconds: 10, caption: "", beat: "Wide shot: the artist raps the song in the middle of a packed room, the crowd around him filming on their phones." },
+    { camera: "push_in", seconds: 10, caption: "", beat: "Close-up: the artist performs straight into the camera, hand gestures, chains catching the light, the crowd blurred behind." },
+    { camera: "handheld", seconds: 10, caption: "", beat: "Low-angle hero shot: the artist raps over the crowd, phone lights all around him, haze in the air." },
+  ] },
 ];
 
 const byId = <T extends { id: string }>(list: T[], id: string) => list.find(item => item.id === id);
@@ -113,6 +123,10 @@ export function stillPrompt(beat: string, styleId: string, aspect: Aspect): stri
   const frame = aspect === "9:16" || aspect === "3:4" ? "vertical" : aspect === "1:1" ? "square" : "wide";
   return `${beat.trim()} ${style(styleId).prompt} A ${frame} ${aspect} frame, sharp, well composed, one clear subject, photorealistic. ${NO_TEXT}`;
 }
+
+/** Added to a music video shot's motion prompt: the clip follows the song piece it is given. */
+export const LIP_SYNC = "The person performs the reference audio: their lips, jaw and breathing match every word of the vocals exactly, " +
+  "with natural head movement and hand gestures on the beat. The face stays exactly the face from the reference photos.";
 
 /** The prompt that animates a still: what moves, how the camera moves, and the look. */
 export function motionPrompt(beat: string, cameraId: string, styleId: string): string {

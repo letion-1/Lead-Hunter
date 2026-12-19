@@ -3,6 +3,8 @@
 //   Stills:   POST /api/v1/images (VIDEO_IMAGE_MODEL, default Nano Banana = Gemini 2.5 Flash Image)
 //   Clips:    POST /api/v1/videos -> poll /api/v1/videos/{id} -> GET /api/v1/videos/{id}/content
 //             (VIDEO_MODEL, default ByteDance Seedance 2.5; the still is the first frame)
+//             A music video adds reference photos of the artist and the shot's piece of
+//             the song (input_references), so the clip is lip-synced to the real vocals.
 //   Upscale:  the same video API with black-forest-labs/flux-video-upscale
 //   Prices:   GET /api/v1/videos/models (pricing_skus), read live and kept for an hour,
 //             with the prices from December 2026 as a fallback. Every price shown before a
@@ -142,8 +144,13 @@ const fromDataUrl = (value: string) => {
   return match ? Buffer.from(match[1], "base64") : null;
 };
 
-/** One still picture for a shot, in the video's aspect ratio. */
-export async function makeStill(prompt: string, aspect: Aspect, http: Fetch = fetch): Promise<Buffer> {
+/**
+ * One still picture for a shot, in the video's aspect ratio. With reference photos (a
+ * person's face for a music video), the picture is made through chat completions, where
+ * Nano Banana sees the photos and keeps that person's face.
+ */
+export async function makeStill(prompt: string, aspect: Aspect, http: Fetch = fetch, references: string[] = []): Promise<Buffer> {
+  if (references.length) return makeStillWithReferences(prompt, aspect, references, http);
   const response = await http(`${API}/images`, {
     method: "POST", signal: AbortSignal.timeout(180000), headers: { ...auth(), "Content-Type": "application/json" },
     body: JSON.stringify({ model: stillModelId(), prompt: prompt.slice(0, 3000), aspect_ratio: aspect, n: 1 }),
@@ -164,12 +171,38 @@ export async function makeStill(prompt: string, aspect: Aspect, http: Fetch = fe
   return data;
 }
 
+async function makeStillWithReferences(prompt: string, aspect: Aspect, references: string[], http: Fetch): Promise<Buffer> {
+  const content = [
+    { type: "text", text: `${prompt.slice(0, 3000)} The person in this picture is the person in the reference photos: keep their exact face, ` +
+      "skin tone, hairline and features. Do not copy the photos' background, clothes or pose." },
+    ...references.slice(0, 4).map(url => ({ type: "image_url", image_url: { url } })),
+  ];
+  const response = await http(`${API}/chat/completions`, {
+    method: "POST", signal: AbortSignal.timeout(180000), headers: { ...auth(), "Content-Type": "application/json" },
+    body: JSON.stringify({ model: stillModelId(), modalities: ["image", "text"], image_config: { aspect_ratio: aspect }, messages: [{ role: "user", content }] }),
+  });
+  const json = await response.json().catch(() => ({})) as {
+    choices?: { message?: { images?: { image_url?: { url?: string } }[] } }[]; error?: { message?: string };
+  };
+  if (!response.ok) throw new Error(`The picture service answered ${response.status}${json.error?.message ? `: ${String(json.error.message).slice(0, 200)}` : ""}.`);
+  const url = json.choices?.[0]?.message?.images?.[0]?.image_url?.url || "";
+  let data = fromDataUrl(url);
+  if (!data && /^https:\/\//.test(url)) {
+    const file = await http(url, { signal: AbortSignal.timeout(60000) });
+    if (file.ok) data = Buffer.from(await file.arrayBuffer());
+  }
+  if (!data || !imageKind(data)) throw new Error("The picture service did not return a picture.");
+  return data;
+}
+
 export const dataUrl = (data: Buffer, type: string) => `data:${type};base64,${data.toString("base64")}`;
 
 // ------------------------------------------------------------------ video jobs
 export type VideoRequest = {
   model: string; prompt?: string; seconds?: number; resolution?: Resolution; aspect?: Aspect; audio?: boolean; seed?: number;
   firstFrame?: string; video?: string; upscale?: number;
+  /** Reference photos (data URLs) for a face or a look, and a piece of a song to lip-sync to. */
+  images?: string[]; song?: string;
 };
 export type VideoJob = { id: string; status: "pending" | "in_progress" | "completed" | "failed" | "cancelled" | "expired"; cost: number | null; error: string };
 
@@ -183,7 +216,11 @@ export async function submitVideo(request: VideoRequest, http: Fetch = fetch): P
   if (request.audio !== undefined) body.generate_audio = request.audio;
   if (request.seed !== undefined) body.seed = request.seed;
   if (request.firstFrame) body.frame_images = [{ type: "image_url", image_url: { url: request.firstFrame }, frame_type: "first_frame" }];
-  if (request.video) body.input_references = [{ type: "video_url", video_url: { url: request.video } }];
+  const references: Record<string, unknown>[] = [];
+  if (request.video) references.push({ type: "video_url", video_url: { url: request.video } });
+  for (const url of request.images || []) references.push({ type: "image_url", image_url: { url } });
+  if (request.song) references.push({ type: "audio_url", audio_url: { url: request.song } });
+  if (references.length) body.input_references = references;
   if (request.upscale) { body.upscale_factor = request.upscale; body.creativity = 0; }
   const response = await http(`${API}/videos`, {
     method: "POST", signal: AbortSignal.timeout(120000), headers: { ...auth(), "Content-Type": "application/json" }, body: JSON.stringify(body),

@@ -16,6 +16,8 @@ const presets = await import("../app/lib/video-presets.ts");
 const edit = await import("../app/lib/video-edit.ts");
 const store = await import("../app/video-store.ts");
 const files = await import("../app/lib/files.ts");
+const connector = await import("../app/lib/studio-connector.ts");
+const mcpRoute = await import("../app/api/mcp/[[...key]]/route.ts");
 
 const hasFfmpeg = (() => { try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); execFileSync("ffprobe", ["-version"], { stdio: "ignore" }); return true; } catch { return false; } })();
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("fake picture data")]);
@@ -454,6 +456,57 @@ describe("Video studio", () => {
     assert.equal(store.withReferences(pic.shots[0].beat, (await store.readProject(pic.id))!),
       "the person or thing in attached image 2 next to the person or thing in attached image 1");
     assert.deepEqual(store.mentionedImages("@image1 and @image1 and @image4"), [1, 4]);
+  });
+
+  test("connector (MCP): key check, tools, price first, then generate with the exact quote", async () => {
+    const fake = fakeOpenRouter();
+    globalThis.fetch = fake.fn;
+    const key = "lhk-test-0123456789abcdefghij";
+    process.env.VIDEO_CONNECTOR_KEY = key;
+    try {
+      const post = (body: unknown, opts: { bearer?: string; path?: string[] } = {}) => mcpRoute.POST(new Request("http://x/api/mcp", {
+        method: "POST", headers: { "Content-Type": "application/json", ...(opts.bearer ? { Authorization: `Bearer ${opts.bearer}` } : {}) }, body: JSON.stringify(body),
+      }), { params: Promise.resolve({ key: opts.path }) });
+      assert.equal((await post({ jsonrpc: "2.0", id: 1, method: "tools/list" })).status, 401);
+      assert.equal((await post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { bearer: "lhk-test-wrong-key-0000000000" })).status, 401);
+      const init = await (await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, { path: [key] })).json();
+      assert.equal(init.result.protocolVersion, "2025-03-26");
+      assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" }, { bearer: key })).status, 202);
+      const tools = await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { bearer: key })).json();
+      assert.ok(tools.result.tools.some((t: { name: string }) => t.name === "create_video"));
+
+      const call = async (name: string, args: object) => (await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: args } }, { bearer: key })).json()).result;
+      const info = JSON.parse((await call("studio_info", {})).content[0].text);
+      assert.ok(info.video_models.length && info.presets.length);
+      const priced = await call("create_picture", { prompt: "@image1 on a rooftop", photos: [`data:image/png;base64,${PNG.toString("base64")}`], aspect: "1:1" });
+      assert.ok(!priced.isError, priced.content[0].text);
+      const offer = JSON.parse(priced.content[0].text);
+      assert.equal(offer.price_usd, 0.04);
+      // Nothing was made yet.
+      assert.equal((await store.readProject(offer.id))!.shots[0].still.state, "none");
+      const wrong = await call("generate", { id: offer.id, quote_hash: "0".repeat(64) });
+      assert.ok(wrong.isError);
+      const started = await call("generate", { id: offer.id, quote_hash: offer.quote_hash });
+      assert.ok(!started.isError, started.content[0].text);
+      const done = await waitIdle(offer.id);
+      assert.equal(done.shots[0].still.state, "ready", done.shots[0].still.error);
+      const result = JSON.parse((await call("get_result", { id: offer.id })).content[0].text);
+      assert.match(result.shots[0].picture_url, /\/api\/video\/media\?id=/);
+
+      // A tag without a photo is refused and leaves nothing behind.
+      const before = (await store.listProjects()).length;
+      const refused = await call("create_video", { prompt: "@image2 dances", photos: [`data:image/png;base64,${PNG.toString("base64")}`] });
+      assert.ok(refused.isError);
+      assert.match(refused.content[0].text, /@image2/);
+      assert.equal((await store.listProjects()).length, before);
+      // Local addresses are not fetched.
+      const local = await call("create_video", { prompt: "x", photos: ["https://127.0.0.1/a.png"] });
+      assert.ok(local.isError);
+      assert.match(local.content[0].text, /public https/);
+      assert.equal(connector.TOOLS.length, 10);
+    } finally {
+      delete process.env.VIDEO_CONNECTOR_KEY;
+    }
   });
 
   test("a video from an ad starts with the ad's chosen pictures", async () => {

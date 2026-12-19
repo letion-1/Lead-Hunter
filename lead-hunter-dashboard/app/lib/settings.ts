@@ -55,6 +55,7 @@ export const SETTINGS: Spec[] = [
   { key: "VIDEO_IMAGE_MODEL", label: "Still picture model on OpenRouter (default Nano Banana)", group: "Video studio", shared: true },
   { key: "VIDEO_STILL_COST_USD", label: "Price of one still picture (USD, default 0.04)", group: "Video studio", shared: true },
   { key: "VIDEO_MAX_SPEND_USD", label: "Most one click may spend (USD, default 15)", group: "Video studio", shared: true },
+  { key: "VIDEO_CONNECTOR_KEY", label: "Connector key for Claude and Codex (any 24+ characters; empty = connector off)", group: "Video studio", secret: true },
 ];
 const SPEC = new Map(SETTINGS.map(spec => [spec.key, spec]));
 export const isSettingKey = (key: unknown): key is string => typeof key === "string" && SPEC.has(key);

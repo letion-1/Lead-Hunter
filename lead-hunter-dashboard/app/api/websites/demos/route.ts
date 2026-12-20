@@ -4,6 +4,8 @@ import { currentTenant } from "../../../lib/tenant";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../../lib/local-request";
 import { agencyName, approveDemo, buildDemo, contentHash, deleteDemo, demoFor, unpublishDemo } from "../../../lib/demo-site";
 import { renderDemo } from "../../../lib/demo-render";
+import { setting } from "../../../lib/settings";
+import { bookingLink } from "../../../lib/website-email";
 
 export const maxDuration = 60;
 const LEAD = /^[A-Za-z0-9-]{1,40}$/;
@@ -16,7 +18,8 @@ export async function GET(request: Request) {
   if (!LEAD.test(lead)) return Response.json({ error: "Choose a business." }, { status: 400 });
   const demo = await demoFor(lead);
   if (!demo) return new Response("No demo yet.", { status: 404 });
-  return new Response(renderDemo(demo.content, { language: demo.language, agency: await agencyName(), preview: demo.status !== "APPROVED" }), {
+  return new Response(renderDemo(demo.content, { language: demo.language, agency: await agencyName(), preview: demo.status !== "APPROVED",
+    owner: { action: "#", booking: bookingLink(setting("BOOKING_URL")), disabled: true } }), {
     headers: { "Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex", ...noStore } });
 }
 
@@ -31,7 +34,7 @@ export async function POST(request: Request) {
       return demo ? { slug: demo.slug, status: demo.status, source: demo.source, hash: contentHash(demo.content), views: demo.views,
         workspace: currentTenant()?.slug || "default", headline: demo.content.headline } : null;
     };
-    if (body.action === "build") { await buildDemo(lead, String(body.note ?? "")); return Response.json({ demo: await summary() }, { headers: noStore }); }
+    if (body.action === "build") { await buildDemo(lead, String(body.note ?? ""), fetch, { newPhoto: body.newPhoto === true }); return Response.json({ demo: await summary() }, { headers: noStore }); }
     if (body.action === "approve") { await approveDemo(lead, String(body.hash ?? "")); return Response.json({ demo: await summary() }, { headers: noStore }); }
     if (body.action === "unpublish") { await unpublishDemo(lead); return Response.json({ demo: await summary() }, { headers: noStore }); }
     if (body.action === "delete") { await deleteDemo(lead); return Response.json({ demo: null }, { headers: noStore }); }

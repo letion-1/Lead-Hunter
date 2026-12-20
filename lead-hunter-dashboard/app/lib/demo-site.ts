@@ -13,17 +13,24 @@ import { database, getProspect, getResearchData, now, reviewerName, type Lead } 
 import { readProfile } from "./business-profile";
 import { defaultLanguage, displayName } from "./outreach";
 import { setting } from "./settings";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { imageKind, imageModel } from "./ads-ai";
+import { diskPath, readMedia, removeMedia, uploadMedia } from "./files";
+import { currentTenant } from "./tenant";
 
 type Fetch = typeof fetch;
 export type Language = "en" | "de";
 export type Group = "beauty" | "trades" | "food" | "health" | "auto" | "general";
-export type Photo = { url: string; alt: string; credit: string; credit_url: string };
+export type Photo = { url: string; alt: string; credit: string; credit_url: string; ai?: boolean };
 export type Card = { title: string; text: string };
 export type DemoContent = {
   name: string; category: string; group: Group;
   headline: string; tagline: string; intro: string; services: Card[]; about: string; reasons: Card[]; cta_label: string;
   phone: string; email: string; address: string; maps_url: string; rating: string; reviews: string;
   photos: Photo[]; photo_query: string;
+  // Added with the new look (older demos may not have them): three steps, a few questions, and the AI hero photo's scene.
+  steps?: Card[]; faq?: Card[]; hero_scene?: string;
 };
 export type DemoRow = {
   id: number; lead_number: string; slug: string; status: "DRAFT" | "APPROVED"; language: Language; content: DemoContent;
@@ -110,6 +117,42 @@ const TEMPLATES: Record<Group, Record<Language, Template>> = {
   },
 };
 
+// Three steps and a few honest questions that fit any trade. Nothing a business would have to prove.
+const STEPS: Record<Language, [string, string][]> = {
+  de: [["Melden Sie sich", "Rufen Sie an oder schreiben Sie uns, gern auch kurzfristig."],
+    ["Wir besprechen alles", "Sie sagen uns, was Sie brauchen. Wir sagen Ihnen ehrlich, was möglich ist."],
+    ["Wir legen los", "Zum vereinbarten Termin, sorgfältig und ohne Überraschungen."]],
+  en: [["Get in touch", "Call or send us a message, short notice is fine."],
+    ["We talk it through", "Tell us what you need. We tell you honestly what is possible."],
+    ["We get started", "On the agreed day, with care and no surprises."]],
+};
+const FAQ: Record<Language, [string, string][]> = {
+  de: [["Wie bekomme ich einen Termin?", "Am schnellsten telefonisch. Wir melden uns so bald wie möglich zurück."],
+    ["Wo finde ich {name}?", "In {city}. Die genaue Adresse und eine Karte finden Sie unten bei Kontakt."],
+    ["Was kostet das?", "Das hängt von Ihrem Anliegen ab. Fragen Sie uns, wir sagen es Ihnen vorher."]],
+  en: [["How do I book?", "Calling is quickest. We get back to you as soon as we can."],
+    ["Where is {name}?", "In {city}. The full address and a map are below, under Contact."],
+    ["What does it cost?", "That depends on what you need. Ask us and we will tell you before we start."]],
+};
+/** The scene for an AI hero photo, when the AI did not write one. English, no people up close, no text. */
+const SCENES: Record<Group, string> = {
+  beauty: "a calm, modern salon interior with a styling chair, mirrors and soft plants, nobody in focus",
+  trades: "a tidy workshop or job site with quality tools laid out on a workbench, early daylight",
+  food: "a welcoming restaurant table set with fresh dishes, herbs and glasses, the room softly out of focus",
+  health: "a bright, calm practice reception with natural materials and plants, nobody in focus",
+  auto: "a clean car workshop with a car on a lift and tools neatly arranged, nobody in focus",
+  general: "a welcoming small shop front and interior in natural light, nobody in focus",
+};
+/** The light and colour of each look, so the photo and the page read as one place. */
+export const PHOTO_GRADE: Record<Group, string> = {
+  beauty: "soft blush, berry and warm neutral tones, gentle window light",
+  trades: "cool steel blue and graphite tones with a small touch of safety orange, clean daylight",
+  food: "warm daylight, natural wood, fresh green herbs and a touch of tomato red",
+  health: "calm teal, white and pale wood, soft even daylight",
+  auto: "graphite, chrome and a single red accent, crisp workshop light",
+  general: "deep navy, stone and soft brass tones, natural light",
+};
+
 // ------------------------------------------------------------------ facts from the listing
 
 export type Facts = {
@@ -155,12 +198,16 @@ export function templateContent(facts: Facts): DemoContent {
     ...base(facts), headline: fill(t.headline, facts), tagline: fill(t.tagline, facts), intro: fill(t.intro, facts),
     services: t.services.map(s => ({ title: fill(s.title, facts), text: fill(s.text, facts) })), about: fill(t.about, facts),
     reasons: t.reasons.map(s => ({ title: fill(s.title, facts), text: fill(s.text, facts) })), cta_label: t.cta, photo_query: t.photo,
+    steps: STEPS[facts.language].map(([title, text]) => ({ title: fill(title, facts), text: fill(text, facts) })),
+    faq: FAQ[facts.language].map(([title, text]) => ({ title: fill(title, facts), text: fill(text, facts) })),
+    hero_scene: SCENES[facts.group],
   };
 }
 
 // ------------------------------------------------------------------ AI words
 
-const plain = (value: unknown, max: number) => String(value ?? "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, max);
+// No HTML, and no long dashes (the copy rules of the 10k-websites skill): " — " becomes ", ".
+const plain = (value: unknown, max: number) => String(value ?? "").replace(/<[^>]*>/g, "").replace(/\s*[—–]\s*/g, ", ").replace(/\s+/g, " ").trim().slice(0, max);
 const cards = (value: unknown, min: number, max: number, fallback: Card[]): Card[] => {
   const list = Array.isArray(value) ? value.map(v => {
     const item = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
@@ -176,6 +223,8 @@ export function cleanAi(raw: Record<string, unknown>, fallback: DemoContent): De
     headline: plain(raw.headline, 70) || fallback.headline, tagline: plain(raw.tagline, 90) || fallback.tagline,
     intro: plain(raw.intro, 320) || fallback.intro, about: plain(raw.about, 700) || fallback.about,
     services: cards(raw.services, 3, 6, fallback.services), reasons: cards(raw.reasons, 3, 3, fallback.reasons),
+    steps: cards(raw.steps, 3, 3, fallback.steps || []), faq: cards(raw.faq, 3, 5, fallback.faq || []),
+    hero_scene: plain(raw.hero_scene, 240).replace(/[^\p{L}\p{N} ,.'-]/gu, "") || fallback.hero_scene,
     cta_label: plain(raw.cta_label, 28) || fallback.cta_label,
     photo_query: plain(raw.photo_query, 60).replace(/[^\p{L}\p{N} -]/gu, "") || fallback.photo_query,
   };
@@ -183,6 +232,8 @@ export function cleanAi(raw: Record<string, unknown>, fallback: DemoContent): De
 
 const INSTRUCTIONS = "You write the words for a one-page website for a small local business, as a demo its owner will see. " +
   "Write in the language given (de = German, use 'Sie'; en = English). Warm, clear and concrete, short sentences, no hype words, no exclamation marks. " +
+  "Write like the business's customers talk, not like an agency. Never use long dashes. Never use these words: leverage, seamless, empower, unlock, robust, " +
+  "solutions, elevate, testament, landscape, delve. No 'not just X, it's Y' sentences and no big-finish slogans. " +
   "STRICT: use only facts in the input. Never invent prices, opening hours, years in business, awards, certificates, team or owner names, " +
   "customer quotes, numbers or guarantees. If site_text lists real services or specialities, use those (in your own words); otherwise describe " +
   "what this kind of business usually offers, in general terms. Do not mention ratings or reviews (they are shown separately). " +
@@ -190,7 +241,10 @@ const INSTRUCTIONS = "You write the words for a one-page website for a small loc
   'Return ONLY JSON: {"headline": string (max 8 words), "tagline": string (max 10 words, e.g. the trade and the city), ' +
   '"intro": string (1-2 sentences), "services": [{"title": string (1-4 words), "text": string (1 sentence)}] (4 to 6), ' +
   '"about": string (2-4 sentences), "reasons": [{"title": string (1-3 words), "text": string (1 short sentence)}] (exactly 3), ' +
-  '"cta_label": string (2-3 words, e.g. "Termin vereinbaren"), "photo_query": string (2-4 English words for stock photos of this kind of business, no brand or place names)}';
+  '"cta_label": string (2-3 words, e.g. "Termin vereinbaren"), "photo_query": string (2-4 English words for stock photos of this kind of business, no brand or place names), ' +
+  '"steps": [{"title": string (2-4 words), "text": string (1 sentence)}] (exactly 3: how a customer goes from first contact to done), ' +
+  '"faq": [{"title": string (a question customers ask), "text": string (1-2 sentence honest answer without invented facts)}] (3 or 4), ' +
+  '"hero_scene": string (English, max 30 words: a photo scene of this kind of business for the top of the page; a place, objects and light, nobody\'s face up close, no text or signs)}';
 
 export async function aiContent(facts: Facts, note: string, http: Fetch = fetch): Promise<DemoContent> {
   const fallback = templateContent(facts);
@@ -225,6 +279,59 @@ export async function stockPhotos(query: string, http: Fetch = fetch): Promise<P
   } catch {
     return [];
   }
+}
+
+// ------------------------------------------------------------------ the AI hero photo
+
+/** On when an OpenRouter key is set, unless DEMO_AI_PHOTO is 0. About $0.04 a picture with the default model. */
+export const aiPhotoOn = () => Boolean(setting("OPENROUTER_API_KEY")) && setting("DEMO_AI_PHOTO") !== "0";
+
+/** What the picture model is asked for: the business's world, in the look's colours, with room for the headline. */
+export function heroPrompt(content: Pick<DemoContent, "category" | "group" | "hero_scene">, city: string): string {
+  return [`Wide 16:9 photograph for the top of a website of a ${content.category || "local business"}${city ? ` in ${city}` : ""}.`,
+    `Scene: ${content.hero_scene || SCENES[content.group] || SCENES.general}.`,
+    `Colour and light: ${PHOTO_GRADE[content.group] || PHOTO_GRADE.general}.`,
+    "Realistic editorial photography, natural and believable, shallow depth of field, calm and uncluttered on the left third where a headline will sit.",
+    "No text, letters, numbers, signs, logos, brand names or watermarks. No recognisable faces."].join(" ");
+}
+
+const PHOTO_FILE = /^hero-[a-f0-9]{10}\.(png|jpg|webp)$/;
+export const isPhotoFile = (file: string) => PHOTO_FILE.test(file);
+const photoRel = (slug: string, file: string) => `demos/${slug}/${file}`;
+
+/** Make the hero picture and store it; returns its public address on the demo's own link. */
+export async function aiHeroPhoto(content: DemoContent, city: string, slug: string, http: Fetch = fetch): Promise<Photo> {
+  const response = await http("https://openrouter.ai/api/v1/images", {
+    method: "POST", signal: AbortSignal.timeout(120_000),
+    headers: { Authorization: `Bearer ${setting("OPENROUTER_API_KEY")}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: imageModel(), prompt: heroPrompt(content, city), aspect_ratio: "16:9", n: 1 }),
+  });
+  const json = await response.json().catch(() => ({})) as { data?: { b64_json?: string; url?: string }[] };
+  if (!response.ok) throw new Error(`The picture service answered ${response.status}.`);
+  const item = json.data?.[0];
+  const raw = item?.b64_json || (item?.url?.startsWith("data:") ? item.url : "");
+  let data: Buffer | null = raw ? Buffer.from(raw.replace(/^data:image\/[a-z+]+;base64,/i, ""), "base64") : null;
+  if (!data && item?.url && /^https:\/\//.test(item.url)) {
+    const file = await http(item.url, { signal: AbortSignal.timeout(60_000) });
+    if (file.ok) data = Buffer.from(await file.arrayBuffer());
+  }
+  const kind = data ? imageKind(data) : "";
+  if (!data || !kind || data.length > 10 * 1024 * 1024) throw new Error("The picture service did not return a usable picture.");
+  const file = `hero-${createHash("sha256").update(data).digest("hex").slice(0, 10)}.${kind}`;
+  const rel = photoRel(slug, file);
+  await mkdir(path.dirname(diskPath(rel)), { recursive: true });
+  await writeFile(diskPath(rel), data);
+  await uploadMedia(rel);
+  const workspace = currentTenant()?.slug || "default";
+  return { url: `/s/${workspace}/${slug}/photo/${file}`, alt: content.hero_scene || content.category || content.name, credit: "", credit_url: "", ai: true };
+}
+
+/** The bytes of a demo's hero photo, only when the demo really uses that file. */
+export async function demoPhoto(slug: string, file: string): Promise<Buffer | null> {
+  if (!isPhotoFile(file)) return null;
+  const demo = await demoBySlug(slug);
+  if (!demo || !demo.content.photos.some(p => p.ai && p.url.endsWith(`/${slug}/photo/${file}`))) return null;
+  return readMedia(photoRel(slug, file));
 }
 
 // ------------------------------------------------------------------ storing
@@ -262,7 +369,7 @@ export function slugFor(name: string): string {
 }
 
 /** Write (or rewrite) the demo for one business. It is a draft until approved. */
-export async function buildDemo(leadNumber: string, note = "", http: Fetch = fetch): Promise<DemoRow> {
+export async function buildDemo(leadNumber: string, note = "", http: Fetch = fetch, options: { newPhoto?: boolean } = {}): Promise<DemoRow> {
   const lead = await getProspect(leadNumber);
   if (!lead) throw new Error("This business is no longer in your list.");
   const facts = factsFor(lead, await getResearchData<{ pages?: { excerpt?: string }[] }>(leadNumber));
@@ -272,15 +379,22 @@ export async function buildDemo(leadNumber: string, note = "", http: Fetch = fet
   if (setting("OPENROUTER_API_KEY")) {
     try { content = await aiContent(facts, cleanNote, http); source = "ai"; } catch (error) { console.error("Demo site AI failed, using the template", error); }
   }
-  content.photos = await stockPhotos(content.photo_query, http);
+  const stock = await stockPhotos(content.photo_query, http);
   const existing = await demoFor(leadNumber);
+  const slug = existing?.slug || slugFor(facts.name);
+  // The AI hero photo (about $0.04): made once and kept on rebuilds, unless a new one is asked for.
+  let hero = existing?.content.photos.find(p => p.ai) || null;
+  if (aiPhotoOn() && (!hero || options.newPhoto)) {
+    try { hero = await aiHeroPhoto(content, facts.city, slug, http); } catch (error) { console.error("Demo hero photo failed, using stock photos", error); }
+  }
+  content.photos = hero ? [hero, ...stock.slice(0, 4)] : stock;
   const stamp = now();
   if (existing) {
     await database().run("UPDATE demo_sites SET content = ?, source = ?, note = ?, language = ?, status = 'DRAFT', approved_hash = '', approved_by = '', approved_at = '', updated_at = ? WHERE id = ?",
       [JSON.stringify(content), source, cleanNote, facts.language, stamp, existing.id]);
   } else {
     await database().run("INSERT INTO demo_sites (lead_number, slug, status, language, content, source, note, created_at, updated_at) VALUES (?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?)",
-      [leadNumber, slugFor(facts.name), facts.language, JSON.stringify(content), source, cleanNote, stamp, stamp]);
+      [leadNumber, slug, facts.language, JSON.stringify(content), source, cleanNote, stamp, stamp]);
   }
   return (await demoFor(leadNumber))!;
 }
@@ -301,6 +415,11 @@ export async function unpublishDemo(leadNumber: string): Promise<void> {
 }
 
 export async function deleteDemo(leadNumber: string): Promise<void> {
+  const demo = await demoFor(leadNumber);
+  for (const photo of demo?.content.photos.filter(p => p.ai) || []) {
+    const file = photo.url.split("/").pop() || "";
+    if (isPhotoFile(file)) await removeMedia(photoRel(demo!.slug, file));
+  }
   await database().run("DELETE FROM demo_sites WHERE lead_number = ?", [leadNumber]);
 }
 

@@ -130,3 +130,73 @@ describe("making, approving and showing a demo", () => {
     assert.equal(photos[0].credit, "Jo");
   });
 });
+
+describe("the new look (10k-websites rules)", () => {
+  test("templates bring three steps and honest questions; no long dashes survive", () => {
+    const content = demo.templateContent(demo.factsFor(lead, null));
+    assert.equal(content.steps?.length, 3);
+    assert.ok((content.faq?.length || 0) >= 3);
+    assert.match(content.faq![1].title, /Salon Anna/);
+    const cleaned = demo.cleanAi({ headline: "Schön — und schnell", intro: "A – B" }, content);
+    assert.equal(cleaned.headline, "Schön, und schnell");
+    assert.equal(cleaned.intro, "A, B");
+    const html = renderDemo(content, { language: "de", agency: "INTRIGUE Studios" });
+    assert.match(html, /So einfach geht es/);
+    assert.match(html, /Häufige Fragen/);
+    assert.match(html, /Bewertet auf Google/);
+    assert.match(html, /class="sig/);
+    assert.match(html, /prefers-reduced-motion/);
+    assert.doesNotMatch(html, /—/, "no long dashes on the page");
+  });
+
+  test("older demos without steps or questions still render", () => {
+    const { steps, faq, ...old } = demo.templateContent(demo.factsFor(lead, null));
+    assert.ok(steps && faq);
+    const html = renderDemo(old, { language: "en", agency: "X" });
+    assert.doesNotMatch(html, /How it works/);
+    assert.doesNotMatch(html, /id="fragen"/);
+  });
+
+  test("the hero photo prompt asks for the trade's world, its colours, and no text or faces", () => {
+    const prompt = demo.heroPrompt({ category: "Friseur", group: "beauty", hero_scene: "a calm salon" }, "Düsseldorf");
+    assert.match(prompt, /Friseur in Düsseldorf/);
+    assert.match(prompt, /a calm salon/);
+    assert.match(prompt, /blush/);
+    assert.match(prompt, /No text/);
+    assert.match(prompt, /No recognisable faces/);
+  });
+
+  test("an AI hero photo is made once, served only for its own demo, and kept on rebuilds", async () => {
+    process.env.OPENROUTER_API_KEY = "test";
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
+    let pictures = 0;
+    const fake = (async (url: string) => {
+      if (url.endsWith("/images")) { pictures++; return Response.json({ data: [{ b64_json: png.toString("base64") }] }); }
+      return new Response("nope", { status: 500 }); // the words fall back to the template
+    }) as unknown as typeof fetch;
+    const built = await demo.buildDemo(LEAD, "", fake);
+    assert.equal(pictures, 1);
+    const hero = built.content.photos[0];
+    assert.equal(hero.ai, true);
+    assert.match(hero.url, new RegExp(`^/s/default/${built.slug}/photo/hero-[a-f0-9]{10}\\.png$`));
+    const file = hero.url.split("/").pop()!;
+    assert.deepEqual(await demo.demoPhoto(built.slug, file), png);
+    assert.equal(await demo.demoPhoto(built.slug, "hero-0000000000.png"), null, "a file the demo does not use");
+    assert.equal(await demo.demoPhoto(built.slug, "../../secret.png"), null);
+
+    const rebuilt = await demo.buildDemo(LEAD, "", fake);
+    assert.equal(pictures, 1, "a rebuild keeps the photo, no new cost");
+    assert.equal(rebuilt.content.photos[0].url, hero.url);
+    await demo.buildDemo(LEAD, "", fake, { newPhoto: true });
+    assert.equal(pictures, 2, "a new photo only when asked");
+
+    process.env.DEMO_AI_PHOTO = "0";
+    await demo.deleteDemo(LEAD);
+    const off = await demo.buildDemo(LEAD, "", fake);
+    assert.equal(pictures, 2, "switched off: no picture is made");
+    assert.equal(off.content.photos.length, 0);
+    delete process.env.DEMO_AI_PHOTO;
+    delete process.env.OPENROUTER_API_KEY;
+    await demo.deleteDemo(LEAD);
+  });
+});

@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '12');
-UPDATE schema_meta SET value = '12' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 12;
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '13');
+UPDATE schema_meta SET value = '13' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 13;
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -427,3 +427,22 @@ CREATE TABLE IF NOT EXISTS demo_sites (
   updated_at     TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS demo_sites_lead ON demo_sites (lead_number);
+
+-- Schema 13: Websites service, Phase 3. "Make this website mine" answers that business
+-- owners send from a published demo website. Each one also lands on Replies & pipeline as
+-- an Interested reply. Nothing is sent back automatically.
+CREATE TABLE IF NOT EXISTS demo_requests (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_number  TEXT NOT NULL REFERENCES prospects (lead_number) ON DELETE CASCADE,
+  slug         TEXT NOT NULL,
+  name         TEXT NOT NULL DEFAULT '',
+  email        TEXT NOT NULL,
+  phone        TEXT NOT NULL DEFAULT '',
+  package      TEXT NOT NULL DEFAULT '',     -- small | medium | large | unsure
+  care         TEXT NOT NULL DEFAULT '',     -- yes | no | unsure (monthly care plan)
+  changes      TEXT NOT NULL DEFAULT '',
+  status       TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'seen')),
+  sender_key   TEXT NOT NULL DEFAULT '',     -- hashed visitor address, only to slow down spam
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS demo_requests_lead ON demo_requests (lead_number, created_at);

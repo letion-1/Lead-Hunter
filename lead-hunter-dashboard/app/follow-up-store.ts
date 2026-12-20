@@ -18,6 +18,7 @@ import { findSent, replyInThread } from "./lib/outlook";
 import { replies, type ReplyRow } from "./reply-store";
 import { dailyLimit, deliver, inFlight, sendMode, sentToday, testRecipient, type SendLogRow, type SendOutcome } from "./send-store";
 import { setting } from "./lib/settings";
+import { bookingLink, demoLinkIn, isDemoEvidence } from "./lib/website-email";
 
 type Fetch = typeof fetch;
 export type Step = 1 | 2;
@@ -133,6 +134,31 @@ export function composeFollowUp(company: string, step: Step, language: Language,
   return { title: title.slice(0, 200), body: body.join("\n") };
 }
 
+/** A follow-up to a website email: the demo link again, and the booking link. Never another service. */
+export function composeWebsiteFollowUp(company: string, step: Step, language: Language, firstSubject: string, firstBody: string,
+  sender: string, demo: string, booking = "", website = ""): Pick<FollowUp, "title" | "body"> {
+  const name = displayName(company) || (language === "de" ? "Ihr Unternehmen" : "your business");
+  const signature = signatureLines(sender, undefined, website);
+  const opening = firstBody.split("\n")[0].trim();
+  const hello = /^(hi|hallo|hello|guten tag)\b/i.test(opening) && opening.endsWith(",") ? opening : language === "de" ? "Guten Tag," : "Hello,";
+  const title = /^(re|aw):/i.test(firstSubject) ? firstSubject : `${language === "de" ? "AW" : "Re"}: ${firstSubject}`;
+  const book = booking ? [language === "de" ? `Oder wählen Sie hier einen Termin für ein kurzes Gespräch: ${booking}` : `Or pick a time for a short call here: ${booking}`, ""] : [];
+  const body = language === "de"
+    ? step === 1
+      ? [hello, "", `ich wollte kurz nachfragen, ob Sie sich den Website-Entwurf für ${name} schon ansehen konnten:`, demo, "",
+        "Wenn Ihnen etwas fehlt oder anders sein soll, schreiben Sie es einfach über den Button „Diese Website übernehmen“ auf der Seite oder antworten Sie auf diese E-Mail.", "",
+        ...book, "Viele Grüße", ...signature, "", OPT_OUT.de]
+      : [hello, "", `ich melde mich ein letztes Mal zu dem Website-Entwurf für ${name}. Er bleibt noch eine Weile hier abrufbar:`, demo, "",
+        "Falls es später einmal passt, antworten Sie einfach auf diese E-Mail.", "", "Viele Grüße", ...signature, "", OPT_OUT.de]
+    : step === 1
+      ? [hello, "", `I wanted to check whether you had a chance to look at the website draft for ${name}:`, demo, "",
+        "If anything is missing or you'd like it different, just say so with the \"Make this website mine\" button on the page, or reply to this email.", "",
+        ...book, "Best regards", ...signature, "", OPT_OUT.en]
+      : [hello, "", `This is my last note about the website draft for ${name}. It stays available here for a while:`, demo, "",
+        "If the timing is better later, just reply to this email.", "", "Best regards", ...signature, "", OPT_OUT.en];
+  return { title: title.slice(0, 200), body: body.join("\n") };
+}
+
 /**
  * Write the draft for every follow-up that is due and has none yet, so they wait in the
  * queue for approval. Never approves or sends anything. Returns how many were written.
@@ -183,11 +209,16 @@ export async function createFollowUp(leadNumber: string, step: Step): Promise<Ou
   const proposal = await readDraft(leadNumber);
   const language: Language = proposal?.language || "de";
   // Emails locked to one service (AI films): a first email that pitched something else is not repeated.
+  // Website emails (Websites service) are their own track: they link the demo again, never AI films.
+  const demo = proposal && isDemoEvidence(proposal.evidence_hash) ? demoLinkIn(proposal.body) : "";
   const only = await onlyService();
-  const switchTo = only === "ai_video_marketing" && proposal && proposal.service_id !== only && lead
+  const switchTo = !demo && only === "ai_video_marketing" && proposal && proposal.service_id !== only && lead
     ? VIDEO_COPY[nicheOf(lead)][language] : undefined;
-  const text = composeFollowUp(lead?.company || "", step, language, first.subject, proposal?.body || "", senderName(),
-    await emailLink(), await signatureWebsite(), switchTo);
+  const text = demo
+    ? composeWebsiteFollowUp(lead?.company || "", step, language, first.subject, proposal?.body || "", senderName(), demo,
+      bookingLink(setting("BOOKING_URL")), await signatureWebsite())
+    : composeFollowUp(lead?.company || "", step, language, first.subject, proposal?.body || "", senderName(),
+      await emailLink(), await signatureWebsite(), switchTo);
   const stamp = now();
   const next: FollowUp = { lead_number: leadNumber, step, language, ...text, status: "DRAFT", approved_hash: "", approved_by: "",
     approved_at: "", created_at: prior?.created_at || stamp, updated_at: stamp };

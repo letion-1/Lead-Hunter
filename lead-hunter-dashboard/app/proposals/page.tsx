@@ -13,7 +13,7 @@ type Language = "en" | "de";
 type Proposal = {
   lead_number: string; company: string; status: "DRAFT" | "APPROVED"; service_id: OfferId;
   language: Language; price_eur: string; title: string; body: string;
-  reviewer_notes: string; source_url: string; source_quote: string;
+  reviewer_notes: string; source_url: string; source_quote: string; evidence_hash?: string;
   approved_by: string; approved_at: string;
   created_at: string; updated_at: string;
 };
@@ -97,8 +97,11 @@ export default function ProposalPage() {
     if (!response.ok) throw new Error(json.error || "Could not read proposals");
     // The leads picked with "Ready for draft" on Prospects open first, on every visit, until they are emailed.
     const picked = json.records.filter(isPicked).sort((a, b) => pickedRank(a) - pickedRank(b));
-    const openPicked = firstLoad.current && (picked.length > 0 || new URLSearchParams(window.location.search).get("filter") === "PICKED");
+    // A filter in the address wins (Websites links to ?filter=WEBSITE); otherwise the picked leads open first.
+    const urlFilter = firstLoad.current ? new URLSearchParams(window.location.search).get("filter") || "" : "";
+    const openPicked = firstLoad.current && (urlFilter === "PICKED" || (!urlFilter && picked.length > 0));
     if (openPicked) setFilter("PICKED");
+    else if (["WEBSITE", "DRAFT", "APPROVED"].includes(urlFilter)) setFilter(urlFilter);
     firstLoad.current = false;
     setPayload(json);
     setSelectedId(previous => {
@@ -163,6 +166,7 @@ export default function ProposalPage() {
     if (filter === "READY") return matches && row.eligible && !row.draft;
     if (filter === "PICKED") return matches && isPicked(row);
     if (filter === "DRAFT") return matches && Boolean(row.draft);
+    if (filter === "WEBSITE") return matches && Boolean(row.draft?.evidence_hash?.startsWith("demo:"));
     if (filter === "APPROVED") return matches && row.approved;
     if (filter === "RESEARCH") return matches && !row.eligible;
     if (filter === "CONTACTED") return matches && row.stage !== "not_contacted";
@@ -404,6 +408,7 @@ export default function ProposalPage() {
               <option value="PICKED">Ready to write (picked)</option>
               <option value="READY">Evidence found, no draft yet</option>
               <option value="DRAFT">Saved drafts</option>
+              <option value="WEBSITE">Website emails (with a demo)</option>
               <option value="APPROVED">Approved for outreach</option>
               <option value="RESEARCH">Needs research</option>
               <option value="CONTACTED">Emailed</option>
@@ -482,7 +487,7 @@ export default function ProposalPage() {
                 <select value={service} onChange={e => setService(e.target.value as OfferId)} disabled={busy || selected.draft?.status === "APPROVED"}>
                   {legacyLabels[service] && <option value={service}>{legacyLabels[service]}</option>}
                   {options.map(opt => <option key={opt.id} value={opt.id} disabled={!selected.services.includes(opt.id)}>
-                    {opt.label}{payload?.onlyService && payload.onlyService !== opt.id ? " (off: Only pitch in Settings > My business)" : selected.services[0] === opt.id ? " (best match)" : selected.services.includes(opt.id) ? "" : selected.services.length ? " (nothing on their site points to this)" : " (research the prospect first)"}
+                    {opt.label}{opt.id === "web_development" && selected.draft?.evidence_hash?.startsWith("demo:") ? " (website email with the demo, from Websites)" : payload?.onlyService && payload.onlyService !== opt.id ? " (off: Only pitch in Settings > My business)" : selected.services[0] === opt.id ? " (best match)" : selected.services.includes(opt.id) ? "" : selected.services.length ? " (nothing on their site points to this)" : " (research the prospect first)"}
                   </option>)}
                 </select>
               </label>

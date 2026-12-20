@@ -169,3 +169,18 @@ describe("the Websites list and speed checks", () => {
     await assert.rejects(web.pageSpeed("https://cafe-chic.de/", "KEY", limited), /daily limit/);
   });
 });
+
+describe("Websites search over several cities", () => {
+  test("several cities typed: kinds mixed with cities, at most 6 searches", () => {
+    const plan = web.websitesPlan({ trades: ["Friseur", "Maler"], city: "Düsseldorf, Köln; Essen, düsseldorf", country: "Germany", perSearch: 20, emailOnly: false });
+    assert.deepEqual(plan.searches.map(s => `${s.industry}@${s.city}`),
+      ["Friseur@Düsseldorf", "Maler@Düsseldorf", "Friseur@Köln", "Maler@Köln", "Friseur@Essen", "Maler@Essen"]);
+  });
+  test("no city: the biggest cities of the country are picked", () => {
+    const plan = web.websitesPlan({ trades: ["plumber"], city: "", country: "United Kingdom", perSearch: 20, emailOnly: false });
+    assert.equal(plan.searches.length, 6);
+    assert.ok(plan.searches.every(s => s.country === "United Kingdom"));
+    assert.deepEqual(plan.searches.slice(0, 2).map(s => s.city), ["London", "Manchester"]);
+    assert.match(plan.summary, /biggest cities in United Kingdom/);
+  });
+});

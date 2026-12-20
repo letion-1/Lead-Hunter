@@ -6,6 +6,7 @@
 // optional phone speed check, and turns that into a plain "needs a website" score with the
 // reasons, and a "can they pay?" hint. Nothing contacts the business.
 import { database, now } from "./db";
+import { requestedMarket } from "./hunt";
 import { setting } from "./settings";
 
 type Fetch = typeof fetch;
@@ -327,15 +328,38 @@ export const SUGGESTED_TRADES = {
   en: ["hair salon", "nail salon", "barber", "painter", "electrician", "roofer", "plumber", "auto repair", "restaurant", "cleaning service", "landscaper", "moving company"],
 };
 
-/** The hunt plan the Websites page starts: every trade in the city, without an email filter. */
+/** Up to 6 searches: every trade in every city, taken in turns so each trade and each city gets a share. */
+export function searchPairs(trades: string[], cities: string[], max = 6): { industry: string; city: string }[] {
+  const pairs: { industry: string; city: string }[] = [];
+  // Kind 1 in city 1, kind 2 in city 1, ..., then the same kinds in city 2, and so on.
+  for (let round = 0; pairs.length < max && round < trades.length * cities.length; round++) {
+    pairs.push({ industry: trades[round % trades.length], city: cities[Math.floor(round / trades.length) % cities.length] });
+  }
+  return pairs;
+}
+
+const unique = (list: string[]) => {
+  const seen = new Set<string>();
+  return list.map(t => t.replace(/\s+/g, " ").trim()).filter(t => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+};
+
+/**
+ * The hunt plan the Websites page starts: the trades in the cities typed (several, comma separated),
+ * or, with no city, the biggest cities of the country. At most 6 searches, no email filter by default.
+ */
 export function websitesPlan(input: { trades: string[]; city: string; country: string; perSearch: number; emailOnly: boolean }) {
-  const trades = [...new Set(input.trades.map(t => t.replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 6);
+  const trades = unique(input.trades).slice(0, 6);
+  const country = input.country || "Germany";
+  const typed = unique(input.city.split(/[,;]/)).slice(0, 6);
+  const cities = typed.length ? typed : (requestedMarket(country)?.cities || []).slice(0, Math.max(2, Math.ceil(6 / Math.max(1, trades.length))));
+  const pairs = searchPairs(trades, cities);
+  const where = typed.length ? cities.join(", ") : `the biggest cities in ${country} (${cities.slice(0, 6).join(", ")})`;
   return {
-    question: `Businesses that need a website: ${trades.join(", ")} in ${input.city}`,
-    summary: `Looking for ${trades.join(", ")} in ${input.city} and checking who has no website or a weak one.`,
+    question: `Businesses that need a website: ${trades.join(", ")} in ${where}`.slice(0, 400),
+    summary: `Looking for ${trades.join(", ")} in ${where} and checking who has no website or a weak one.`.slice(0, 600),
     service: "web_development", perSearch: input.perSearch, source: "starter", purpose: "websites",
     // Businesses without a website rarely show an email, so they are kept unless the person asks otherwise.
     emailOnly: input.emailOnly,
-    searches: trades.map(industry => ({ industry, city: input.city, country: input.country || "Germany", why: "Checking who needs a new website." })),
+    searches: pairs.map(p => ({ ...p, country, why: "Checking who needs a new website." })),
   };
 }

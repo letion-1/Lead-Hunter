@@ -173,7 +173,7 @@ export default function WebsitesPage() {
       <section className="opp-run">
         <div>
           <h2>Find businesses that need a website</h2>
-          <p className="muted">Pick up to 6 kinds of business and a city. Lead Hunter searches Google Maps, adds the ones not in your list yet, then checks their websites.</p>
+          <p className="muted">Pick kinds of business and one or more cities (separate them with commas), or leave the city empty to search the biggest cities in the country. Up to 6 searches run, mixing kinds and cities. Lead Hunter searches Google Maps, adds the ones not in your list yet, then checks their websites.</p>
         </div>
         {hunt && (data?.huntActive ? <div className="opp-progress" role="status">
           <strong>{hunt.step || "Working"}</strong>
@@ -187,7 +187,7 @@ export default function WebsitesPage() {
           <label>Other kinds <input value={custom} onChange={e => setCustom(e.target.value)} placeholder={english ? "e.g. dog groomer, florist" : "z. B. Hundesalon, Florist"} maxLength={140}/></label>
         </div>
         <div className="opp-run-controls">
-          <label>City <input value={city} onChange={e => setCity(e.target.value)} placeholder={english ? "e.g. Manchester" : "z. B. Düsseldorf"} maxLength={70}/></label>
+          <label>Cities <input value={city} onChange={e => setCity(e.target.value)} placeholder={english ? "e.g. Manchester, Leeds (empty = biggest cities)" : "z. B. Düsseldorf, Köln (leer = größte Städte)"} maxLength={300}/></label>
           <label>Country
             <select value={country} onChange={e => { setCountry(e.target.value); setPicked([]); }}>
               {COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
@@ -199,7 +199,7 @@ export default function WebsitesPage() {
             </select>
           </label>
           <label className="opp-check"><input type="checkbox" checked={emailOnly} onChange={e => setEmailOnly(e.target.checked)}/> Only businesses with an email</label>
-          <button type="button" className="button-gold" disabled={starting || busy || !city.trim() || (!picked.length && !custom.trim())} onClick={() => void startSearch()}>{starting ? "Starting…" : "Find businesses"}</button>
+          <button type="button" className="button-gold" disabled={starting || busy || (!picked.length && !custom.trim())} onClick={() => void startSearch()}>{starting ? "Starting…" : "Find businesses"}</button>
         </div>
         <small className="muted">Businesses without a website often have no email either, so they are kept: you can call or message them. Tick the box to keep only those with an email.</small>
       </section>

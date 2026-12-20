@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     if (body.action === "search") {
       const trades = Array.isArray(body.trades) ? body.trades.map(String) : [];
       const city = String(body.city ?? "").trim();
-      if (!trades.length || !city) return Response.json({ error: "Pick at least one kind of business and type a city." }, { status: 400 });
+      if (!trades.length) return Response.json({ error: "Pick at least one kind of business." }, { status: 400 });
       const plan = websitesPlan({ trades, city, country: String(body.country ?? "Germany").trim(), perSearch: Number(body.perSearch) || 20, emailOnly: body.emailOnly === true });
       return Response.json({ hunt: await startHunt(plan) }, { status: 202, headers: noStore });
     }

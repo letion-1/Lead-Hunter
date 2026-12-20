@@ -6,8 +6,9 @@ import { NextResponse, type NextRequest } from "next/server";
 export function proxy(request: NextRequest) {
   if (process.env.LEAD_HUNTER_MODE !== "hosted") return NextResponse.next();
   const { pathname } = request.nextUrl;
-  // /s/ is the public link of an approved demo website (Websites service): no sign-in.
-  if (pathname === "/login" || pathname.startsWith("/api/") || pathname.startsWith("/s/")) return NextResponse.next();
+  // /s/ is the public link of an approved demo website, /p/ of an approved proposal or invoice
+  // (Websites service): no sign-in.
+  if (pathname === "/login" || pathname.startsWith("/api/") || pathname.startsWith("/s/") || pathname.startsWith("/p/")) return NextResponse.next();
   if (request.cookies.get("lh_session")?.value) return NextResponse.next();
   const url = request.nextUrl.clone();
   url.pathname = "/login";

@@ -129,6 +129,29 @@ describe("making, approving and showing a demo", () => {
     assert.equal(photos.length, 1);
     assert.equal(photos[0].credit, "Jo");
   });
+
+  test("Unsplash photos when there is no Pexels key: their image server only, credited, use counted", async () => {
+    process.env.UNSPLASH_ACCESS_KEY = "u";
+    const calls: string[] = [];
+    const fake = (async (url: string, init?: RequestInit) => {
+      calls.push(url);
+      assert.equal((init?.headers as Record<string, string>).Authorization, "Client-ID u");
+      if (url.includes("/download")) return Response.json({ url: "x" });
+      return Response.json({ results: [
+        { urls: { raw: "https://images.unsplash.com/photo-1?ixid=a" }, alt_description: "salon chair", user: { name: "Mia", links: { html: "https://unsplash.com/@mia" } },
+          links: { download_location: "https://api.unsplash.com/photos/1/download?ixid=a" } },
+        { urls: { raw: "https://evil.example/x.jpg" }, user: { name: "Bad" } },
+      ] });
+    }) as unknown as typeof fetch;
+    const photos = await demo.stockPhotos("hair salon", fake);
+    delete process.env.UNSPLASH_ACCESS_KEY;
+    assert.equal(photos.length, 1);
+    assert.match(photos[0].url, /^https:\/\/images\.unsplash\.com\/photo-1\?ixid=a&w=1800/);
+    assert.equal(photos[0].source, "unsplash");
+    assert.match(photos[0].credit_url, /utm_source=lead_hunter&utm_medium=referral/);
+    assert.ok(calls.some(url => url.startsWith("https://api.unsplash.com/photos/1/download")), "the use is counted");
+    assert.match(calls[0], /^https:\/\/api\.unsplash\.com\/search\/photos\?/);
+  });
 });
 
 describe("the new look (10k-websites rules)", () => {

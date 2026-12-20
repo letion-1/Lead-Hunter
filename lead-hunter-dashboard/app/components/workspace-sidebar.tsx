@@ -25,6 +25,7 @@ const navigation: { section: string; items: NavItem[] }[] = [
     { href: "/research", label: "AI Research", icon: "flask", hint: "Gather evidence" },
     { href: "/proposals", label: "Outreach", icon: "paperplane", hint: "Write, approve and send first emails" },
     { href: "/replies", label: "Replies & pipeline", icon: "inbox", hint: "Replies, follow-ups, deals" },
+    { href: "/websites/clients", label: "Website clients", icon: "globe", hint: "Proposals, invoices, care plans" },
     { href: "/social", label: "Social", icon: "megaphone", hint: "Posts, videos, publishing" },
     { href: "/ads", label: "Ads", icon: "target", hint: "Competitor research, Meta campaigns" },
   ] },

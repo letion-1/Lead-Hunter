@@ -7,7 +7,7 @@ import { readResearchJob, startResearch } from "../../lib/research-runner";
 import { setting } from "../../lib/settings";
 import { currentTenant } from "../../lib/tenant";
 import { database } from "../../lib/db";
-import { aiPhotoOn } from "../../lib/demo-site";
+import { aiPhotoOn, stockPhotosOn } from "../../lib/demo-site";
 import { usableEmails } from "../../lib/email-quality";
 import { bookingLink } from "../../lib/website-email";
 import { contentHash, demoStillPublished } from "../../proposal-store";
@@ -24,7 +24,7 @@ export async function GET(request: Request) {
     const [leads, hunt, research, requests] = await Promise.all([websiteLeads(), readHunt(), readResearchJob(), demoRequests()]);
     return Response.json({
       leads, emails: await emailState(), requests, booking: bookingLink(setting("BOOKING_URL")), speedKey: speedKeySet(), trades: SUGGESTED_TRADES,
-      workspace: currentTenant()?.slug || "default", aiConfigured: Boolean(setting("OPENROUTER_API_KEY")), photosConfigured: Boolean(setting("PEXELS_API_KEY")), aiPhoto: aiPhotoOn(),
+      workspace: currentTenant()?.slug || "default", aiConfigured: Boolean(setting("OPENROUTER_API_KEY")), photosConfigured: stockPhotosOn(), aiPhoto: aiPhotoOn(),
       // The last search started from this page (the Ask box's own searches are shown there).
       hunt: hunt?.plan.purpose === "websites" ? hunt : null, huntActive: isActive(hunt), otherHunt: Boolean(hunt && isActive(hunt) && hunt.plan.purpose !== "websites"),
       research: research ? { status: research.status, total: research.total, done: research.done } : null,

@@ -13,6 +13,7 @@ import { usableEmails } from "./lib/email-quality";
 import { siteKind, websiteNeed, readSpeedChecks, type ResearchFacts } from "./lib/website-need";
 import { composeWebsiteEmail, senderKey } from "./lib/website-email";
 import { readDraft, saveNewDraft, senderName, type Proposal } from "./proposal-store";
+import { readToken, sendMail } from "./lib/outlook";
 
 /** The public link of a demo, on this Lead Hunter's address. */
 export const demoUrl = (origin: string, workspace: string, slug: string) => `${origin.replace(/\/$/, "")}/s/${workspace}/${slug}`;
@@ -85,7 +86,7 @@ export type FormResult = { ok: true } | { ok: false; error: "invalid" | "busy" }
  * Save an owner's answer from their published demo. It also lands on Replies & pipeline as
  * an Interested reply, which stops follow-ups. Nothing is sent back to them automatically.
  */
-export async function saveDemoRequest(demo: DemoRow, form: Record<string, unknown>, visitor: string): Promise<FormResult> {
+export async function saveDemoRequest(demo: DemoRow, form: Record<string, unknown>, visitor: string, alert: Alert = { origin: "" }): Promise<FormResult> {
   // A field people can't see: only bots fill it in. Pretend it worked.
   if (clean(form.company_site, 200)) return { ok: true };
   const email = clean(form.email, 254).toLowerCase();
@@ -111,7 +112,40 @@ export async function saveDemoRequest(demo: DemoRow, form: Record<string, unknow
   await db.run(`INSERT INTO replies (lead_number, kind, outcome, from_email, subject, snippet, received_at, source, message_id, actor, created_at)
     VALUES (?, 'reply', 'interested', ?, ?, ?, ?, 'manual', NULL, 'Demo website form', ?)`,
   [demo.lead_number, row.email, "Make this website mine", summary.slice(0, 4000), stamp, stamp]);
+  await alertOwner(demo, summary, alert);
   return { ok: true };
+}
+
+type Alert = { origin: string; send?: (to: string, subject: string, body: string) => Promise<void> };
+
+/** Where the alert goes: your own connected Outlook mailbox. Never the business that filled in the form. */
+export function alertAddress(): string {
+  const account = (readToken()?.account || "").trim().toLowerCase();
+  return EMAIL.test(account) ? account : "";
+}
+
+/**
+ * Tell you straight away that an owner wants their website: one email to your own mailbox.
+ * Best effort: the owner's answer is already saved, so a failed alert never fails the form.
+ * Turn it off with DEMO_REQUEST_ALERT=0.
+ */
+async function alertOwner(demo: DemoRow, summary: string, alert: Alert): Promise<void> {
+  if (setting("DEMO_REQUEST_ALERT") === "0") return;
+  const to = alertAddress();
+  if (!to) return;
+  const business = demo.content?.name || demo.lead_number;
+  const link = alert.origin ? `${alert.origin.replace(/\/$/, "")}/websites` : "";
+  const body = [
+    `${business} wants their website.`, "",
+    summary, "",
+    ...(link ? [`See it in Lead Hunter: ${link}`] : []),
+    "They are now marked Interested in Replies & pipeline, and their follow-up emails have stopped.",
+  ].join("\n");
+  try {
+    await (alert.send || sendMail)(to, `New website request: ${business}`, body);
+  } catch (error) {
+    console.warn("Website request alert not sent:", error instanceof Error ? error.message : error);
+  }
 }
 
 export async function demoRequests(): Promise<DemoRequest[]> {

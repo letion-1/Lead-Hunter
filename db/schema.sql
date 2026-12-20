@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '13');
-UPDATE schema_meta SET value = '13' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 13;
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '14');
+UPDATE schema_meta SET value = '14' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 14;
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -446,3 +446,44 @@ CREATE TABLE IF NOT EXISTS demo_requests (
   created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS demo_requests_lead ON demo_requests (lead_number, created_at);
+
+-- Schema 14: Websites service, Phase 4. Proposals and invoices for website clients.
+-- data is JSON (customer, line items, care plan, notes; see app/client-docs.ts). A person
+-- approves the exact content (approved_hash) before it can be sent or opened at its public
+-- link (/p/<workspace>/<token>). Invoices get their number when approved. Any edit after
+-- approval drops it back to DRAFT. Nothing is sent without a person clicking Send.
+CREATE TABLE IF NOT EXISTS client_docs (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_number   TEXT NOT NULL REFERENCES prospects (lead_number) ON DELETE CASCADE,
+  kind          TEXT NOT NULL CHECK (kind IN ('proposal', 'invoice')),
+  number        TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED', 'SENT', 'ACCEPTED', 'PAID', 'VOID')),
+  language      TEXT NOT NULL DEFAULT 'de' CHECK (language IN ('en', 'de')),
+  data          TEXT NOT NULL DEFAULT '{}',
+  token         TEXT NOT NULL UNIQUE,
+  source        TEXT NOT NULL DEFAULT '',     -- '', 'proposal:<id>' or 'care:<YYYY-MM>'
+  approved_hash TEXT NOT NULL DEFAULT '',
+  approved_by   TEXT NOT NULL DEFAULT '',
+  approved_at   TEXT NOT NULL DEFAULT '',
+  sent_to       TEXT NOT NULL DEFAULT '',
+  sent_at       TEXT NOT NULL DEFAULT '',
+  accepted_at   TEXT NOT NULL DEFAULT '',
+  accepted_by   TEXT NOT NULL DEFAULT '',
+  paid_at       TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS client_docs_lead ON client_docs (lead_number, kind);
+
+-- Schema 14: monthly care plans (hosting, updates, small changes) of website clients.
+-- Each month Lead Hunter drafts that month's invoice; a person approves and sends it.
+CREATE TABLE IF NOT EXISTS care_plans (
+  lead_number    TEXT PRIMARY KEY REFERENCES prospects (lead_number) ON DELETE CASCADE,
+  label          TEXT NOT NULL DEFAULT '',
+  monthly        REAL NOT NULL DEFAULT 0,
+  currency       TEXT NOT NULL DEFAULT 'EUR',
+  active         INTEGER NOT NULL DEFAULT 1,
+  started_at     TEXT NOT NULL,
+  last_invoiced  TEXT NOT NULL DEFAULT '',     -- YYYY-MM of the last drafted care invoice
+  updated_at     TEXT NOT NULL
+);

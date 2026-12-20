@@ -3,7 +3,7 @@
 // The AI (OpenRouter) writes the words from the business's public Google listing and, when
 // we read it, its current website. Facts it can't know (phone, address, rating) come straight
 // from the listing, never from the AI. Without an AI key a trade template writes the words.
-// Photos are stock photos from Pexels when PEXELS_API_KEY is set.
+// Photos are stock photos from Pexels (PEXELS_API_KEY) or Unsplash (UNSPLASH_ACCESS_KEY) when a key is set.
 //
 // A demo is a DRAFT until a person approves this exact content; only then does its public
 // link (/s/<workspace>/<slug>) show it. Any rebuild drops it back to DRAFT. Nothing here
@@ -22,7 +22,7 @@ import { currentTenant } from "./tenant";
 type Fetch = typeof fetch;
 export type Language = "en" | "de";
 export type Group = "beauty" | "trades" | "food" | "health" | "auto" | "general";
-export type Photo = { url: string; alt: string; credit: string; credit_url: string; ai?: boolean };
+export type Photo = { url: string; alt: string; credit: string; credit_url: string; ai?: boolean; source?: "pexels" | "unsplash" };
 export type Card = { title: string; text: string };
 export type DemoContent = {
   name: string; category: string; group: Group;
@@ -265,17 +265,54 @@ export async function aiContent(facts: Facts, note: string, http: Fetch = fetch)
 
 // ------------------------------------------------------------------ stock photos
 
+/** Stock photos for the demo: Pexels when PEXELS_API_KEY is set, else Unsplash with UNSPLASH_ACCESS_KEY, else none. */
 export async function stockPhotos(query: string, http: Fetch = fetch): Promise<Photo[]> {
-  const key = setting("PEXELS_API_KEY");
-  if (!key || !query) return [];
+  if (!query) return [];
+  if (setting("PEXELS_API_KEY")) return pexelsPhotos(query, http);
+  if (setting("UNSPLASH_ACCESS_KEY")) return unsplashPhotos(query, http);
+  return [];
+}
+
+export const stockPhotosOn = () => Boolean(setting("PEXELS_API_KEY") || setting("UNSPLASH_ACCESS_KEY"));
+
+async function pexelsPhotos(query: string, http: Fetch): Promise<Photo[]> {
   try {
     const url = `https://api.pexels.com/v1/search?${new URLSearchParams({ query, per_page: "6", orientation: "landscape" })}`;
-    const response = await http(url, { headers: { Authorization: key }, signal: AbortSignal.timeout(12_000) });
+    const response = await http(url, { headers: { Authorization: setting("PEXELS_API_KEY") || "" }, signal: AbortSignal.timeout(12_000) });
     if (!response.ok) return [];
     const json = await response.json() as { photos?: { src?: { large2x?: string; large?: string }; alt?: string; photographer?: string; photographer_url?: string }[] };
     return (json.photos || []).map(p => ({
       url: safeHttp(p.src?.large2x || p.src?.large || ""), alt: plain(p.alt, 140), credit: plain(p.photographer, 80), credit_url: safeHttp(p.photographer_url || ""),
+      source: "pexels" as const,
     })).filter(p => p.url.startsWith("https://images.pexels.com/")).slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+// Unsplash's rules: show their image links as given (hotlinked), credit the photographer and
+// Unsplash with these referral links, and tell Unsplash when a photo is used ("download").
+const UTM = "utm_source=lead_hunter&utm_medium=referral";
+const withUtm = (raw: string) => { const url = safeHttp(raw); return url ? `${url}${url.includes("?") ? "&" : "?"}${UTM}` : ""; };
+
+async function unsplashPhotos(query: string, http: Fetch): Promise<Photo[]> {
+  const headers = { Authorization: `Client-ID ${setting("UNSPLASH_ACCESS_KEY")}`, "Accept-Version": "v1" };
+  try {
+    const url = `https://api.unsplash.com/search/photos?${new URLSearchParams({ query, per_page: "6", orientation: "landscape", content_filter: "high" })}`;
+    const response = await http(url, { headers, signal: AbortSignal.timeout(12_000) });
+    if (!response.ok) return [];
+    const json = await response.json() as { results?: { urls?: { raw?: string; regular?: string }; alt_description?: string; description?: string;
+      user?: { name?: string; links?: { html?: string } }; links?: { download_location?: string } }[] };
+    const picked = (json.results || []).map(p => {
+      const raw = safeHttp(p.urls?.raw || "");
+      const sized = raw ? `${raw}${raw.includes("?") ? "&" : "?"}w=1800&q=80&fit=max&auto=format` : safeHttp(p.urls?.regular || "");
+      return { photo: { url: sized, alt: plain(p.alt_description || p.description, 140), credit: plain(p.user?.name, 80), credit_url: withUtm(p.user?.links?.html || ""),
+        source: "unsplash" as const }, track: safeHttp(p.links?.download_location || "") };
+    }).filter(p => p.photo.url.startsWith("https://images.unsplash.com/")).slice(0, 5);
+    // Count the use, as Unsplash asks. Best effort: a failure never stops the demo.
+    await Promise.all(picked.map(p => p.track.startsWith("https://api.unsplash.com/")
+      ? http(p.track, { headers, signal: AbortSignal.timeout(8_000) }).catch(() => undefined) : undefined));
+    return picked.map(p => p.photo);
   } catch {
     return [];
   }

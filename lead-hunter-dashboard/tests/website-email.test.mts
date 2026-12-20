@@ -170,4 +170,30 @@ describe("Make this website mine", () => {
     await store.markRequestsSeen([saved.id]);
     assert.equal((await store.demoRequests()).find(r => r.id === saved.id)?.status, "seen");
   });
+
+  test("an answer emails an alert to your own connected mailbox only, and a failed alert never fails the form", async () => {
+    const { writeConnection } = await import("../app/lib/connections.ts");
+    const row = (await demo.demoFor(LEAD))!;
+    await db.database().run("DELETE FROM demo_requests");
+    const sent: { to: string; subject: string; body: string }[] = [];
+    const send = async (to: string, subject: string, body: string) => { sent.push({ to, subject, body }); };
+
+    assert.equal(store.alertAddress(), "", "no Outlook connected: no alert");
+    await store.saveDemoRequest(row, { email: "x@y.de" }, "7.7.7.1", { origin: "https://lh.example", send });
+    assert.equal(sent.length, 0);
+
+    await writeConnection("microsoft.json", JSON.stringify({ access_token: "t", refresh_token: "r", expires_at: Date.now() + 3600_000, account: "Team@Agency.example" }));
+    const ok = await store.saveDemoRequest(row, { name: "Ben", email: "ben@owner.example", package: "small", care: "no" }, "7.7.7.2",
+      { origin: "https://lh.example/", send });
+    assert.deepEqual(ok, { ok: true });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, "team@agency.example", "goes to your mailbox, never the owner");
+    assert.match(sent[0].subject, /^New website request: /);
+    assert.match(sent[0].body, /ben@owner\.example/);
+    assert.match(sent[0].body, /https:\/\/lh\.example\/websites/);
+
+    const failing = async () => { throw new Error("Outlook down"); };
+    assert.deepEqual(await store.saveDemoRequest(row, { email: "c@d.de" }, "7.7.7.3", { origin: "", send: failing }), { ok: true });
+    await writeConnection("microsoft.json", null);
+  });
 });

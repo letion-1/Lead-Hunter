@@ -339,7 +339,7 @@ ${faq.length ? `<section id="fragen" class="alt"><div class="wrap">
 </div></section>
 ${options.owner ? ownerSection(content, w, options.owner) : ""}
 </main>
-<footer><div class="wrap"><span>© ${new Date().getFullYear()} ${name}</span><span>${credits.length ? `${w.photos}: ${credits.slice(0, 3).map(p => p.credit_url ? `<a href="${esc(p.credit_url)}" target="_blank" rel="noopener">${esc(p.credit)}</a>` : esc(p.credit)).join(", ")} / Pexels · ` : ""}${esc(options.agency)}</span></div></footer>
+<footer><div class="wrap"><span>© ${new Date().getFullYear()} ${name}</span><span>${credits.length ? `${w.photos}: ${credits.slice(0, 3).map(p => p.credit_url ? `<a href="${esc(p.credit_url)}" target="_blank" rel="noopener">${esc(p.credit)}</a>` : esc(p.credit)).join(", ")} / ${credits.some(p => p.source === "unsplash") ? `<a href="https://unsplash.com/?utm_source=lead_hunter&amp;utm_medium=referral" target="_blank" rel="noopener">Unsplash</a>` : "Pexels"} · ` : ""}${esc(options.agency)}</span></div></footer>
 ${callButton("btn mobile-call")}
 <script>
 (function(){

@@ -1001,3 +1001,21 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .web-request-list p{margin:0}
 .web-request-list blockquote{margin:2px 0;padding:8px 12px;border-left:3px solid var(--gold,#c3a46a);white-space:pre-wrap;font-size:14px}
 .web-request-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+
+/* Website clients (Phase 4): proposals, invoices, care plans */
+.opp-card.client-card{grid-template-columns:1fr}
+.client-editor{flex-basis:100%;display:grid;gap:12px;margin:6px 0 4px;padding:14px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:14px}
+.client-editor label{display:grid;gap:4px;font-size:13px}
+.client-editor input,.client-editor textarea,.client-editor select{font:inherit;font-size:14px;padding:8px 10px;border-radius:10px;border:1px solid var(--line,rgba(255,255,255,.16));background:transparent;color:inherit}
+.client-editor .opp-check{display:flex;align-items:center;gap:8px}
+.client-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px 14px;align-items:end}
+.client-grid .wide,.client-editor>.wide{grid-column:1/-1}
+.client-items{width:100%;border-collapse:collapse}
+.client-items th{text-align:left;font-size:12px;font-weight:600;opacity:.7;padding:4px 6px}
+.client-items td{padding:4px 6px;vertical-align:top}
+.client-items td input,.client-items td textarea{width:100%}
+.opp-chip.client-draft{background:rgba(195,164,106,.16)}
+.opp-chip.client-accepted,.opp-chip.client-paid{background:rgba(47,122,79,.2)}
+.opp-chip.client-void{opacity:.6}
+.client-card .opp-chip{margin-right:8px}
+.opp-list+.opp-run{margin-top:16px}

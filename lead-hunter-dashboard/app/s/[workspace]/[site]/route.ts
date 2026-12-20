@@ -5,7 +5,7 @@ import { agencyName, demoBySlug, contentHash, publicDemo } from "../../../lib/de
 import { renderDemo } from "../../../lib/demo-render";
 import { loadSettings, setting } from "../../../lib/settings";
 import { bookingLink } from "../../../lib/website-email";
-import { saveDemoRequest } from "../../../website-outreach";
+import { publicOrigin, saveDemoRequest } from "../../../website-outreach";
 import { runAs } from "../../../lib/tenant";
 
 const NOT_FOUND = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Not found</title></head>
@@ -58,7 +58,7 @@ export async function POST(request: Request, context: { params: Promise<{ worksp
     let form: Record<string, unknown> = {};
     try { form = Object.fromEntries((await request.formData()).entries()); } catch { return html(NOT_FOUND, 400); }
     const visitor = (request.headers.get("x-forwarded-for") || "").split(",")[0].trim() || request.headers.get("x-real-ip") || "unknown";
-    const outcome = await saveDemoRequest(demo, form, visitor);
+    const outcome = await saveDemoRequest(demo, form, visitor, { origin: publicOrigin(request) });
     const result = outcome.ok ? "sent" : outcome.error;
     // Back to the page (a normal link), so a reload does not send the form twice.
     return new Response(null, { status: 303, headers: { Location: `/s/${workspace}/${demo.slug}?r=${result}#mine`, "Cache-Control": "no-store" } });

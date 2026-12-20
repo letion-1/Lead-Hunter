@@ -275,6 +275,7 @@ export default function WebsitesPage() {
               {r.phone && <a className="button-quiet" href={`tel:${r.phone.replace(/[^\d+]/g, "")}`}>Call</a>}
               {data.booking && <button type="button" className="button-quiet" onClick={() => void navigator.clipboard.writeText(data.booking).then(() => setNote("Booking link copied."))}>Copy booking link</button>}
               {r.status === "new" && <button type="button" className="button-quiet" onClick={() => void markSeen([r.id])}>Mark as seen</button>}
+              <Link className="button-quiet" href="/websites/clients">Make the proposal</Link>
             </div>
           </li>)}
         </ul>
@@ -379,7 +380,7 @@ export default function WebsitesPage() {
         </div>
         {data && (!data.aiConfigured || !data.photosConfigured) && <small className="muted">
           {!data.aiConfigured && "Without an OpenRouter key the words come from a template for the trade. "}
-          {!data.photosConfigured && <>For photos, add a free <a href="https://www.pexels.com/api/" target="_blank" rel="noreferrer">Pexels API key</a> in <a href="/settings">Settings</a> (Pexels API key). Without it the demos use colour panels instead of photos.</>}
+          {!data.photosConfigured && <>For photos, add a free <a href="https://unsplash.com/oauth/applications" target="_blank" rel="noreferrer">Unsplash Access Key</a> in <a href="/settings">Settings</a> (Unsplash Access Key). Without it the demos use {data.aiPhoto ? "the AI hero photo and colour panels" : "colour panels"} instead of photos.</>}
         </small>}
       </section>
 

@@ -118,19 +118,7 @@ describe("making, approving and showing a demo", () => {
     assert.equal(await demo.demoFor(LEAD), null);
   });
 
-  test("stock photos only from Pexels' own image server", async () => {
-    process.env.PEXELS_API_KEY = "k";
-    const fake = (async () => Response.json({ photos: [
-      { src: { large2x: "https://images.pexels.com/photos/1/a.jpg" }, alt: "Salon", photographer: "Jo", photographer_url: "https://www.pexels.com/@jo" },
-      { src: { large2x: "https://evil.example/x.jpg" }, alt: "bad" },
-    ] })) as unknown as typeof fetch;
-    const photos = await demo.stockPhotos("hair salon", fake);
-    delete process.env.PEXELS_API_KEY;
-    assert.equal(photos.length, 1);
-    assert.equal(photos[0].credit, "Jo");
-  });
-
-  test("Unsplash photos when there is no Pexels key: their image server only, credited, use counted", async () => {
+  test("Unsplash photos: their image server only, credited, use counted", async () => {
     process.env.UNSPLASH_ACCESS_KEY = "u";
     const calls: string[] = [];
     const fake = (async (url: string, init?: RequestInit) => {

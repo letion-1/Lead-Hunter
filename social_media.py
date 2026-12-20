@@ -8,8 +8,7 @@ code or dependencies:
     one clip per script line, so every subtitle is timed exactly. Without a voice for
     that language (add one in Windows Settings > Time & language > Speech), or with
     --no-voice, the video has silent captions; add music when posting.
-  * visuals: portrait stock clips from Pexels when PEXELS_API_KEY is set (free key,
-    Pexels licence), otherwise branded colour cards.
+  * visuals: branded colour cards.
   * subtitles: each line is burned in as a caption, and an .srt file is written too.
 
 Usage:
@@ -17,7 +16,7 @@ Usage:
   python social_media.py video --spec spec.json --output short.mp4 [--no-voice]
 
 spec.json for image: {"headline": str, "points": [str], "format": "square"|"portrait"|"landscape"}
-spec.json for video: {"lines": [str], "language": "de"|"en", "query": str (stock footage search)}
+spec.json for video: {"lines": [str], "language": "de"|"en"}
 A status file <output>.json is written when the job ends: {"ok": bool, "error"?: str}.
 """
 from __future__ import annotations
@@ -30,8 +29,6 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import urllib.parse
-import urllib.request
 import wave
 from pathlib import Path
 
@@ -135,36 +132,6 @@ def wav_seconds(path: Path) -> float:
         return audio.getnframes() / float(audio.getframerate())
 
 
-def pexels_clips(query: str, count: int, work: Path) -> list[Path]:
-    """Download up to `count` portrait stock clips from Pexels. Empty without a key."""
-    key = os.environ.get("PEXELS_API_KEY", "")
-    if not key or not query.strip():
-        return []
-    url = "https://api.pexels.com/videos/search?" + urllib.parse.urlencode(
-        {"query": query, "orientation": "portrait", "size": "medium", "per_page": max(count, 3)})
-    request = urllib.request.Request(url, headers={"Authorization": key, "User-Agent": "lead-hunter"})
-    with urllib.request.urlopen(request, timeout=20) as response:
-        videos = json.load(response).get("videos", [])
-    clips = []
-    for video in videos:
-        files = [f for f in video.get("video_files", []) if f.get("file_type") == "video/mp4"
-                 and (f.get("height") or 0) >= 1280 and (f.get("height") or 0) > (f.get("width") or 0)]
-        if not files:
-            continue
-        best = min(files, key=lambda f: f.get("height") or 99999)
-        link = best.get("link", "")
-        if not link.startswith("https://"):
-            continue
-        target = work / f"stock{len(clips)}.mp4"
-        with urllib.request.urlopen(urllib.request.Request(link, headers={"User-Agent": "lead-hunter"}), timeout=60) as r, \
-                open(target, "wb") as out:
-            shutil.copyfileobj(r, out)
-        clips.append(target)
-        if len(clips) >= count:
-            break
-    return clips
-
-
 def srt_time(seconds: float) -> str:
     ms = int(round(seconds * 1000))
     return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
@@ -178,10 +145,6 @@ def make_video(spec: dict, output: Path, voice: bool = True) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         shutil.copy(font_file(), work / "font.ttf")
-        try:
-            clips = pexels_clips(spec.get("query", ""), len(lines), work)
-        except Exception:  # stock footage is optional; fall back to cards
-            clips = []
         segments, srt, start, voiced = [], [], 0.0, 0
         for index, line in enumerate(lines):
             audio = work / f"a{index}.wav"
@@ -196,8 +159,7 @@ def make_video(spec: dict, output: Path, voice: bool = True) -> dict:
                 f"drawbox=x=0:y=0:w=iw:h=14:color={GOLD}:t=fill", *captions,
                 *text_layers(work, f"b{index}_", [spec.get("brand", "INTRIGUE STUDIOS")], 34, 1790, color=GOLD)[0],
             ])
-            visual = ["-stream_loop", "-1", "-i", clips[index % len(clips)].name] if clips else \
-                ["-f", "lavfi", "-i", f"color=c={NAVY}:s=1080x1920:r=30"]
+            visual = ["-f", "lavfi", "-i", f"color=c={NAVY}:s=1080x1920:r=30"]
             segment = f"s{index}.mp4"
             run([ffmpeg(), "-y", *visual, "-i", audio.name, "-t", f"{seconds:.2f}", "-map", "0:v", "-map", "1:a",
                  "-vf", filters, "-af", "apad", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
@@ -209,7 +171,7 @@ def make_video(spec: dict, output: Path, voice: bool = True) -> dict:
         run([ffmpeg(), "-y", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "-movflags", "+faststart", "out.mp4"], work)
         shutil.move(str(work / "out.mp4"), output)
         output.with_suffix(".srt").write_text("\n".join(srt), encoding="utf-8")
-        return {"voice": voiced == len(lines), "stock": bool(clips), "seconds": round(start, 1)}
+        return {"voice": voiced == len(lines), "stock": False, "seconds": round(start, 1)}
 
 
 def main(argv: list[str] | None = None) -> int:

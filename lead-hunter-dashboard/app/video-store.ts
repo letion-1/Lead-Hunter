@@ -345,6 +345,11 @@ export async function saveSong(id: number, name: string, data: Buffer, seconds: 
   return { code: 200, project: updated as Project, note: `Song added${at}. Every shot is lip-synced to its part of it, and the finished video plays it.` };
 }
 
+/** Connector: a quick video's audio is a whole song; each run cuts its piece from `start` on the worker. */
+export async function setQuickAudioStart(id: number, start: number): Promise<void> {
+  await change(id, p => { if (p.settings.quick) Object.assign(p.settings, { song_cut: false, song_start: Math.max(0, Number(start) || 0) }); });
+}
+
 /** A photo of the artist's face, for every still and clip of a music video. */
 export async function saveFace(id: number, data: Buffer): Promise<Outcome> {
   const project = await readProject(id);

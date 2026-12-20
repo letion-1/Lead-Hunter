@@ -184,3 +184,16 @@ describe("Websites search over several cities", () => {
     assert.match(plan.summary, /biggest cities in United Kingdom/);
   });
 });
+
+describe("Websites search over several countries", () => {
+  test("biggest cities of each country in turns, trades in each country's words", () => {
+    const plan = web.websitesPlan({ trades: ["Friseur"], city: "ignored", countries: ["Germany", "United Kingdom"], perSearch: 20, emailOnly: false });
+    assert.equal(plan.searches.length, 6);
+    assert.deepEqual(plan.searches.slice(0, 4).map(s => `${s.industry}@${s.city}@${s.country}`),
+      ["Friseur@Düsseldorf@Germany", "hair salon@London@United Kingdom", "Friseur@Köln@Germany", "hair salon@Manchester@United Kingdom"]);
+    assert.equal(web.tradeFor("plumber", "Austria"), "Klempner");
+    assert.equal(web.tradeFor("Hundesalon", "United Kingdom"), "Hundesalon", "a kind typed by hand stays as typed");
+    assert.equal(web.SUGGESTED_TRADES.de.length, web.SUGGESTED_TRADES.en.length);
+    assert.equal(web.tradeFor("painter", "Germany"), "Maler");
+  });
+});

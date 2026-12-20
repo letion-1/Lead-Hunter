@@ -57,7 +57,7 @@ export default function WebsitesPage() {
   const [industry, setIndustry] = useState("");
 
   // Search form
-  const [country, setCountry] = useState("Germany");
+  const [countries, setCountries] = useState<string[]>(["Germany"]);
   const [city, setCity] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [custom, setCustom] = useState("");
@@ -106,7 +106,8 @@ export default function WebsitesPage() {
     return () => { cancelled = true; };
   }, [speedQueue]);
 
-  const english = ENGLISH.test(country);
+  const english = ENGLISH.test(countries[0] || "");
+  const several = countries.length > 1;
   const suggestions = data ? (english ? data.trades.en : data.trades.de) : [];
   const industries = useMemo(() => {
     const count = new Map<string, number>();
@@ -126,6 +127,9 @@ export default function WebsitesPage() {
   const toSpeed = useMemo(() => leads.filter(l => l.need.next === "speed" && l.need.level !== "high").slice(0, 30).map(l => l.lead_number), [leads]);
   const speedRunning = speedQueue.length > 0;
 
+  function toggleCountry(name: string) {
+    setCountries(list => list.includes(name) ? (list.length > 1 ? list.filter(c => c !== name) : list) : list.length >= 4 ? list : [...list, name]);
+  }
   function toggleTrade(trade: string) {
     setPicked(list => list.includes(trade) ? list.filter(t => t !== trade) : list.length >= 6 ? list : [...list, trade]);
   }
@@ -133,7 +137,7 @@ export default function WebsitesPage() {
     const trades = [...picked, ...custom.split(",").map(t => t.trim()).filter(Boolean)].slice(0, 6);
     setStarting(true); setError(""); setNote("");
     try {
-      await post({ action: "search", trades, city, country, perSearch, emailOnly });
+      await post({ action: "search", trades, city: several ? "" : city, countries, perSearch, emailOnly });
       setNote(data?.worker ? "Search started. Your PC worker runs it; this page updates by itself." : "Search started. This page updates by itself.");
       setTick(value => value + 1);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -173,7 +177,7 @@ export default function WebsitesPage() {
       <section className="opp-run">
         <div>
           <h2>Find businesses that need a website</h2>
-          <p className="muted">Pick kinds of business and one or more cities (separate them with commas), or leave the city empty to search the biggest cities in the country. Up to 6 searches run, mixing kinds and cities. Lead Hunter searches Google Maps, adds the ones not in your list yet, then checks their websites.</p>
+          <p className="muted">Pick kinds of business, one or more countries, and cities (separate them with commas). Leave the city empty, or pick several countries, to search the biggest cities. Up to 6 searches run, mixing kinds and cities. Lead Hunter searches Google Maps, adds the ones not in your list yet, then checks their websites.</p>
         </div>
         {hunt && (data?.huntActive ? <div className="opp-progress" role="status">
           <strong>{hunt.step || "Working"}</strong>
@@ -186,13 +190,13 @@ export default function WebsitesPage() {
         <div className="opp-run-controls">
           <label>Other kinds <input value={custom} onChange={e => setCustom(e.target.value)} placeholder={english ? "e.g. dog groomer, florist" : "z. B. Hundesalon, Florist"} maxLength={140}/></label>
         </div>
+        <div className="web-trades" role="group" aria-label="Countries (pick up to 4)">
+          <span className="muted web-group-label">Countries</span>
+          {COUNTRIES.map(c => <button key={c} type="button" className={`web-trade${countries.includes(c) ? " active" : ""}`} aria-pressed={countries.includes(c)} onClick={() => toggleCountry(c)}>{c}</button>)}
+        </div>
         <div className="opp-run-controls">
-          <label>Cities <input value={city} onChange={e => setCity(e.target.value)} placeholder={english ? "e.g. Manchester, Leeds (empty = biggest cities)" : "z. B. Düsseldorf, Köln (leer = größte Städte)"} maxLength={300}/></label>
-          <label>Country
-            <select value={country} onChange={e => { setCountry(e.target.value); setPicked([]); }}>
-              {COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </label>
+          {several ? <small className="muted">With several countries, Lead Hunter searches the biggest cities of each one, taking turns. The kinds of business you picked are searched in each country&apos;s own words (Friseur in Germany, hair salon in the UK).</small>
+            : <label>Cities <input value={city} onChange={e => setCity(e.target.value)} placeholder={english ? "e.g. Manchester, Leeds (empty = biggest cities)" : "z. B. Düsseldorf, Köln (leer = größte Städte)"} maxLength={300}/></label>}
           <label>Per kind
             <select value={perSearch} onChange={e => setPerSearch(Number(e.target.value))}>
               {[10, 20, 30, 50].map(n => <option key={n} value={n}>{n}</option>)}

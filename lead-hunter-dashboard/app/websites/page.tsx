@@ -54,6 +54,7 @@ export default function WebsitesPage() {
   const [tab, setTab] = useState<Tab>("high");
   const [hideContacted, setHideContacted] = useState(true);
   const [shown, setShown] = useState(SHOW_STEP);
+  const [industry, setIndustry] = useState("");
 
   // Search form
   const [country, setCountry] = useState("Germany");
@@ -107,7 +108,13 @@ export default function WebsitesPage() {
 
   const english = ENGLISH.test(country);
   const suggestions = data ? (english ? data.trades.en : data.trades.de) : [];
-  const leads = useMemo(() => (data?.leads || []).filter(lead => !(hideContacted && lead.contacted)), [data, hideContacted]);
+  const industries = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const lead of data?.leads || []) if (lead.category) count.set(lead.category, (count.get(lead.category) || 0) + 1);
+    return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [data]);
+  const leads = useMemo(() => (data?.leads || []).filter(lead => !(hideContacted && lead.contacted) && (!industry || lead.category === industry)),
+    [data, hideContacted, industry]);
   const counts = useMemo(() => ({
     high: leads.filter(l => l.need.level === "high").length,
     medium: leads.filter(l => l.need.level === "medium").length,
@@ -235,6 +242,12 @@ export default function WebsitesPage() {
         {(["high", "medium", "unknown", "all"] as Tab[]).map(value => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => { setTab(value); setShown(SHOW_STEP); }}>
           {value === "all" ? "All" : LEVEL_LABEL[value]}
         </button>)}
+        <label className="opp-check web-hide">Industry
+          <select value={industry} onChange={e => { setIndustry(e.target.value); setShown(SHOW_STEP); }}>
+            <option value="">All industries</option>
+            {industries.map(([name, n]) => <option key={name} value={name}>{name} ({n})</option>)}
+          </select>
+        </label>
         <label className="opp-check web-hide"><input type="checkbox" checked={hideContacted} onChange={e => setHideContacted(e.target.checked)}/> Hide businesses you already emailed</label>
       </div>
 
@@ -251,7 +264,7 @@ export default function WebsitesPage() {
               <div className="opp-head">
                 <div>
                   <h3>{lead.company}{lead.contacted && <span className="opp-chip web-contacted">Emailed before</span>}</h3>
-                  <p className="muted">{[lead.category, cityOf(lead.address), reviews].filter(Boolean).join(" · ")}</p>
+                  <p className="muted">{lead.category && <span className="opp-chip web-industry">{lead.category}</span>}{[cityOf(lead.address), reviews].filter(Boolean).join(" · ")}</p>
                 </div>
                 <div className={`opp-score web-score web-${lead.need.level}`} title="How much they need a new website, out of 100">
                   {lead.need.score === null ? <small>Not checked</small> : <><strong>{lead.need.score}</strong><small>/100</small></>}

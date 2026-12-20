@@ -169,3 +169,31 @@ describe("the Websites list and speed checks", () => {
     await assert.rejects(web.pageSpeed("https://cafe-chic.de/", "KEY", limited), /daily limit/);
   });
 });
+
+describe("Websites search over several cities", () => {
+  test("several cities typed: kinds mixed with cities, at most 6 searches", () => {
+    const plan = web.websitesPlan({ trades: ["Friseur", "Maler"], city: "Düsseldorf, Köln; Essen, düsseldorf", country: "Germany", perSearch: 20, emailOnly: false });
+    assert.deepEqual(plan.searches.map(s => `${s.industry}@${s.city}`),
+      ["Friseur@Düsseldorf", "Maler@Düsseldorf", "Friseur@Köln", "Maler@Köln", "Friseur@Essen", "Maler@Essen"]);
+  });
+  test("no city: the biggest cities of the country are picked", () => {
+    const plan = web.websitesPlan({ trades: ["plumber"], city: "", country: "United Kingdom", perSearch: 20, emailOnly: false });
+    assert.equal(plan.searches.length, 6);
+    assert.ok(plan.searches.every(s => s.country === "United Kingdom"));
+    assert.deepEqual(plan.searches.slice(0, 2).map(s => s.city), ["London", "Manchester"]);
+    assert.match(plan.summary, /biggest cities in United Kingdom/);
+  });
+});
+
+describe("Websites search over several countries", () => {
+  test("biggest cities of each country in turns, trades in each country's words", () => {
+    const plan = web.websitesPlan({ trades: ["Friseur"], city: "ignored", countries: ["Germany", "United Kingdom"], perSearch: 20, emailOnly: false });
+    assert.equal(plan.searches.length, 6);
+    assert.deepEqual(plan.searches.slice(0, 4).map(s => `${s.industry}@${s.city}@${s.country}`),
+      ["Friseur@Düsseldorf@Germany", "hair salon@London@United Kingdom", "Friseur@Köln@Germany", "hair salon@Manchester@United Kingdom"]);
+    assert.equal(web.tradeFor("plumber", "Austria"), "Klempner");
+    assert.equal(web.tradeFor("Hundesalon", "United Kingdom"), "Hundesalon", "a kind typed by hand stays as typed");
+    assert.equal(web.SUGGESTED_TRADES.de.length, web.SUGGESTED_TRADES.en.length);
+    assert.equal(web.tradeFor("painter", "Germany"), "Maler");
+  });
+});

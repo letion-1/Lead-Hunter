@@ -6,6 +6,7 @@
 // optional phone speed check, and turns that into a plain "needs a website" score with the
 // reasons, and a "can they pay?" hint. Nothing contacts the business.
 import { database, now } from "./db";
+import { requestedMarket } from "./hunt";
 import { setting } from "./settings";
 
 type Fetch = typeof fetch;
@@ -323,19 +324,70 @@ export async function checkSpeed(leadNumber: string, get: Fetch = fetch): Promis
 
 /** Kinds of local businesses that often have no website or a weak one (German and English Maps words). */
 export const SUGGESTED_TRADES = {
-  de: ["Friseur", "Kosmetikstudio", "Nagelstudio", "Maler", "Elektriker", "Dachdecker", "Fliesenleger", "Autowerkstatt", "Restaurant", "Umzugsunternehmen", "Reinigungsfirma", "Gartenbau"],
-  en: ["hair salon", "nail salon", "barber", "painter", "electrician", "roofer", "plumber", "auto repair", "restaurant", "cleaning service", "landscaper", "moving company"],
+  // Same order in both lists: each German word matches the English one at the same place.
+  de: ["Friseur", "Kosmetikstudio", "Nagelstudio", "Barbershop", "Maler", "Elektriker", "Dachdecker", "Klempner", "Fliesenleger",
+    "Autowerkstatt", "Restaurant", "Umzugsunternehmen", "Reinigungsfirma", "Gartenbau"],
+  en: ["hair salon", "beauty salon", "nail salon", "barber", "painter", "electrician", "roofer", "plumber", "tile contractor",
+    "auto repair", "restaurant", "moving company", "cleaning service", "landscaper"],
 };
 
-/** The hunt plan the Websites page starts: every trade in the city, without an email filter. */
-export function websitesPlan(input: { trades: string[]; city: string; country: string; perSearch: number; emailOnly: boolean }) {
-  const trades = [...new Set(input.trades.map(t => t.replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 6);
+type Place = { city: string; country: string };
+
+/** Up to 6 searches: every trade in every place, taken in turns so each trade and each place gets a share. */
+export function searchPairs(trades: string[], places: Place[], max = 6): ({ industry: string } & Place)[] {
+  const pairs: ({ industry: string } & Place)[] = [];
+  // Kind 1 in place 1, kind 2 in place 1, ..., then the same kinds in place 2, and so on.
+  for (let round = 0; pairs.length < max && round < trades.length * places.length; round++) {
+    pairs.push({ industry: trades[round % trades.length], ...places[Math.floor(round / trades.length) % places.length] });
+  }
+  return pairs;
+}
+
+const unique = (list: string[]) => {
+  const seen = new Set<string>();
+  return list.map(t => t.replace(/\s+/g, " ").trim()).filter(t => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+};
+
+const GERMAN_SPEAKING = /^(germany|austria|switzerland)$/i;
+/** A suggested trade in the words people use on Google Maps in that country (Friseur <-> hair salon). */
+export function tradeFor(trade: string, country: string): string {
+  const german = GERMAN_SPEAKING.test(country.trim());
+  const from = german ? SUGGESTED_TRADES.en : SUGGESTED_TRADES.de;
+  const to = german ? SUGGESTED_TRADES.de : SUGGESTED_TRADES.en;
+  const index = from.findIndex(t => t.toLowerCase() === trade.toLowerCase());
+  return index >= 0 ? to[index] : trade;
+}
+
+/** The biggest cities of each country, taken in turns (Berlin, London, Hamburg, Manchester...). */
+function biggestCities(countries: string[], wanted: number): Place[] {
+  const lists = countries.map(country => (requestedMarket(country)?.cities || []).map(city => ({ city, country })));
+  const places: Place[] = [];
+  for (let i = 0; places.length < wanted && lists.some(list => i < list.length); i++) {
+    for (const list of lists) if (list[i] && places.length < wanted) places.push(list[i]);
+  }
+  return places;
+}
+
+/**
+ * The hunt plan the Websites page starts. One country: the cities typed (comma separated) or, with none,
+ * its biggest cities. Several countries: the biggest cities of each, in turns. Suggested trades are put
+ * into each country's language. At most 6 searches, no email filter by default.
+ */
+export function websitesPlan(input: { trades: string[]; city: string; country?: string; countries?: string[]; perSearch: number; emailOnly: boolean }) {
+  const trades = unique(input.trades).slice(0, 6);
+  const countries = unique(input.countries?.length ? input.countries : [input.country || "Germany"]).slice(0, 4);
+  const typed = countries.length === 1 ? unique(input.city.split(/[,;]/)).slice(0, 6) : [];
+  const places: Place[] = typed.length ? typed.map(city => ({ city, country: countries[0] }))
+    : biggestCities(countries, Math.max(2 * countries.length, Math.ceil(6 / Math.max(1, trades.length))));
+  const pairs = searchPairs(trades, places).map(p => ({ ...p, industry: tradeFor(p.industry, p.country) }));
+  const where = typed.length ? places.map(p => p.city).join(", ")
+    : `the biggest cities in ${countries.join(", ")} (${[...new Set(pairs.map(p => p.city))].join(", ")})`;
   return {
-    question: `Businesses that need a website: ${trades.join(", ")} in ${input.city}`,
-    summary: `Looking for ${trades.join(", ")} in ${input.city} and checking who has no website or a weak one.`,
+    question: `Businesses that need a website: ${trades.join(", ")} in ${where}`.slice(0, 400),
+    summary: `Looking for ${trades.join(", ")} in ${where} and checking who has no website or a weak one.`.slice(0, 600),
     service: "web_development", perSearch: input.perSearch, source: "starter", purpose: "websites",
     // Businesses without a website rarely show an email, so they are kept unless the person asks otherwise.
     emailOnly: input.emailOnly,
-    searches: trades.map(industry => ({ industry, city: input.city, country: input.country || "Germany", why: "Checking who needs a new website." })),
+    searches: pairs.map(p => ({ ...p, why: "Checking who needs a new website." })),
   };
 }

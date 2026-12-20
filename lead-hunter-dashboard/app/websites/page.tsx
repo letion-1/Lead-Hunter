@@ -1,8 +1,10 @@
 "use client";
 
-// Websites service, Phase 1: find local businesses that need a new website, and rank them.
-// Separate from AI video: nothing on this page writes or sends an email.
+// Websites service: find local businesses that need a new website, rank them, make a demo
+// website for each, and write the website email that links it. Separate from AI video.
+// Nothing is sent from this page: emails wait on Outreach for a person to approve them.
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 
 type Problem = { id: string; label: string; points: number };
@@ -22,7 +24,12 @@ type Payload = {
   leads: Lead[]; speedKey: boolean; trades: { de: string[]; en: string[] }; hunt: Hunt | null; huntActive: boolean; otherHunt: boolean;
   research: { status: string; total: number; done: number } | null; worker: boolean; workerSeen: string;
   workspace: string; aiConfigured: boolean; photosConfigured: boolean;
+  emails: Record<string, MailState>; requests: OwnerRequest[]; booking: string;
 };
+type MailState = { address: string; draft: "" | "DRAFT" | "APPROVED"; other: boolean; current: boolean; hash: string };
+type OwnerRequest = { id: number; lead_number: string; slug: string; name: string; email: string; phone: string; package: string; care: string; changes: string; status: "new" | "seen"; created_at: string };
+const PACKAGE_TEXT: Record<string, string> = { small: "A simple one-page site", medium: "A few pages with a contact form", large: "Bookings, a shop or many pages", unsure: "Not sure yet" };
+const CARE_TEXT: Record<string, string> = { yes: "Wants a monthly care plan", no: "No care plan", unsure: "Care plan: not sure yet" };
 type Tab = "high" | "medium" | "unknown" | "all";
 
 const ENGLISH = /united states|usa|united kingdom|uk|england|canada|australia|ireland|new zealand|singapore|uae|emirates/i;
@@ -80,6 +87,10 @@ export default function WebsitesPage() {
   const [noteFor, setNoteFor] = useState("");
   const [noteText, setNoteText] = useState("");
   const [copied, setCopied] = useState("");
+  const [mailQueue, setMailQueue] = useState<string[]>([]);
+  const [mailDone, setMailDone] = useState(0);
+  const [mailTotal, setMailTotal] = useState(0);
+  const [mailFailed, setMailFailed] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -133,6 +144,22 @@ export default function WebsitesPage() {
     return () => { cancelled = true; };
   }, [demoQueue]);
 
+  useEffect(() => {
+    if (!mailQueue.length) return;
+    let cancelled = false;
+    const [lead, ...rest] = mailQueue;
+    post({ action: "write_email", leads: [lead] })
+      .then(() => "", e => e instanceof Error ? e.message : String(e))
+      .then(failure => {
+        if (cancelled) return;
+        if (failure) { setMailFailed(value => value + 1); setNote(failure); }
+        setMailDone(value => value + 1);
+        setMailQueue(rest);
+        if (!rest.length || rest.length % 3 === 0) setTick(value => value + 1);
+      });
+    return () => { cancelled = true; };
+  }, [mailQueue]);
+
   const english = ENGLISH.test(countries[0] || "");
   const several = countries.length > 1;
   const suggestions = data ? (english ? data.trades.en : data.trades.de) : [];
@@ -156,6 +183,17 @@ export default function WebsitesPage() {
   const demoRunning = demoQueue.length > 0;
   const building = demoQueue[0]?.lead || "";
   const demoCandidates = useMemo(() => leads.filter(l => l.need.level === "high" && !l.demo).map(l => l.lead_number), [leads]);
+  const mailRunning = mailQueue.length > 0;
+  const writing = mailQueue[0] || "";
+  const mailOf = (lead: string): MailState => data?.emails?.[lead] || { address: "", draft: "", other: false, current: false, hash: "" };
+  // Published demo, an address, not emailed, and no website email yet (or one whose demo changed since).
+  const mailCandidates = useMemo(() => leads.filter(l => {
+    const m = data?.emails?.[l.lead_number];
+    return l.demo?.status === "APPROVED" && !l.contacted && m?.address && (!m.draft || (m.draft === "DRAFT" && !m.current));
+  }).map(l => l.lead_number), [leads, data]);
+  const waiting = useMemo(() => Object.values(data?.emails || {}).filter(m => m.draft && m.current).length, [data]);
+  const newRequests = (data?.requests || []).filter(r => r.status === "new");
+  const companyOf = (lead: string) => data?.leads.find(l => l.lead_number === lead)?.company || "A business";
   const publicLink = (slug: string) => `${typeof window === "undefined" ? "" : window.location.origin}/s/${data?.workspace || "default"}/${slug}`;
 
   function toggleCountry(name: string) {
@@ -197,6 +235,12 @@ export default function WebsitesPage() {
     try { await navigator.clipboard.writeText(publicLink(slug)); setCopied(slug); window.setTimeout(() => setCopied(""), 2000); }
     catch { setNote(publicLink(slug)); }
   }
+  function writeEmails(list: string[]) {
+    setNote(""); setError(""); setMailDone(0); setMailFailed(0); setMailTotal(list.length); setMailQueue(list);
+  }
+  async function markSeen(ids: number[]) {
+    try { await post({ action: "seen", ids }); setTick(value => value + 1); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
   function checkSpeed(leadsToCheck: string[]) {
     setNote(""); setSpeedDone(0); setSpeedTotal(leadsToCheck.length); setSpeedQueue(leadsToCheck);
   }
@@ -208,8 +252,32 @@ export default function WebsitesPage() {
       <header className="topbar compact-topbar"><div>
         <p className="eyebrow">New service</p>
         <h1>Websites</h1>
-        <p className="subtitle">Local businesses with no website, only a Facebook page, or an old or slow one, ranked by how much they need a new one. Separate from your AI video outreach: nothing here writes or sends an email.</p>
-      </div><span className="mode-label">Finding only</span></header>
+        <p className="subtitle">Local businesses with no website, only a Facebook page, or an old or slow one, ranked by how much they need a new one. Separate from your AI video outreach. Website emails you write here wait on Outreach for your approval; nothing is sent from this page.</p>
+      </div><span className="mode-label">Nothing sent from here</span></header>
+
+      {data && data.requests.length > 0 && <section className="opp-run web-requests">
+        <div>
+          <h2>Owners who want their website{newRequests.length ? <span className="opp-chip web-new">{newRequests.length} new</span> : null}</h2>
+          <p className="muted">They pressed &ldquo;Make this website mine&rdquo; on their demo. Each one is also on <a href="/replies">Replies &amp; pipeline</a> as Interested, and their follow-ups have stopped. Reply to them yourself or call them.</p>
+        </div>
+        <ul className="web-request-list">
+          {data.requests.slice(0, 20).map(r => <li key={r.id} className={r.status === "new" ? "is-new" : ""}>
+            <div className="web-request-head">
+              <strong>{companyOf(r.lead_number)}</strong>
+              <span className="muted">{new Date(r.created_at).toLocaleString()}</span>
+            </div>
+            <p>{[r.name, r.email, r.phone].filter(Boolean).join(" · ")}</p>
+            <p className="muted">{PACKAGE_TEXT[r.package] || r.package} · {CARE_TEXT[r.care] || r.care}</p>
+            {r.changes && <blockquote>{r.changes}</blockquote>}
+            <div className="opp-actions">
+              <a className="button-secondary" href={`mailto:${r.email}`}>Email {r.name || "them"}</a>
+              {r.phone && <a className="button-quiet" href={`tel:${r.phone.replace(/[^\d+]/g, "")}`}>Call</a>}
+              {data.booking && <button type="button" className="button-quiet" onClick={() => void navigator.clipboard.writeText(data.booking).then(() => setNote("Booking link copied."))}>Copy booking link</button>}
+              {r.status === "new" && <button type="button" className="button-quiet" onClick={() => void markSeen([r.id])}>Mark as seen</button>}
+            </div>
+          </li>)}
+        </ul>
+      </section>}
 
       <section className="compact-metrics">
         <button type="button" className={`metric-button${tab === "high" ? " active" : ""}`} onClick={() => setTab("high")}><strong>{data ? counts.high : "…"}</strong><span>Need one badly</span></button>
@@ -314,6 +382,26 @@ export default function WebsitesPage() {
         </small>}
       </section>
 
+      <section className="opp-run">
+        <div>
+          <h2>Website emails</h2>
+          <p className="muted">For each business with a published demo, Lead Hunter writes a short email: one thing it noticed about their website (or that they have none), the demo link{data?.booking ? ", and your booking link" : ""}. The emails wait on <a href="/proposals?filter=WEBSITE">Outreach</a>, where you read, approve and send them like your other emails. Your AI video emails are not changed.</p>
+        </div>
+        {mailRunning && <div className="opp-progress" role="status">
+          <strong>Writing email {Math.min(mailDone + 1, mailTotal)} of {mailTotal}</strong>
+          <div className="opp-bar"><span style={{ width: `${mailTotal ? (100 * mailDone) / mailTotal : 0}%` }}/></div>
+          <button type="button" className="button-quiet" onClick={() => setMailQueue([])}>Stop after this one</button>
+        </div>}
+        {!mailRunning && mailTotal > 0 && <p className="muted" role="status">Wrote {mailTotal - mailFailed} of {mailTotal}. <a href="/proposals?filter=WEBSITE">Review them on Outreach</a>.</p>}
+        <div className="opp-run-controls">
+          <button type="button" className="button-gold" disabled={mailRunning || !mailCandidates.length} onClick={() => writeEmails(mailCandidates.slice(0, 50))}>
+            {mailCandidates.length ? `Write ${Math.min(50, mailCandidates.length)} website email${Math.min(50, mailCandidates.length) === 1 ? "" : "s"}` : "No published demo waiting for an email"}
+          </button>
+          {waiting > 0 && <a className="button-secondary" href="/proposals?filter=WEBSITE">{waiting} waiting on Outreach</a>}
+        </div>
+        {data && !data.booking && <small className="muted">Add your booking link (Calendly or Outlook Bookings) in <a href="/settings">Settings</a> under <b>Booking link</b>, so emails and demos offer a call.</small>}
+      </section>
+
       <div className="opp-filters" role="toolbar" aria-label="Filter">
         {(["high", "medium", "unknown", "all"] as Tab[]).map(value => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => { setTab(value); setShown(SHOW_STEP); }}>
           {value === "all" ? "All" : LEVEL_LABEL[value]}
@@ -372,6 +460,17 @@ export default function WebsitesPage() {
                   <button type="button" className="button-secondary" onClick={() => { makeDemos([lead.lead_number], noteText); setNoteFor(""); }}>Rebuild demo</button>
                 </div>}
                 {lead.demo?.status === "APPROVED" && <code className="web-link">{publicLink(lead.demo.slug)}</code>}
+                {lead.demo?.status === "APPROVED" && !lead.contacted && (() => {
+                  const m = mailOf(lead.lead_number);
+                  if (writing === lead.lead_number) return <span className="muted web-mail">Writing the email…</span>;
+                  if (!m.address) return <span className="muted web-mail">No email address yet: use Find email on <Link href="/">Prospects</Link>.</span>;
+                  if (m.draft === "APPROVED" && m.current) return <span className="web-mail"><span className="web-level web-low">Email approved</span> <a className="button-quiet" href={`/proposals?lead=${encodeURIComponent(lead.lead_number)}`}>Send it on Outreach</a></span>;
+                  if (m.draft && m.current) return <span className="web-mail"><span className="web-level web-medium">Email written</span> <a className="button-quiet" href={`/proposals?lead=${encodeURIComponent(lead.lead_number)}`}>Read and approve</a></span>;
+                  return <span className="web-mail">
+                    {m.draft && !m.current && <span className="muted">The demo changed since the email was written. </span>}
+                    <button type="button" className="button-secondary" disabled={mailRunning} onClick={() => writeEmails([lead.lead_number])}>{m.draft ? "Write the email again" : m.other ? "Write website email (replaces the other draft)" : "Write website email"}</button>
+                  </span>;
+                })()}
               </div>
               <div className="opp-actions web-contact">
                 {lead.phone && <a className="button-quiet" href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}>{lead.phone}</a>}

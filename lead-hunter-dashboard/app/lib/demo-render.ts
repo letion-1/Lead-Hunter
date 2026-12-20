@@ -18,13 +18,58 @@ const LOOKS: Record<Group, Look> = {
 const WORDS = {
   de: { services: "Leistungen", about: "Über uns", contact: "Kontakt", why: "Warum {name}", call: "Anrufen", route: "Route planen", write: "E-Mail schreiben",
     reviews: "Google-Bewertungen", address: "Adresse", phone: "Telefon", email: "E-Mail", gallery: "Eindrücke", photos: "Fotos",
-    demo: "Entwurf: Diese Website hat {agency} als Vorschlag für {name} gestaltet. Sie ist noch nicht online.", preview: "Vorschau: nur Sie sehen diese Seite, bis Sie sie freigeben." },
+    demo: "Entwurf: Diese Website hat {agency} als Vorschlag für {name} gestaltet. Sie ist noch nicht online.", preview: "Vorschau: nur Sie sehen diese Seite, bis Sie sie freigeben.",
+    mineLink: "Diese Website übernehmen", mineEyebrow: "Gehört Ihnen {name}?", mineTitle: "Diese Website übernehmen",
+    mineText: "Sagen Sie uns kurz, was Sie sich wünschen. Wir melden uns persönlich bei Ihnen. Unverbindlich, nichts wird automatisch gebucht.",
+    name: "Ihr Name", emailField: "Ihre E-Mail", phoneField: "Telefon (optional)", size: "Was brauchen Sie?",
+    sizes: { small: "Eine einfache Seite wie diese", medium: "Einige Seiten mit Kontaktformular", large: "Online-Termine, Shop oder viele Seiten", unsure: "Weiß ich noch nicht" },
+    care: "Sollen wir die Website danach monatlich pflegen (Hosting, Updates, kleine Änderungen)?",
+    cares: { yes: "Ja, gern", no: "Nein, das mache ich selbst", unsure: "Weiß ich noch nicht" },
+    changes: "Was soll anders sein? (Texte, Fotos, Farben, Öffnungszeiten, Preise …)", send: "Website übernehmen", book: "Oder direkt einen Termin buchen",
+    sent: "Danke! Ihre Nachricht ist angekommen. Wir melden uns in Kürze persönlich bei Ihnen.", invalid: "Bitte geben Sie eine gültige E-Mail-Adresse an.",
+    busy: "Es sind gerade sehr viele Anfragen eingegangen. Bitte versuchen Sie es später noch einmal oder buchen Sie einen Termin.", previewForm: "In der Vorschau ist das Formular ausgeschaltet." },
   en: { services: "Services", about: "About us", contact: "Contact", why: "Why {name}", call: "Call", route: "Get directions", write: "Send an email",
     reviews: "Google reviews", address: "Address", phone: "Phone", email: "Email", gallery: "A look inside", photos: "Photos",
-    demo: "Demo: {agency} designed this website as a proposal for {name}. It is not live yet.", preview: "Preview: only you can see this page until you approve it." },
+    demo: "Demo: {agency} designed this website as a proposal for {name}. It is not live yet.", preview: "Preview: only you can see this page until you approve it.",
+    mineLink: "Make this website mine", mineEyebrow: "Is {name} your business?", mineTitle: "Make this website mine",
+    mineText: "Tell us briefly what you'd like and we'll get back to you personally. No obligation, nothing is booked automatically.",
+    name: "Your name", emailField: "Your email", phoneField: "Phone (optional)", size: "What do you need?",
+    sizes: { small: "A simple page like this one", medium: "A few pages with a contact form", large: "Online bookings, a shop or many pages", unsure: "Not sure yet" },
+    care: "Should we look after the website each month afterwards (hosting, updates, small changes)?",
+    cares: { yes: "Yes, please", no: "No, I'll do it myself", unsure: "Not sure yet" },
+    changes: "What would you change? (text, photos, colours, opening hours, prices …)", send: "Make it mine", book: "Or book a call straight away",
+    sent: "Thank you! Your message arrived. We'll get back to you personally soon.", invalid: "Please enter a valid email address.",
+    busy: "We've had a lot of requests just now. Please try again later, or book a call.", previewForm: "The form is switched off in the preview." },
 };
 
-export function renderDemo(content: DemoContent, options: { language: Language; agency: string; preview?: boolean }): string {
+/** The "Make this website mine" part: a form posting to `action`, and the booking link. */
+export type OwnerOptions = { action: string; booking?: string; result?: "sent" | "invalid" | "busy"; disabled?: boolean };
+
+function ownerSection(content: DemoContent, w: typeof WORDS.en, owner: OwnerOptions): string {
+  const book = /^https?:\/\//.test(owner.booking || "") ? owner.booking as string : "";
+  const off = owner.disabled ? " disabled" : "";
+  const radios = (field: string, options: Record<string, string>, checked: string) => Object.entries(options).map(([value, label]) =>
+    `<label class="choice"><input type="radio" name="${field}" value="${value}"${value === checked ? " checked" : ""}${off}><span>${esc(label)}</span></label>`).join("");
+  const message = owner.result === "sent" ? `<p class="form-note ok" role="status">${esc(w.sent)}</p>`
+    : owner.result ? `<p class="form-note bad" role="alert">${esc(owner.result === "busy" ? w.busy : w.invalid)}</p>` : "";
+  const form = owner.result === "sent" ? "" : `<form class="mine-form" method="post" action="${esc(owner.action)}#mine">
+      <div class="row2"><label><span>${esc(w.name)}</span><input name="name" autocomplete="name" maxlength="120"${off}></label>
+      <label><span>${esc(w.emailField)}</span><input name="email" type="email" autocomplete="email" required maxlength="254"${off}></label></div>
+      <label><span>${esc(w.phoneField)}</span><input name="phone" type="tel" autocomplete="tel" maxlength="40"${off}></label>
+      <fieldset><legend>${esc(w.size)}</legend>${radios("package", w.sizes, "small")}</fieldset>
+      <fieldset><legend>${esc(w.care)}</legend>${radios("care", w.cares, "unsure")}</fieldset>
+      <label><span>${esc(w.changes)}</span><textarea name="changes" rows="4" maxlength="3000"${off}></textarea></label>
+      <label class="hp" aria-hidden="true">Website<input name="company_site" tabindex="-1" autocomplete="off"></label>
+      <button class="btn" type="submit"${off}>${esc(w.send)}</button>${owner.disabled ? `<small class="form-hint">${esc(w.previewForm)}</small>` : ""}
+    </form>`;
+  return `<section id="mine" class="mine"><div class="wrap mine-grid">
+  <div class="reveal"><span class="eyebrow">${esc(w.mineEyebrow.replace("{name}", content.name))}</span><h2>${esc(w.mineTitle)}</h2><p>${esc(w.mineText)}</p>
+  ${book ? `<a class="btn ghost" href="${esc(book)}" target="_blank" rel="noopener">${esc(w.book)}</a>` : ""}</div>
+  <div class="reveal in">${message}${form}</div>
+</div></section>`;
+}
+
+export function renderDemo(content: DemoContent, options: { language: Language; agency: string; preview?: boolean; owner?: OwnerOptions }): string {
   const look = LOOKS[content.group] || LOOKS.general;
   const w = WORDS[options.language] || WORDS.en;
   const name = esc(content.name);
@@ -94,16 +139,28 @@ section{padding:96px 0}.alt{background:var(--soft)}
 .map{width:100%;min-height:340px;border:0;border-radius:var(--r);background:var(--soft)}
 footer{background:var(--dark);color:rgba(255,255,255,.75);padding:36px 0 110px;font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}footer a{color:#fff}
+.mine{background:var(--dark);color:#fff}.mine h2{font-size:clamp(30px,4vw,46px);margin-bottom:14px}.mine p{opacity:.85;max-width:44ch;margin:0 0 26px}
+.mine-grid{display:grid;grid-template-columns:.9fr 1.1fr;gap:48px;align-items:start}.mine .btn.ghost{color:#fff}
+.mine-form{display:grid;gap:16px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:var(--r);padding:28px}
+.mine-form label{display:grid;gap:6px;font-size:14px;font-weight:500}.mine-form label>span,.mine-form legend{opacity:.85}
+.mine-form input:not([type=radio]),.mine-form textarea{font:inherit;color:inherit;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);border-radius:10px;padding:12px 14px;width:100%}
+.mine-form input:focus,.mine-form textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+.mine-form fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px}.mine-form legend{font-size:14px;font-weight:500;margin-bottom:8px;padding:0}
+.choice{display:inline-flex!important;align-items:center;gap:8px!important;padding:9px 14px;border:1px solid rgba(255,255,255,.22);border-radius:999px;cursor:pointer}
+.choice:has(input:checked){background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.choice input{accent-color:var(--accent);margin:0}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:16px}.hp{position:absolute!important;left:-9999px;width:1px;height:1px;overflow:hidden}
+.form-note{padding:16px 18px;border-radius:12px;margin:0 0 14px}.form-note.ok{background:rgba(80,200,120,.18)}.form-note.bad{background:rgba(255,90,90,.2)}
+.form-hint{opacity:.7;font-size:13px}.demo-bar a{color:#fff;font-weight:600;margin-left:6px}
 .mobile-call{display:none}
 .reveal{opacity:0;transform:translateY(18px);transition:opacity .7s ease,transform .7s ease}.reveal.in{opacity:1;transform:none}
-@media (max-width:820px){.links a:not(.btn){display:none}.split,.contact{grid-template-columns:1fr}.reasons{grid-template-columns:1fr}.gallery{grid-template-columns:1fr 1fr}
+@media (max-width:820px){.links a:not(.btn){display:none}.split,.contact,.mine-grid,.row2{grid-template-columns:1fr}.reasons{grid-template-columns:1fr}.gallery{grid-template-columns:1fr 1fr}
 section{padding:70px 0}.hero .wrap{padding:80px 0 90px}
 .mobile-call{display:flex;position:fixed;left:16px;right:16px;bottom:16px;z-index:9;box-shadow:0 12px 30px rgba(0,0,0,.25)}}
 @media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none;transition:none}html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
-<div class="demo-bar" role="note">${esc(banner)}</div>
+<div class="demo-bar" role="note">${esc(banner)}${options.owner ? ` <a href="#mine">${esc(w.mineLink)} →</a>` : ""}</div>
 <header><div class="wrap nav">
   <a class="logo" href="#top">${name}</a>
   <nav class="links" aria-label="Menu"><a href="#leistungen">${w.services}</a><a href="#ueber-uns">${w.about}</a><a href="#kontakt">${w.contact}</a>${callButton("btn small", tel ? w.call : content.cta_label)}</nav>
@@ -143,6 +200,7 @@ ${gallery.length >= 3 ? `<section><div class="wrap"><div class="head reveal"><h2
     ${content.address ? `<iframe class="map reveal" title="Map" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://www.google.com/maps?q=${mapsQuery}&amp;output=embed"></iframe>` : ""}
   </div>
 </div></section>
+${options.owner ? ownerSection(content, w, options.owner) : ""}
 </main>
 <footer><div class="wrap"><span>© ${new Date().getFullYear()} ${name}</span><span>${content.photos.length ? `${w.photos}: ${content.photos.filter(p => p.credit).slice(0, 3).map(p => p.credit_url ? `<a href="${esc(p.credit_url)}" target="_blank" rel="noopener">${esc(p.credit)}</a>` : esc(p.credit)).join(", ")} / Pexels · ` : ""}${esc(options.agency)}</span></div></footer>
 ${callButton("btn mobile-call")}

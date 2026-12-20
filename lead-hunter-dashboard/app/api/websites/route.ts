@@ -6,6 +6,11 @@ import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../l
 import { readResearchJob, startResearch } from "../../lib/research-runner";
 import { setting } from "../../lib/settings";
 import { currentTenant } from "../../lib/tenant";
+import { database } from "../../lib/db";
+import { usableEmails } from "../../lib/email-quality";
+import { bookingLink } from "../../lib/website-email";
+import { contentHash, demoStillPublished } from "../../proposal-store";
+import { createWebsiteDraft, demoRequests, markRequestsSeen, publicOrigin } from "../../website-outreach";
 import { checkSpeed, speedKeySet, SUGGESTED_TRADES, websiteLeads, websitesPlan } from "../../lib/website-need";
 
 export const maxDuration = 60;
@@ -15,9 +20,9 @@ const LEAD = /^[A-Za-z0-9-]{1,40}$/;
 export async function GET(request: Request) {
   if (!(await isLocalRequest(request))) return localOnly();
   try {
-    const [leads, hunt, research] = await Promise.all([websiteLeads(), readHunt(), readResearchJob()]);
+    const [leads, hunt, research, requests] = await Promise.all([websiteLeads(), readHunt(), readResearchJob(), demoRequests()]);
     return Response.json({
-      leads, speedKey: speedKeySet(), trades: SUGGESTED_TRADES,
+      leads, emails: await emailState(), requests, booking: bookingLink(setting("BOOKING_URL")), speedKey: speedKeySet(), trades: SUGGESTED_TRADES,
       workspace: currentTenant()?.slug || "default", aiConfigured: Boolean(setting("OPENROUTER_API_KEY")), photosConfigured: Boolean(setting("PEXELS_API_KEY")),
       // The last search started from this page (the Ask box's own searches are shown there).
       hunt: hunt?.plan.purpose === "websites" ? hunt : null, huntActive: isActive(hunt), otherHunt: Boolean(hunt && isActive(hunt) && hunt.plan.purpose !== "websites"),
@@ -28,6 +33,24 @@ export async function GET(request: Request) {
     console.error("Websites listing failed", error);
     return Response.json({ error: "Could not load the Websites list." }, { status: 500 });
   }
+}
+
+/** Per business: a usable address, and the website email draft (if any) with its state. */
+async function emailState() {
+  const db = database();
+  const out: Record<string, { address: string; draft: "" | "DRAFT" | "APPROVED"; other: boolean; current: boolean; hash: string }> = {};
+  for (const row of await db.all<{ lead_number: string; email: string; emails: string; website: string }>("SELECT lead_number, email, emails, website FROM prospects")) {
+    out[row.lead_number] = { address: usableEmails([row.email, row.emails].filter(Boolean).join("; "), row.website)[0] || "", draft: "", other: false, current: false, hash: "" };
+  }
+  for (const p of await db.all<Record<string, string>>("SELECT * FROM proposals")) {
+    const entry = out[p.lead_number];
+    if (!entry) continue;
+    if (!String(p.evidence_hash).startsWith("demo:")) { entry.other = true; continue; }
+    entry.draft = p.status as "DRAFT" | "APPROVED";
+    entry.current = await demoStillPublished(p.lead_number, p.evidence_hash);
+    entry.hash = contentHash(p as never);
+  }
+  return out;
 }
 
 export async function POST(request: Request) {
@@ -50,6 +73,18 @@ export async function POST(request: Request) {
       if (result === "busy") return Response.json({ error: "Another website check is running. Try again when it has finished." }, { status: 409 });
       if (result === "unavailable") return Response.json({ error: "The website checker is not available on this computer." }, { status: 503 });
       return Response.json({ ok: true, result }, { status: 202, headers: noStore });
+    }
+    if (body.action === "write_email") {
+      // One business per click: the page asks for each one in turn. Nothing is sent: it waits on Outreach for approval.
+      if (leads.length !== 1) return Response.json({ error: "Write one email at a time." }, { status: 400 });
+      const outcome = await createWebsiteDraft(leads[0], publicOrigin(request), currentTenant()?.slug || "default");
+      if ("error" in outcome) return Response.json({ error: outcome.error }, { status: outcome.code });
+      return Response.json({ ok: true, title: outcome.proposal.title, body: outcome.proposal.body }, { headers: noStore });
+    }
+    if (body.action === "seen") {
+      const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter(id => Number.isInteger(id) && id > 0).slice(0, 200) : [];
+      await markRequestsSeen(ids);
+      return Response.json({ ok: true }, { headers: noStore });
     }
     if (body.action === "speed") {
       // One at a time: a PageSpeed test takes 10 to 40 seconds, so the page asks for each business in turn.

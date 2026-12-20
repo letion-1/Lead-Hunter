@@ -992,3 +992,12 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .web-views{font-size:12.5px}
 .web-note{flex-basis:100%}
 .web-link{flex-basis:100%;font-size:12px;color:var(--text-2);overflow-wrap:anywhere}
+/* Websites, Phase 3: website emails and owners' "Make this website mine" answers */
+.web-mail{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}
+.web-new{margin-left:10px;background:var(--gold,#c3a46a);color:#101d32;font-size:12px}
+.web-request-list{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.web-request-list li{border:1px solid var(--line,rgba(255,255,255,.12));border-radius:14px;padding:14px 16px;display:grid;gap:6px}
+.web-request-list li.is-new{border-color:var(--gold,#c3a46a);box-shadow:0 0 0 1px var(--gold,#c3a46a) inset}
+.web-request-list p{margin:0}
+.web-request-list blockquote{margin:2px 0;padding:8px 12px;border-left:3px solid var(--gold,#c3a46a);white-space:pre-wrap;font-size:14px}
+.web-request-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}

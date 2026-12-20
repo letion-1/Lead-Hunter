@@ -9,6 +9,8 @@ import {
 } from "./lib/outreach";
 import { emailLink, focusService, onlyService, ownPitch, servicePage, signatureWebsite } from "./lib/business-profile";
 import { setting } from "./lib/settings";
+import { contentHash as demoHash, demoBySlug } from "./lib/demo-site";
+import { isDemoEvidence, parseDemoEvidence } from "./lib/website-email";
 
 export type { Lead } from "./lib/db";
 export type EvidencePage = { url: string; excerpt: string };
@@ -90,12 +92,23 @@ export async function outreachEvidence(leadNumber: string, service?: ServiceId):
 /** True while the evidence the draft was written from is still found in the latest research. */
 export async function evidenceCurrent(proposal: Proposal | null): Promise<boolean> {
   if (!proposal) return false;
+  // A website email links a demo: it holds while that exact demo is still published.
+  if (isDemoEvidence(proposal.evidence_hash)) return demoStillPublished(proposal.lead_number, proposal.evidence_hash);
   const research = await readResearch(proposal.lead_number);
   if (!isServiceId(proposal.service_id)) {
     return Boolean(research && verifiedEvidence(research) && proposal.evidence_hash === evidenceHash(research));
   }
   const lead = await getProspect(proposal.lead_number);
   return Boolean(lead && currentEvidenceKeys(lead, research, (await opportunitiesFor(proposal.lead_number))).has(proposal.evidence_hash));
+}
+
+/** True while the demo a website email links is published, belongs to this business and is unchanged. */
+export async function demoStillPublished(leadNumber: string, evidence: string): Promise<boolean> {
+  const key = parseDemoEvidence(evidence);
+  if (!key) return false;
+  const demo = await demoBySlug(key.slug);
+  return Boolean(demo && demo.lead_number === leadNumber && demo.status === "APPROVED" &&
+    demo.approved_hash === demoHash(demo.content) && demo.approved_hash === key.hash);
 }
 
 export function priceString(value: string): string {
@@ -219,7 +232,11 @@ export async function approvalBlocker(leadNumber: string): Promise<string | null
   if (proposal.status === "APPROVED") return "This draft is already approved.";
   // Approving a draft also shortlists the prospect; only a rejected one is refused.
   if ((await getReview(leadNumber))?.decision === "REJECTED") return "This prospect was rejected in review. Change that on Prospects first if you want to email them.";
-  if (!(await evidenceCurrent(proposal))) return "The evidence behind this draft changed or is no longer found. Create a new draft before approving.";
+  if (!(await evidenceCurrent(proposal))) {
+    return isDemoEvidence(proposal.evidence_hash)
+      ? "The demo website this email links was changed or unpublished. Publish the demo on Websites, then write the email again."
+      : "The evidence behind this draft changed or is no longer found. Create a new draft before approving.";
+  }
   return null;
 }
 

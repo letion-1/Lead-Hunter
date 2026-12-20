@@ -305,10 +305,10 @@ export async function deleteDemo(leadNumber: string): Promise<void> {
 }
 
 /** The public demo, only when approved and unchanged since. Counts the visit. */
-export async function publicDemo(slug: string): Promise<DemoRow | null> {
+export async function publicDemo(slug: string, count = true): Promise<DemoRow | null> {
   const demo = await demoBySlug(slug);
   if (!demo || demo.status !== "APPROVED" || demo.approved_hash !== contentHash(demo.content)) return null;
-  await database().run("UPDATE demo_sites SET views = views + 1, last_viewed_at = ? WHERE id = ?", [now(), demo.id]).catch(() => undefined);
+  if (count) await database().run("UPDATE demo_sites SET views = views + 1, last_viewed_at = ? WHERE id = ?", [now(), demo.id]).catch(() => undefined);
   return demo;
 }
 

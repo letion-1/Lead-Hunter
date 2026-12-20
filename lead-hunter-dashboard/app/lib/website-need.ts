@@ -1,0 +1,341 @@
+// Websites service, Phase 1: which local businesses need a new website most.
+//
+// A separate service from AI video: nothing here changes Top opportunities, the AI video
+// outreach lock or any email. It only reads what Lead Hunter already knows about each
+// business (its listed website, the website research signals, its Google reviews) plus an
+// optional phone speed check, and turns that into a plain "needs a website" score with the
+// reasons, and a "can they pay?" hint. Nothing contacts the business.
+import { database, now } from "./db";
+import { setting } from "./settings";
+
+type Fetch = typeof fetch;
+
+// ------------------------------------------------------------------ what kind of website it is
+
+export type SiteKind = "none" | "social" | "google_site" | "free_builder" | "own";
+
+/** Pages that are not a website of the business's own (a profile on someone else's platform). */
+const SOCIAL: [string, string][] = [
+  ["facebook.com", "Facebook"], ["fb.com", "Facebook"], ["fb.me", "Facebook"], ["instagram.com", "Instagram"],
+  ["tiktok.com", "TikTok"], ["linktr.ee", "a Linktree page"], ["wa.me", "WhatsApp"], ["whatsapp.com", "WhatsApp"],
+  ["linkedin.com", "LinkedIn"], ["xing.com", "XING"], ["yelp.com", "Yelp"], ["yelp.de", "Yelp"], ["tripadvisor.com", "Tripadvisor"],
+  ["tripadvisor.de", "Tripadvisor"], ["twitter.com", "X"], ["x.com", "X"], ["youtube.com", "YouTube"], ["pinterest.com", "Pinterest"],
+  ["treatwell.de", "a Treatwell listing"], ["treatwell.co.uk", "a Treatwell listing"], ["booksy.com", "a Booksy listing"],
+  ["fresha.com", "a Fresha listing"], ["doctolib.de", "a Doctolib listing"], ["jameda.de", "a Jameda listing"],
+  ["lieferando.de", "a Lieferando listing"], ["myhammer.de", "a MyHammer listing"], ["das-oertliche.de", "a directory entry"],
+  ["gelbeseiten.de", "a directory entry"], ["google.com", "Google"], ["goo.gl", "Google"], ["g.page", "a Google profile"],
+];
+/** Google Business Profile websites: Google switched these off in 2024, so the link is dead or redirects. */
+const GOOGLE_SITES = ["business.site"];
+/** Free website builder addresses: the business never bought its own domain. */
+const FREE_BUILDERS = [
+  "wixsite.com", "jimdosite.com", "jimdofree.com", "jimdo.com", "weebly.com", "webnode.com", "webnode.page", "webnode.de",
+  "site123.me", "godaddysites.com", "wordpress.com", "blogspot.com", "carrd.co", "strikingly.com", "mystrikingly.com",
+  "squarespace.com", "my.canva.site", "canva.site", "sites.google.com", "ueniweb.com", "one.com", "beepworld.de", "npage.de",
+  "homepage-baukasten.de", "wix.com", "webflow.io", "framer.website", "netlify.app", "vercel.app", "github.io",
+];
+
+const hostOf = (raw: string): string => {
+  const value = (raw || "").trim();
+  if (!value) return "";
+  try {
+    const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    return url.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
+  } catch {
+    return "";
+  }
+};
+const under = (host: string, domain: string) => host === domain || host.endsWith("." + domain);
+
+export function siteKind(website: string): { kind: SiteKind; label: string; host: string } {
+  const host = hostOf(website);
+  if (!host) return { kind: "none", label: "", host: "" };
+  const social = SOCIAL.find(([domain]) => under(host, domain));
+  if (social) return { kind: "social", label: social[1], host };
+  if (GOOGLE_SITES.some(domain => under(host, domain))) return { kind: "google_site", label: "a Google business site", host };
+  if (FREE_BUILDERS.some(domain => under(host, domain))) return { kind: "free_builder", label: host, host };
+  return { kind: "own", label: host, host };
+}
+
+// ------------------------------------------------------------------ the score
+
+export type Signal = { id: string; present: boolean; detail?: string; url?: string };
+export type ResearchFacts = { evidence_status?: string; signals?: Signal[]; updated_at?: string; website?: string };
+export type SpeedCheck = {
+  method: "pagespeed" | "basic"; status: "ok" | "failed"; mobile_score: number | null; load_seconds: number | null;
+  detail: string; checked_at: string; website: string;
+};
+export type Problem = { id: string; label: string; points: number };
+export type PayHint = { level: "likely" | "maybe" | "unsure"; reason: string };
+export type Need = {
+  /** 0-100, higher = needs a new website more. null = not checked yet (it has a website we have not read). */
+  score: number | null;
+  level: "high" | "medium" | "low" | "unknown";
+  kind: SiteKind;
+  problems: Problem[];
+  /** One plain sentence for the list. */
+  summary: string;
+  pay: PayHint;
+  /** What to do to learn more, if anything. */
+  next: "" | "research" | "speed";
+};
+
+const TRANSIENT = new Set(["ReadTimeout", "ConnectTimeout", "ConnectionError", "ChunkedEncodingError", "Timeout"]);
+const BLOCKED = new Set(["http_403", "http_429", "robots_disallowed"]);
+const OWN_SITE_CAP = 85;
+
+/** "Latest copyright year on the site: 2016" -> 2016 */
+const yearIn = (detail = "") => Number(detail.match(/((?:19|20)\d{2})/)?.[1]) || 0;
+
+export function speedProblem(speed: SpeedCheck | null): Problem | null {
+  if (!speed || speed.status !== "ok") return null;
+  const seconds = speed.load_seconds ?? 0;
+  const shown = seconds ? `${seconds.toFixed(1)} s` : "";
+  if (speed.method === "pagespeed") {
+    const score = speed.mobile_score ?? 100;
+    if (score < 30) return { id: "slow_phone", label: `Very slow on phones${shown ? ` (${shown} to show)` : ""}`, points: 30 };
+    if (score < 50) return { id: "slow_phone", label: `Slow on phones${shown ? ` (${shown} to show)` : ""}`, points: 20 };
+    if (score < 70) return { id: "slow_phone", label: `A bit slow on phones${shown ? ` (${shown})` : ""}`, points: 8 };
+    return null;
+  }
+  if (seconds >= 6) return { id: "slow_load", label: `Slow to load (${shown})`, points: 20 };
+  if (seconds >= 3.5) return { id: "slow_load", label: `Takes a while to load (${shown})`, points: 10 };
+  return null;
+}
+
+// Trades that usually have money for marketing (English and German Maps categories).
+const PREMIUM = /dentist|zahnarzt|kieferorth|orthodont|lawyer|attorney|anwalt|rechtsanwalt|notar|steuerberater|accountant|tax advis|architect|architekt|real estate|immobil|makler|realtor|clinic|klinik|praxis|surgeon|chirurg|aesthetic|ästhetik|kosmetik.*institut|hotel|autohaus|car dealer|dealership|immobilien|versicherung|insurance|finanz|financial|private school|privatschule|pool|solar|roof|dach|bauunternehmen|construction|kitchen|küchen|interior|innenarch/i;
+
+export function payHint(reviewCount: string, rating: string, category: string): PayHint {
+  const reviews = Number(String(reviewCount || "").replace(/[^\d]/g, "")) || 0;
+  const stars = Number(String(rating || "").replace(",", ".")) || 0;
+  const premium = PREMIUM.test(category || "");
+  let level: PayHint["level"] = reviews >= 100 ? "likely" : reviews >= 25 ? "maybe" : "unsure";
+  const parts = [reviews ? `${reviews} Google review${reviews === 1 ? "" : "s"}` : "No Google reviews yet"];
+  if (premium) {
+    level = level === "unsure" ? "maybe" : "likely";
+    parts.push("a trade that usually pays for marketing");
+  }
+  if (stars && stars < 3.5 && reviews >= 10) parts.push(`rating only ${stars.toFixed(1)}`);
+  const lead = level === "likely" ? "Busy business" : level === "maybe" ? "Some customers" : "Small or new";
+  return { level, reason: `${lead}: ${parts.join(", ")}` };
+}
+
+const levelOf = (score: number | null): Need["level"] => score === null ? "unknown" : score >= 70 ? "high" : score >= 40 ? "medium" : "low";
+
+/** How much this business needs a (new) website, and why. Pure: easy to test. */
+export function websiteNeed(lead: { website?: string; review_count?: string; review_rating?: string; category?: string },
+  research: ResearchFacts | null, speed: SpeedCheck | null): Need {
+  const site = siteKind(lead.website || "");
+  const pay = payHint(lead.review_count || "", lead.review_rating || "", lead.category || "");
+  const done = (score: number | null, problems: Problem[], summary: string, next: Need["next"] = ""): Need =>
+    ({ score, level: levelOf(score), kind: site.kind, problems, summary, pay, next });
+
+  if (site.kind === "none") return done(95, [{ id: "no_website", label: "No website", points: 95 }], "Has no website at all.");
+  if (site.kind === "social") return done(90, [{ id: "social_only", label: `Only ${site.label}`, points: 90 }],
+    `Has no website of its own, only ${site.label}.`);
+  if (site.kind === "google_site") return done(88, [{ id: "google_site", label: "Dead Google business site", points: 88 }],
+    "Its website was a free Google business site, which Google switched off in 2024.");
+
+  const problems: Problem[] = [];
+  if (site.kind === "free_builder") problems.push({ id: "free_builder", label: `Free builder address (${site.host})`, points: 45 });
+
+  const status = research?.evidence_status || "";
+  const signals = new Map((research?.signals || []).filter(s => s.present).map(s => [s.id, s]));
+  const slow = speedProblem(speed);
+  if (!research && !slow && !problems.length) return done(null, [], "Has a website we have not checked yet.", "research");
+
+  if (research && status !== "read") {
+    if (signals.has("ssl_error") || status === "SSLError") problems.push({ id: "ssl_error", label: "Shows a security warning", points: 65 });
+    else if (BLOCKED.has(status)) {
+      // The site turned our reader away: that says nothing about how it looks.
+      if (!slow && !problems.length) return done(null, [], "Its website blocks automatic checks. Open it yourself to judge.", speed ? "" : "speed");
+    } else if (TRANSIENT.has(status) && /Timeout/.test(status)) problems.push({ id: "timeout", label: "Website timed out", points: 50 });
+    else problems.push({ id: "broken", label: "Website doesn't open", points: 70 });
+  }
+  if (signals.has("not_mobile_friendly")) problems.push({ id: "not_mobile", label: "Not made for phones", points: 30 });
+  if (signals.has("outdated_site")) {
+    const year = yearIn(signals.get("outdated_site")?.detail);
+    problems.push({ id: "outdated", label: year ? `Last updated ${year}` : "Looks out of date", points: 25 });
+  }
+  if (signals.has("no_https")) problems.push({ id: "no_https", label: "Not secure (no https)", points: 20 });
+  if (signals.has("thin_content")) problems.push({ id: "thin", label: "Very little on it", points: 15 });
+  if (signals.has("legacy_builder")) problems.push({ id: "old_builder", label: "Old website builder", points: 10 });
+  if (status === "read" && !signals.has("contact_form") && research?.signals?.some(s => s.id === "contact_form")) {
+    problems.push({ id: "no_form", label: "No contact form", points: 5 });
+  }
+  if (slow) problems.push(slow);
+
+  problems.sort((a, b) => b.points - a.points);
+  const score = Math.min(OWN_SITE_CAP, problems.reduce((sum, p) => sum + p.points, 0));
+  const next: Need["next"] = !research ? "research" : !speed && status === "read" ? "speed" : "";
+  const summary = !problems.length ? "Its website looks fine on the checks we ran."
+    : `Has a website, but: ${problems.slice(0, 3).map(p => p.label.charAt(0).toLowerCase() + p.label.slice(1)).join(", ")}.`;
+  return done(score, problems, summary, next);
+}
+
+// ------------------------------------------------------------------ the list
+
+export type WebsiteLead = {
+  lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
+  google_maps: string; review_count: string; review_rating: string; created_at: string; discovery_job_id: string;
+  contacted: boolean; need: Need; speed: SpeedCheck | null; researched_at: string;
+};
+
+const parse = <T>(text: unknown): T | null => { try { return JSON.parse(String(text)) as T; } catch { return null; } };
+
+export async function readSpeedChecks(): Promise<Record<string, SpeedCheck>> {
+  const out: Record<string, SpeedCheck> = {};
+  for (const row of await database().all<SpeedCheck & { lead_number: string }>("SELECT * FROM website_checks")) {
+    out[row.lead_number] = { method: row.method, status: row.status, mobile_score: row.mobile_score === null ? null : Number(row.mobile_score),
+      load_seconds: row.load_seconds === null ? null : Number(row.load_seconds), detail: row.detail, checked_at: row.checked_at, website: row.website };
+  }
+  return out;
+}
+
+/** Every business that is not rejected, with its "needs a website" score, best first. */
+export async function websiteLeads(): Promise<WebsiteLead[]> {
+  const db = database();
+  const [rows, research, speeds, contacted] = await Promise.all([
+    db.all<Record<string, string>>(
+      "SELECT p.lead_number, p.company, p.website, p.phone, p.email, p.category, p.address, p.google_maps, p.review_count, " +
+      "p.review_rating, p.created_at, p.discovery_job_id FROM prospects p LEFT JOIN reviews r ON r.lead_number = p.lead_number " +
+      "WHERE r.decision IS NULL OR r.decision <> 'REJECTED'"),
+    db.all<{ lead_number: string; data: string; updated_at: string }>("SELECT lead_number, data, updated_at FROM research_results"),
+    readSpeedChecks(),
+    db.all<{ lead_number: string }>("SELECT DISTINCT lead_number FROM send_log WHERE mode = 'live' AND status = 'sent'"),
+  ]);
+  const facts = new Map(research.map(r => {
+    const data = parse<ResearchFacts>(r.data);
+    // Keep only what the score needs (the stored research also holds page text).
+    return [r.lead_number, data ? { evidence_status: data.evidence_status, signals: data.signals, updated_at: r.updated_at, website: data.website } : null] as const;
+  }));
+  const sent = new Set(contacted.map(r => r.lead_number));
+  const leads = rows.map(row => {
+    const stored = facts.get(row.lead_number) ?? null;
+    // Research of an older address does not count (the business changed its website since).
+    const fact = stored && (stored.website === undefined || (stored.website || "") === (row.website || "")) ? stored : null;
+    // A speed check of an address the business no longer lists does not count.
+    const speed = speeds[row.lead_number] && speeds[row.lead_number].website === (row.website || "") ? speeds[row.lead_number] : null;
+    return {
+      lead_number: row.lead_number, company: row.company, website: row.website || "", phone: row.phone || "", email: row.email || "",
+      category: row.category || "", address: row.address || "", google_maps: row.google_maps || "", review_count: row.review_count || "",
+      review_rating: row.review_rating || "", created_at: row.created_at || "", discovery_job_id: row.discovery_job_id || "",
+      contacted: sent.has(row.lead_number), need: websiteNeed(row, fact, speed), speed, researched_at: fact?.updated_at || "",
+    };
+  });
+  const pay = { likely: 2, maybe: 1, unsure: 0 };
+  return leads.sort((a, b) => (b.need.score ?? -1) - (a.need.score ?? -1) || pay[b.need.pay.level] - pay[a.need.pay.level]
+    || (Number(b.review_count) || 0) - (Number(a.review_count) || 0) || a.company.localeCompare(b.company));
+}
+
+// ------------------------------------------------------------------ phone speed check
+
+/** Only public web addresses: no IP numbers, no local names, no logins in the address. */
+export function checkableUrl(raw: string): string {
+  const value = (raw || "").trim();
+  if (!value) return "";
+  try {
+    const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port) return "";
+    const host = url.hostname.toLowerCase();
+    if (!host.includes(".") || /^[\d.]+$/.test(host) || host.includes(":") || /(^|\.)(localhost|local|internal|lan|home)$/.test(host)) return "";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
+const PAGESPEED = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed";
+
+/** Google PageSpeed Insights, phone view: score 0-100 and when the main content shows. */
+export async function pageSpeed(url: string, key: string, get: Fetch = fetch): Promise<Omit<SpeedCheck, "checked_at" | "website">> {
+  const query = new URLSearchParams({ url, strategy: "mobile", category: "performance", key });
+  const response = await get(`${PAGESPEED}?${query}`, { signal: AbortSignal.timeout(55_000) });
+  const json = await response.json().catch(() => ({})) as {
+    error?: { message?: string; code?: number };
+    lighthouseResult?: { categories?: { performance?: { score?: number | null } }; audits?: Record<string, { numericValue?: number }>; runtimeError?: { message?: string } };
+  };
+  if (!response.ok || json.error) {
+    const message = json.error?.message || `PageSpeed answered ${response.status}`;
+    if (response.status === 400 && /API key/i.test(message)) throw new Error("The Google PageSpeed key was refused. Check it in Settings.");
+    if (response.status === 429) throw new Error("Google PageSpeed's daily limit is used up. Try again tomorrow.");
+    return { method: "pagespeed", status: "failed", mobile_score: null, load_seconds: null, detail: message.slice(0, 200) };
+  }
+  const score = json.lighthouseResult?.categories?.performance?.score;
+  const lcp = json.lighthouseResult?.audits?.["largest-contentful-paint"]?.numericValue;
+  if (typeof score !== "number") {
+    return { method: "pagespeed", status: "failed", mobile_score: null, load_seconds: null,
+      detail: (json.lighthouseResult?.runtimeError?.message || "PageSpeed could not load the page").slice(0, 200) };
+  }
+  return { method: "pagespeed", status: "ok", mobile_score: Math.round(score * 100),
+    load_seconds: typeof lcp === "number" ? Math.round(lcp / 100) / 10 : null, detail: "" };
+}
+
+/** Without a PageSpeed key: time how long the homepage takes to arrive (a rough check, not a phone test). */
+export async function basicSpeed(url: string, get: Fetch = fetch): Promise<Omit<SpeedCheck, "checked_at" | "website">> {
+  const started = Date.now();
+  let current = url;
+  try {
+    for (let hop = 0; hop < 4; hop++) {
+      const response = await get(current, { redirect: "manual", signal: AbortSignal.timeout(20_000),
+        headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 14) LeadHunterSpeedCheck/1.0" } });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const next = checkableUrl(new URL(response.headers.get("location") || "", current).toString());
+        if (!next) break;
+        current = next;
+        continue;
+      }
+      const body = await response.arrayBuffer();
+      const seconds = Math.round((Date.now() - started) / 100) / 10;
+      if (response.status >= 400) return { method: "basic", status: "failed", mobile_score: null, load_seconds: null, detail: `The site answered ${response.status}` };
+      return { method: "basic", status: "ok", mobile_score: null, load_seconds: seconds, detail: `${Math.round(body.byteLength / 1024)} KB homepage` };
+    }
+    return { method: "basic", status: "failed", mobile_score: null, load_seconds: null, detail: "Too many redirects" };
+  } catch (error) {
+    const timeout = error instanceof Error && /timeout|abort/i.test(error.name + error.message);
+    return { method: "basic", status: timeout ? "ok" : "failed", mobile_score: null, load_seconds: timeout ? 20 : null,
+      detail: timeout ? "Did not finish loading within 20 seconds" : "The site could not be reached" };
+  }
+}
+
+export const speedKeySet = () => Boolean(setting("PAGESPEED_API_KEY"));
+
+/** Check one business's website and save the result. */
+export async function checkSpeed(leadNumber: string, get: Fetch = fetch): Promise<SpeedCheck> {
+  const db = database();
+  const row = await db.get<{ website: string }>("SELECT website FROM prospects WHERE lead_number = ?", [leadNumber]);
+  if (!row) throw new Error("This business is no longer in your list.");
+  const site = siteKind(row.website);
+  const url = site.kind === "own" || site.kind === "free_builder" ? checkableUrl(row.website) : "";
+  if (!url) throw new Error("This business has no website of its own to check.");
+  const key = setting("PAGESPEED_API_KEY") || "";
+  const result = key ? await pageSpeed(url, key, get) : await basicSpeed(url, get);
+  const check: SpeedCheck = { ...result, website: row.website, checked_at: now() };
+  await db.run("DELETE FROM website_checks WHERE lead_number = ?", [leadNumber]);
+  await db.run("INSERT INTO website_checks (lead_number, website, method, status, mobile_score, load_seconds, detail, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    [leadNumber, check.website, check.method, check.status, check.mobile_score, check.load_seconds, check.detail, check.checked_at]);
+  return check;
+}
+
+// ------------------------------------------------------------------ searching for new businesses
+
+/** Kinds of local businesses that often have no website or a weak one (German and English Maps words). */
+export const SUGGESTED_TRADES = {
+  de: ["Friseur", "Kosmetikstudio", "Nagelstudio", "Maler", "Elektriker", "Dachdecker", "Fliesenleger", "Autowerkstatt", "Restaurant", "Umzugsunternehmen", "Reinigungsfirma", "Gartenbau"],
+  en: ["hair salon", "nail salon", "barber", "painter", "electrician", "roofer", "plumber", "auto repair", "restaurant", "cleaning service", "landscaper", "moving company"],
+};
+
+/** The hunt plan the Websites page starts: every trade in the city, without an email filter. */
+export function websitesPlan(input: { trades: string[]; city: string; country: string; perSearch: number; emailOnly: boolean }) {
+  const trades = [...new Set(input.trades.map(t => t.replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 6);
+  return {
+    question: `Businesses that need a website: ${trades.join(", ")} in ${input.city}`,
+    summary: `Looking for ${trades.join(", ")} in ${input.city} and checking who has no website or a weak one.`,
+    service: "web_development", perSearch: input.perSearch, source: "starter", purpose: "websites",
+    // Businesses without a website rarely show an email, so they are kept unless the person asks otherwise.
+    emailOnly: input.emailOnly,
+    searches: trades.map(industry => ({ industry, city: input.city, country: input.country || "Germany", why: "Checking who needs a new website." })),
+  };
+}

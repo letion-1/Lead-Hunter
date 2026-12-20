@@ -21,7 +21,9 @@ import { setting } from "./settings";
 type Fetch = typeof fetch;
 
 export type HuntSearch = { industry: string; city: string; country: string; why: string };
-export type HuntPlan = { question: string; summary: string; service: ServiceId | ""; perSearch: number; searches: HuntSearch[]; source: "ai" | "starter"; emailOnly?: boolean };
+export type HuntPlan = { question: string; summary: string; service: ServiceId | ""; perSearch: number; searches: HuntSearch[]; source: "ai" | "starter"; emailOnly?: boolean;
+  /** "websites": started from the Websites page (businesses that need a website), shown there instead of on the Ask box. */
+  purpose?: "websites" };
 export type SearchState = HuntSearch & { state: "waiting" | "searching" | "done" | "failed" | "skipped"; found: number; added: number; message: string };
 export type Hunt = {
   id: string; status: "queued" | "running" | "completed" | "failed" | "stopped"; plan: HuntPlan; searches: SearchState[];
@@ -123,6 +125,7 @@ export function cleanPlan(input: unknown): HuntPlan {
     searches, source: raw.source === "starter" ? "starter" : "ai",
     // Only add businesses with a usable email (on unless the person switched it off).
     emailOnly: raw.emailOnly !== false,
+    ...(raw.purpose === "websites" ? { purpose: "websites" as const } : {}),
   };
 }
 
@@ -364,7 +367,8 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
       message: `Found ${added.length} new ${added.length === 1 ? "business" : "businesses"} and ranked them.` +
         (known ? ` ${known} more ${known === 1 ? "was" : "were"} already in your list and ${known === 1 ? "was" : "were"} not added again.` : "") +
         (noEmail ? ` ${noEmail} without an email ${noEmail === 1 ? "was" : "were"} left out.` : "") +
-        " Open Top opportunities to see the best fits, or Prospects to see this batch." });
+        (hunt.plan.purpose === "websites" ? " Open Websites to see who needs a new website most."
+          : " Open Top opportunities to see the best fits, or Prospects to see this batch.") });
     return { added: added.length, researched: leads.length };
   } catch (error) {
     await update({ status: "failed", step: "", finishedAt: new Date().toISOString(),

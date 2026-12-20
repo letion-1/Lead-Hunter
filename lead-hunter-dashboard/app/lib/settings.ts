@@ -19,6 +19,7 @@ export const SETTINGS: Spec[] = [
   { key: "ANALYTICS_MIN_SAMPLE", label: "Emails before a lesson", group: "Analytics", shared: true },
   { key: "OPENROUTER_API_KEY", label: "OpenRouter API key (AI wording and research)", group: "AI", secret: true },
   { key: "OPENROUTER_MODEL", label: "OpenRouter model", group: "AI", shared: true },
+  { key: "DEMO_AI_PHOTO", label: "AI hero photo on demo websites (about $0.04 each, uses the Ads picture model; 0 = off)", group: "AI" },
   { key: "BRAVE_SEARCH_API_KEY", label: "Brave Search API key", group: "Lead sources", secret: true },
   { key: "BRAVE_STORAGE_RIGHTS_CONFIRMED", label: "Brave storage rights confirmed (1)", group: "Lead sources" },
   { key: "PAGESPEED_API_KEY", label: "Google PageSpeed key (free; phone speed check on Websites)", group: "Lead sources", secret: true },

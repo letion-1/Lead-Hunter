@@ -23,7 +23,7 @@ type Hunt = { status: string; step: string; added: number; message: string; sear
 type Payload = {
   leads: Lead[]; speedKey: boolean; trades: { de: string[]; en: string[] }; hunt: Hunt | null; huntActive: boolean; otherHunt: boolean;
   research: { status: string; total: number; done: number } | null; worker: boolean; workerSeen: string;
-  workspace: string; aiConfigured: boolean; photosConfigured: boolean;
+  workspace: string; aiConfigured: boolean; photosConfigured: boolean; aiPhoto: boolean;
   emails: Record<string, MailState>; requests: OwnerRequest[]; booking: string;
 };
 type MailState = { address: string; draft: "" | "DRAFT" | "APPROVED"; other: boolean; current: boolean; hash: string };
@@ -80,7 +80,8 @@ export default function WebsitesPage() {
   const [speedTotal, setSpeedTotal] = useState(0);
 
   // Demo websites: made one at a time (each takes 10 to 30 seconds).
-  const [demoQueue, setDemoQueue] = useState<{ lead: string; note: string }[]>([]);
+  const [demoQueue, setDemoQueue] = useState<{ lead: string; note: string; newPhoto?: boolean }[]>([]);
+  const [newPhoto, setNewPhoto] = useState(false);
   const [demoDone, setDemoDone] = useState(0);
   const [demoTotal, setDemoTotal] = useState(0);
   const [demoCount, setDemoCount] = useState(5);
@@ -132,7 +133,7 @@ export default function WebsitesPage() {
     if (!demoQueue.length) return;
     let cancelled = false;
     const [job, ...rest] = demoQueue;
-    post({ action: "build", lead: job.lead, note: job.note }, "/api/websites/demos")
+    post({ action: "build", lead: job.lead, note: job.note, newPhoto: job.newPhoto === true }, "/api/websites/demos")
       .then(() => "", e => e instanceof Error ? e.message : String(e))
       .then(failure => {
         if (cancelled) return;
@@ -220,8 +221,8 @@ export default function WebsitesPage() {
       window.setTimeout(() => setTick(value => value + 1), 1500);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
-  function makeDemos(list: string[], note = "") {
-    setNote(""); setDemoDone(0); setDemoTotal(list.length); setDemoQueue(list.map(lead => ({ lead, note })));
+  function makeDemos(list: string[], note = "", photo = false) {
+    setNote(""); setDemoDone(0); setDemoTotal(list.length); setDemoQueue(list.map(lead => ({ lead, note, newPhoto: photo })));
   }
   async function demoAction(lead: string, action: "approve" | "unpublish" | "delete") {
     setError(""); setNote("");
@@ -359,7 +360,7 @@ export default function WebsitesPage() {
       <section className="opp-run">
         <div>
           <h2>Demo websites</h2>
-          <p className="muted">Lead Hunter builds a one-page website for a business from its Google listing{data?.aiConfigured ? ", with AI writing the words" : ""}. You preview it, then publish it to get a link you can send. It stays private until you publish, and nothing is sent to the business.</p>
+          <p className="muted">Lead Hunter builds a one-page website for a business from its Google listing{data?.aiConfigured ? ", with AI writing the words" : ""}{data?.aiPhoto ? " and one AI photo made for it (about $0.04 each)" : ""}. You preview it, then publish it to get a link you can send. It stays private until you publish, and nothing is sent to the business.</p>
         </div>
         {demoRunning && <div className="opp-progress" role="status">
           <strong>Making demo {Math.min(demoDone + 1, demoTotal)} of {demoTotal}</strong>
@@ -457,7 +458,8 @@ export default function WebsitesPage() {
                   </>}
                 {noteFor === lead.lead_number && <div className="opp-run-controls web-note">
                   <label>What should change? <input value={noteText} onChange={e => setNoteText(e.target.value)} maxLength={400} placeholder={english ? "e.g. focus on wedding hair, friendlier tone" : "z. B. Fokus auf Brautfrisuren, lockerer Ton"}/></label>
-                  <button type="button" className="button-secondary" onClick={() => { makeDemos([lead.lead_number], noteText); setNoteFor(""); }}>Rebuild demo</button>
+                  {data?.aiPhoto && <label className="opp-check"><input type="checkbox" checked={newPhoto} onChange={e => setNewPhoto(e.target.checked)}/> New AI photo (about $0.04)</label>}
+                  <button type="button" className="button-secondary" onClick={() => { makeDemos([lead.lead_number], noteText, newPhoto); setNoteFor(""); setNewPhoto(false); }}>Rebuild demo</button>
                 </div>}
                 {lead.demo?.status === "APPROVED" && <code className="web-link">{publicLink(lead.demo.slug)}</code>}
                 {lead.demo?.status === "APPROVED" && !lead.contacted && (() => {

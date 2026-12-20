@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '11');
-UPDATE schema_meta SET value = '11' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 11;
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '12');
+UPDATE schema_meta SET value = '12' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 12;
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -404,3 +404,26 @@ CREATE TABLE IF NOT EXISTS website_checks (
   detail        TEXT NOT NULL DEFAULT '',
   checked_at    TEXT NOT NULL
 );
+
+-- Schema 12: Websites service, Phase 2. One demo website per business, written by AI (or a
+-- template) from its public Google listing. It is only shown at its public link once a
+-- person approved this exact content (approved_hash); any change drops it back to DRAFT.
+-- content is JSON (see app/lib/demo-site.ts). views counts visits to the public link.
+CREATE TABLE IF NOT EXISTS demo_sites (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_number    TEXT NOT NULL REFERENCES prospects (lead_number) ON DELETE CASCADE,
+  slug           TEXT NOT NULL UNIQUE,
+  status         TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED')),
+  language       TEXT NOT NULL DEFAULT 'de' CHECK (language IN ('en', 'de')),
+  content        TEXT NOT NULL DEFAULT '{}',
+  source         TEXT NOT NULL DEFAULT 'template' CHECK (source IN ('ai', 'template')),
+  note           TEXT NOT NULL DEFAULT '',
+  approved_hash  TEXT NOT NULL DEFAULT '',
+  approved_by    TEXT NOT NULL DEFAULT '',
+  approved_at    TEXT NOT NULL DEFAULT '',
+  views          INTEGER NOT NULL DEFAULT 0,
+  last_viewed_at TEXT NOT NULL DEFAULT '',
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS demo_sites_lead ON demo_sites (lead_number);

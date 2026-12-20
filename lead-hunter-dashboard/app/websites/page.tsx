@@ -14,12 +14,14 @@ type Speed = { method: "pagespeed" | "basic"; status: "ok" | "failed"; mobile_sc
 type Lead = {
   lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
   google_maps: string; review_count: string; review_rating: string; contacted: boolean; need: Need; speed: Speed | null;
+  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string } | null;
 };
 type SearchState = { industry: string; city: string; state: string; found: number; added: number; message: string };
 type Hunt = { status: string; step: string; added: number; message: string; searches: SearchState[]; startedAt: string };
 type Payload = {
   leads: Lead[]; speedKey: boolean; trades: { de: string[]; en: string[] }; hunt: Hunt | null; huntActive: boolean; otherHunt: boolean;
   research: { status: string; total: number; done: number } | null; worker: boolean; workerSeen: string;
+  workspace: string; aiConfigured: boolean; photosConfigured: boolean;
 };
 type Tab = "high" | "medium" | "unknown" | "all";
 
@@ -37,10 +39,10 @@ function cityOf(address: string): string {
   const match = address.match(/\b\d{4,5}\s+([^,]+)/);
   if (match) return match[1].trim();
   const parts = address.split(",").map(p => p.trim()).filter(Boolean);
-  return parts.length >= 2 ? parts[parts.length - 2].replace(/\b[A-Z]{2}\s*\d{5}\b/, "").trim() : "";
+  return parts.length >= 2 ? parts[parts.length - 2].replace(/\b[A-Z]{2}\s*\d{5}(-\d{4})?\b/, "").replace(/\s+[A-Z0-9]{2,4}\s?[A-Z0-9]{3}$/, "").trim() : "";
 }
-const post = async (body: object) => {
-  const response = await fetch("/api/websites", { method: "POST", headers: { "Content-Type": "application/json", "x-intrigue-local": "1" }, body: JSON.stringify(body) });
+const post = async (body: object, url = "/api/websites") => {
+  const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-intrigue-local": "1" }, body: JSON.stringify(body) });
   const json = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(json.error || "Something went wrong.");
   return json;
@@ -69,6 +71,15 @@ export default function WebsitesPage() {
   const [speedQueue, setSpeedQueue] = useState<string[]>([]);
   const [speedDone, setSpeedDone] = useState(0);
   const [speedTotal, setSpeedTotal] = useState(0);
+
+  // Demo websites: made one at a time (each takes 10 to 30 seconds).
+  const [demoQueue, setDemoQueue] = useState<{ lead: string; note: string }[]>([]);
+  const [demoDone, setDemoDone] = useState(0);
+  const [demoTotal, setDemoTotal] = useState(0);
+  const [demoCount, setDemoCount] = useState(5);
+  const [noteFor, setNoteFor] = useState("");
+  const [noteText, setNoteText] = useState("");
+  const [copied, setCopied] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -106,6 +117,22 @@ export default function WebsitesPage() {
     return () => { cancelled = true; };
   }, [speedQueue]);
 
+  useEffect(() => {
+    if (!demoQueue.length) return;
+    let cancelled = false;
+    const [job, ...rest] = demoQueue;
+    post({ action: "build", lead: job.lead, note: job.note }, "/api/websites/demos")
+      .then(() => "", e => e instanceof Error ? e.message : String(e))
+      .then(failure => {
+        if (cancelled) return;
+        if (failure) setNote(failure);
+        setDemoDone(value => value + 1);
+        setDemoQueue(rest);
+        setTick(value => value + 1);
+      });
+    return () => { cancelled = true; };
+  }, [demoQueue]);
+
   const english = ENGLISH.test(countries[0] || "");
   const several = countries.length > 1;
   const suggestions = data ? (english ? data.trades.en : data.trades.de) : [];
@@ -126,6 +153,10 @@ export default function WebsitesPage() {
   const toResearch = useMemo(() => leads.filter(l => l.need.next === "research").map(l => l.lead_number), [leads]);
   const toSpeed = useMemo(() => leads.filter(l => l.need.next === "speed" && l.need.level !== "high").slice(0, 30).map(l => l.lead_number), [leads]);
   const speedRunning = speedQueue.length > 0;
+  const demoRunning = demoQueue.length > 0;
+  const building = demoQueue[0]?.lead || "";
+  const demoCandidates = useMemo(() => leads.filter(l => l.need.level === "high" && !l.demo).map(l => l.lead_number), [leads]);
+  const publicLink = (slug: string) => `${typeof window === "undefined" ? "" : window.location.origin}/s/${data?.workspace || "default"}/${slug}`;
 
   function toggleCountry(name: string) {
     setCountries(list => list.includes(name) ? (list.length > 1 ? list.filter(c => c !== name) : list) : list.length >= 4 ? list : [...list, name]);
@@ -150,6 +181,21 @@ export default function WebsitesPage() {
       setNote(result.result === "queued" ? "Queued: it starts as soon as the current check finishes." : `Checking ${Math.min(200, toResearch.length)} websites. This page updates by itself.`);
       window.setTimeout(() => setTick(value => value + 1), 1500);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
+  function makeDemos(list: string[], note = "") {
+    setNote(""); setDemoDone(0); setDemoTotal(list.length); setDemoQueue(list.map(lead => ({ lead, note })));
+  }
+  async function demoAction(lead: string, action: "approve" | "unpublish" | "delete") {
+    setError(""); setNote("");
+    try {
+      await post({ action, lead }, "/api/websites/demos");
+      if (action === "approve") setNote("Published. Copy the link to use it; nothing was sent to the business.");
+      setTick(value => value + 1);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
+  async function copyLink(slug: string) {
+    try { await navigator.clipboard.writeText(publicLink(slug)); setCopied(slug); window.setTimeout(() => setCopied(""), 2000); }
+    catch { setNote(publicLink(slug)); }
   }
   function checkSpeed(leadsToCheck: string[]) {
     setNote(""); setSpeedDone(0); setSpeedTotal(leadsToCheck.length); setSpeedQueue(leadsToCheck);
@@ -242,6 +288,32 @@ export default function WebsitesPage() {
         </details>}
       </section>
 
+      <section className="opp-run">
+        <div>
+          <h2>Demo websites</h2>
+          <p className="muted">Lead Hunter builds a one-page website for a business from its Google listing{data?.aiConfigured ? ", with AI writing the words" : ""}. You preview it, then publish it to get a link you can send. It stays private until you publish, and nothing is sent to the business.</p>
+        </div>
+        {demoRunning && <div className="opp-progress" role="status">
+          <strong>Making demo {Math.min(demoDone + 1, demoTotal)} of {demoTotal}</strong>
+          <div className="opp-bar"><span style={{ width: `${demoTotal ? (100 * demoDone) / demoTotal : 0}%` }}/></div>
+          <button type="button" className="button-quiet" onClick={() => setDemoQueue([])}>Stop after this one</button>
+        </div>}
+        <div className="opp-run-controls">
+          <label>Make demos for the top
+            <select value={demoCount} onChange={e => setDemoCount(Number(e.target.value))}>
+              {[1, 3, 5, 10, 20].map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <button type="button" className="button-gold" disabled={demoRunning || !demoCandidates.length} onClick={() => makeDemos(demoCandidates.slice(0, demoCount))}>
+            {demoCandidates.length ? `Make ${Math.min(demoCount, demoCandidates.length)} demo${Math.min(demoCount, demoCandidates.length) === 1 ? "" : "s"}` : "Every top business has a demo"}
+          </button>
+        </div>
+        {data && (!data.aiConfigured || !data.photosConfigured) && <small className="muted">
+          {!data.aiConfigured && "Without an OpenRouter key the words come from a template for the trade. "}
+          {!data.photosConfigured && <>For photos, add a free <a href="https://www.pexels.com/api/" target="_blank" rel="noreferrer">Pexels API key</a> in <a href="/settings">Settings</a> (Pexels API key). Without it the demos use colour panels instead of photos.</>}
+        </small>}
+      </section>
+
       <div className="opp-filters" role="toolbar" aria-label="Filter">
         {(["high", "medium", "unknown", "all"] as Tab[]).map(value => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => { setTab(value); setShown(SHOW_STEP); }}>
           {value === "all" ? "All" : LEVEL_LABEL[value]}
@@ -281,6 +353,26 @@ export default function WebsitesPage() {
               <p className="opp-title">{lead.need.summary}</p>
               <p className="muted web-pay"><b className={`web-pay-${lead.need.pay.level}`}>{PAY_LABEL[lead.need.pay.level]}</b> · {lead.need.pay.reason}</p>
               {lead.speed && lead.speed.status === "failed" && <p className="muted">Speed check: {lead.speed.detail}</p>}
+              <div className="web-demo">
+                {building === lead.lead_number ? <span className="muted">Making the demo website…</span>
+                  : !lead.demo ? <button type="button" className="button-secondary" disabled={demoRunning} onClick={() => makeDemos([lead.lead_number])}>Make demo website</button>
+                  : <>
+                    <span className={`web-level ${lead.demo.status === "APPROVED" ? "web-low" : "web-medium"}`}>{lead.demo.status === "APPROVED" ? "Demo published" : "Demo ready to check"}</span>
+                    <a className="button-quiet" href={`/api/websites/demos?preview=${encodeURIComponent(lead.lead_number)}`} target="_blank" rel="noopener noreferrer">Preview</a>
+                    {lead.demo.status === "APPROVED" ? <>
+                      <button type="button" className="button-quiet" onClick={() => void copyLink(lead.demo!.slug)}>{copied === lead.demo.slug ? "Copied" : "Copy link"}</button>
+                      <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "unpublish")}>Unpublish</button>
+                      <span className="muted web-views">{lead.demo.views ? `Opened ${lead.demo.views} time${lead.demo.views === 1 ? "" : "s"}, last ${new Date(lead.demo.last_viewed_at).toLocaleString()}` : "Not opened yet"}</span>
+                    </> : <button type="button" className="button-gold" onClick={() => void demoAction(lead.lead_number, "approve")}>Publish</button>}
+                    <button type="button" className="button-quiet" disabled={demoRunning} onClick={() => { setNoteFor(noteFor === lead.lead_number ? "" : lead.lead_number); setNoteText(""); }}>Rebuild</button>
+                    <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "delete")}>Delete demo</button>
+                  </>}
+                {noteFor === lead.lead_number && <div className="opp-run-controls web-note">
+                  <label>What should change? <input value={noteText} onChange={e => setNoteText(e.target.value)} maxLength={400} placeholder={english ? "e.g. focus on wedding hair, friendlier tone" : "z. B. Fokus auf Brautfrisuren, lockerer Ton"}/></label>
+                  <button type="button" className="button-secondary" onClick={() => { makeDemos([lead.lead_number], noteText); setNoteFor(""); }}>Rebuild demo</button>
+                </div>}
+                {lead.demo?.status === "APPROVED" && <code className="web-link">{publicLink(lead.demo.slug)}</code>}
+              </div>
               <div className="opp-actions web-contact">
                 {lead.phone && <a className="button-quiet" href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}>{lead.phone}</a>}
                 {lead.email && <a className="button-quiet" href={`mailto:${lead.email}`}>{lead.email}</a>}

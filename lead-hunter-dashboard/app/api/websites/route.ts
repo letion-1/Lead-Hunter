@@ -4,6 +4,8 @@ import { isActive, readHunt, startHunt } from "../../lib/hunt";
 import { lastWorkerSeen, usesWorker } from "../../lib/jobs";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { readResearchJob, startResearch } from "../../lib/research-runner";
+import { setting } from "../../lib/settings";
+import { currentTenant } from "../../lib/tenant";
 import { checkSpeed, speedKeySet, SUGGESTED_TRADES, websiteLeads, websitesPlan } from "../../lib/website-need";
 
 export const maxDuration = 60;
@@ -16,6 +18,7 @@ export async function GET(request: Request) {
     const [leads, hunt, research] = await Promise.all([websiteLeads(), readHunt(), readResearchJob()]);
     return Response.json({
       leads, speedKey: speedKeySet(), trades: SUGGESTED_TRADES,
+      workspace: currentTenant()?.slug || "default", aiConfigured: Boolean(setting("OPENROUTER_API_KEY")), photosConfigured: Boolean(setting("PEXELS_API_KEY")),
       // The last search started from this page (the Ask box's own searches are shown there).
       hunt: hunt?.plan.purpose === "websites" ? hunt : null, huntActive: isActive(hunt), otherHunt: Boolean(hunt && isActive(hunt) && hunt.plan.purpose !== "websites"),
       research: research ? { status: research.status, total: research.total, done: research.done } : null,

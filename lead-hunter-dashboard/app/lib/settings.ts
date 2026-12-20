@@ -28,7 +28,7 @@ export const SETTINGS: Spec[] = [
   { key: "GOOGLE_SHEET_ID", label: "Google Sheet link or id", group: "Google Sheets" },
   { key: "GOOGLE_SERVICE_ACCOUNT_JSON", label: "Service account key (paste the JSON)", group: "Google Sheets", secret: true },
   { key: "GOOGLE_SERVICE_ACCOUNT_FILE", label: "Service account key file path (local only)", group: "Google Sheets" },
-  { key: "PEXELS_API_KEY", label: "Pexels API key (stock video)", group: "Social", secret: true },
+  { key: "PEXELS_API_KEY", label: "Pexels API key (stock video, and photos on demo websites)", group: "Social", secret: true },
   { key: "PEXELS_QUERY", label: "Stock video search words", group: "Social", shared: true },
   { key: "SOCIAL_PUBLIC_BASE_URL", label: "Public address of social media files", group: "Social" },
   { key: "YOUTUBE_PRIVACY", label: "YouTube privacy (public, unlisted, private)", group: "Social" },

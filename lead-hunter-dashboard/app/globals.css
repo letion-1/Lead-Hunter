@@ -988,3 +988,7 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .web-contact{flex-wrap:wrap}
 .web-industry{margin-right:8px;font-size:12px}
 .web-group-label{align-self:center;font-size:13px;font-weight:650;margin-right:4px}
+.web-demo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 4px;padding:12px;border-radius:var(--r-sm);background:var(--glass-sunken)}
+.web-views{font-size:12.5px}
+.web-note{flex-basis:100%}
+.web-link{flex-basis:100%;font-size:12px;color:var(--text-2);overflow-wrap:anywhere}

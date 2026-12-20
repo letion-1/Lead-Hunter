@@ -1019,3 +1019,5 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .opp-chip.client-void{opacity:.6}
 .client-card .opp-chip{margin-right:8px}
 .opp-list+.opp-run{margin-top:16px}
+.settings-more{margin-top:18px;border-top:1px solid var(--line,rgba(255,255,255,.12));padding-top:12px}
+.settings-more>summary{cursor:pointer;font-weight:600;padding:6px 0}

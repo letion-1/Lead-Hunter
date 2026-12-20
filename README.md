@@ -143,7 +143,6 @@ The **Social** page turns one idea (or a service's standard angle) into a draft 
 
 - **Image cards** (1080×1080) and **short videos** (1080×1920, about 15 to 40 seconds) are made locally by `social_media.py` with ffmpeg. The video follows the same steps as MoneyPrinterV2's Shorts pipeline (script, voice-over, visuals, captions, one MP4), rebuilt from scratch so none of its AGPL code or Selenium uploads come along.
 - **Voice-over:** Windows' built-in voices, in the post's language. This PC has English voices only. For German, add "Deutsch" under Windows Settings > Time & language > Speech. Without a matching voice the video has captions only, and you can add music in the app when posting.
-- **Stock footage:** set `PEXELS_API_KEY` (free at pexels.com/api) for portrait stock clips behind the captions. Otherwise the video uses branded cards.
 - **AI wording** (with `OPENROUTER_API_KEY`) rewrites the copy but may not add numbers, prices or links.
 - Needs ffmpeg (`winget install Gyan.FFmpeg`).
 

@@ -64,7 +64,7 @@ export async function renderMedia(batch: string, kind: "image" | "video", topic:
   await writeStored(statusRel(mediaPath), "");
   const spec = kind === "image"
     ? { ...imageLines(topic, service, language), format: "square" }
-    : { lines: videoScript(topic, service, language).split("\n"), language, query: setting("PEXELS_QUERY") || "office teamwork business" };
+    : { lines: videoScript(topic, service, language).split("\n"), language };
   if (usesWorker()) {
     await startJob("social_render", { batch, kind, spec });
     return mediaPath;

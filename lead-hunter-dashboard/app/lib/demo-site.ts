@@ -3,7 +3,7 @@
 // The AI (OpenRouter) writes the words from the business's public Google listing and, when
 // we read it, its current website. Facts it can't know (phone, address, rating) come straight
 // from the listing, never from the AI. Without an AI key a trade template writes the words.
-// Photos are stock photos from Pexels (PEXELS_API_KEY) or Unsplash (UNSPLASH_ACCESS_KEY) when a key is set.
+// Photos are stock photos from Unsplash when UNSPLASH_ACCESS_KEY is set.
 //
 // A demo is a DRAFT until a person approves this exact content; only then does its public
 // link (/s/<workspace>/<slug>) show it. Any rebuild drops it back to DRAFT. Nothing here
@@ -22,7 +22,7 @@ import { currentTenant } from "./tenant";
 type Fetch = typeof fetch;
 export type Language = "en" | "de";
 export type Group = "beauty" | "trades" | "food" | "health" | "auto" | "general";
-export type Photo = { url: string; alt: string; credit: string; credit_url: string; ai?: boolean; source?: "pexels" | "unsplash" };
+export type Photo = { url: string; alt: string; credit: string; credit_url: string; ai?: boolean; source?: "pexels" | "unsplash" }; // "pexels": demos made before Pexels was removed
 export type Card = { title: string; text: string };
 export type DemoContent = {
   name: string; category: string; group: Group;
@@ -265,30 +265,13 @@ export async function aiContent(facts: Facts, note: string, http: Fetch = fetch)
 
 // ------------------------------------------------------------------ stock photos
 
-/** Stock photos for the demo: Pexels when PEXELS_API_KEY is set, else Unsplash with UNSPLASH_ACCESS_KEY, else none. */
+/** Stock photos for the demo from Unsplash when UNSPLASH_ACCESS_KEY is set, else none. */
 export async function stockPhotos(query: string, http: Fetch = fetch): Promise<Photo[]> {
-  if (!query) return [];
-  if (setting("PEXELS_API_KEY")) return pexelsPhotos(query, http);
-  if (setting("UNSPLASH_ACCESS_KEY")) return unsplashPhotos(query, http);
-  return [];
+  if (!query || !setting("UNSPLASH_ACCESS_KEY")) return [];
+  return unsplashPhotos(query, http);
 }
 
-export const stockPhotosOn = () => Boolean(setting("PEXELS_API_KEY") || setting("UNSPLASH_ACCESS_KEY"));
-
-async function pexelsPhotos(query: string, http: Fetch): Promise<Photo[]> {
-  try {
-    const url = `https://api.pexels.com/v1/search?${new URLSearchParams({ query, per_page: "6", orientation: "landscape" })}`;
-    const response = await http(url, { headers: { Authorization: setting("PEXELS_API_KEY") || "" }, signal: AbortSignal.timeout(12_000) });
-    if (!response.ok) return [];
-    const json = await response.json() as { photos?: { src?: { large2x?: string; large?: string }; alt?: string; photographer?: string; photographer_url?: string }[] };
-    return (json.photos || []).map(p => ({
-      url: safeHttp(p.src?.large2x || p.src?.large || ""), alt: plain(p.alt, 140), credit: plain(p.photographer, 80), credit_url: safeHttp(p.photographer_url || ""),
-      source: "pexels" as const,
-    })).filter(p => p.url.startsWith("https://images.pexels.com/")).slice(0, 5);
-  } catch {
-    return [];
-  }
-}
+export const stockPhotosOn = () => Boolean(setting("UNSPLASH_ACCESS_KEY"));
 
 // Unsplash's rules: show their image links as given (hotlinked), credit the photographer and
 // Unsplash with these referral links, and tell Unsplash when a photo is used ("download").

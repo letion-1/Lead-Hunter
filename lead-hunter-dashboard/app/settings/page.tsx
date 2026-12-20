@@ -7,7 +7,7 @@ import WorkspaceSidebar from "../components/workspace-sidebar";
 import BusinessProfile from "./business-profile";
 
 type Role = "owner" | "admin" | "member" | "viewer";
-type Setting = { key: string; label: string; group: string; secret?: boolean; value: string; set: boolean; inherited: string; updated_by: string; updated_at: string };
+type Setting = { key: string; label: string; group: string; secret?: boolean; advanced?: boolean; value: string; set: boolean; inherited: string; updated_by: string; updated_at: string };
 type Data = {
   workspace: { id: number; slug: string; name: string; role: Role }; mode: "local" | "hosted"; secrets_encrypted: boolean;
   members: { user_id: number; email: string; name: string; role: Role; last_login_at: string }[];
@@ -71,7 +71,14 @@ export default function SettingsPage() {
     catch (e) { setError((e as Error).message); return null; }
   };
   const admin = data && ["owner", "admin"].includes(data.workspace.role);
-  const groups = [...new Set((data?.settings || []).map(s => s.group))];
+  const main = (data?.settings || []).filter(s => !s.advanced);
+  const more = (data?.settings || []).filter(s => s.advanced);
+  const groupsOf = (list: Setting[]) => [...new Set(list.map(s => s.group))];
+  const table = (list: Setting[]) => groupsOf(list).map(group => <div key={group}>
+    <h3>{group}</h3>
+    <table className="discovery-table"><tbody>{list.filter(s => s.group === group).map(s =>
+      <SettingRow key={`${s.key}:${s.updated_at}`} s={s} onSaved={load} setError={setError} />)}</tbody></table>
+  </div>);
 
   return <div className="shell">
     <WorkspaceSidebar />
@@ -141,19 +148,22 @@ export default function SettingsPage() {
         <h2>Keys and settings for this workspace</h2>
         <p className="muted">These override the server&apos;s <code>.env.local</code> for this workspace only. Saved keys are never shown again{data?.secrets_encrypted ? " and are stored encrypted" : ""}.
           {data && !data.secrets_encrypted && data.mode === "hosted" && " Set LEAD_HUNTER_SECRET_KEY on the server to save keys."}</p>
-        {groups.map(group => <div key={group}>
-          <h3>{group}</h3>
-          <table className="discovery-table"><tbody>{data!.settings.filter(s => s.group === group).map(s =>
-            <SettingRow key={`${s.key}:${s.updated_at}`} s={s} onSaved={load} setError={setError} />)}</tbody></table>
-        </div>)}
+        {table(main)}
+        {more.length > 0 && <details className="settings-more">
+          <summary>More settings ({more.length}{more.some(s => s.set || s.inherited) ? `, ${more.filter(s => s.set || s.inherited).length} in use` : ""})</summary>
+          <p className="muted">Outlook app, Google Sheets, social accounts, Meta ads, Video studio, AI models and limits. Most of these are already set up or never needed.</p>
+          {table(more)}
+        </details>}
       </section>}
 
       {admin && <section className="opp-run">
-        <h2>Audit log</h2>
+        <details className="settings-more">
+        <summary><h2 style={{ display: "inline" }}>Audit log</h2></summary>
         <p className="muted">Sign-ins, team and settings changes, and every change made through the dashboard. Approvals, sends and posts also keep their own detailed history.</p>
         <table className="discovery-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>
           {data!.audit.map(a => <tr key={a.id}><td>{new Date(a.created_at).toLocaleString()}</td><td>{a.user_email}</td><td>{a.action}</td><td className="muted">{a.detail}</td></tr>)}
         </tbody></table>
+        </details>
       </section>}
     </main>
   </div>;

@@ -18,6 +18,7 @@ const navigation: { section: string; items: NavItem[] }[] = [
     { href: "/discovery", label: "Discover", icon: "compass", hint: "Find businesses" },
     { href: "/discovery/import", label: "Import leads", icon: "tray", hint: "Validate and add" },
     { href: "/opportunities", label: "Top opportunities", icon: "spark", hint: "Ranked with reasons" },
+    { href: "/websites", label: "Websites", icon: "globe", hint: "Businesses that need a new website" },
   ] },
   { section: "Win", items: [
     { href: "/", label: "Prospects", icon: "people", hint: "Review and qualify" },

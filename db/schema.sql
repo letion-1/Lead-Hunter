@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '10');
-UPDATE schema_meta SET value = '10' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 10;
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '11');
+UPDATE schema_meta SET value = '11' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 11;
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -390,3 +390,17 @@ CREATE TABLE IF NOT EXISTS send_queue (
   updated_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS send_queue_due ON send_queue (status, not_before);
+
+-- Schema 11: Websites service. The latest phone speed check of a prospect's website
+-- (Google PageSpeed Insights, mobile, or a basic timed load when no key is set).
+-- Read-only facts about the public site; nothing here contacts the business.
+CREATE TABLE IF NOT EXISTS website_checks (
+  lead_number   TEXT PRIMARY KEY REFERENCES prospects (lead_number) ON DELETE CASCADE,
+  website       TEXT NOT NULL DEFAULT '',     -- the address that was checked
+  method        TEXT NOT NULL CHECK (method IN ('pagespeed', 'basic')),
+  status        TEXT NOT NULL CHECK (status IN ('ok', 'failed')),
+  mobile_score  INTEGER,                      -- 0-100 PageSpeed performance score (pagespeed only)
+  load_seconds  REAL,                         -- seconds until the main content shows (or the page loaded)
+  detail        TEXT NOT NULL DEFAULT '',
+  checked_at    TEXT NOT NULL
+);

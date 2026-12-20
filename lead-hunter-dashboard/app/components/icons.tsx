@@ -1,7 +1,7 @@
 // One small icon set for the whole app (SF Symbols-like line icons).
 export type IconName =
   | "home" | "spark" | "chart" | "people" | "compass" | "tray" | "flask" | "paperplane"
-  | "megaphone" | "plug" | "gear" | "arrow" | "menu" | "close" | "check" | "shield" | "search" | "inbox" | "target" | "film";
+  | "megaphone" | "plug" | "gear" | "arrow" | "menu" | "close" | "check" | "shield" | "search" | "inbox" | "target" | "film" | "globe";
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const base = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true as const };
@@ -24,6 +24,7 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     case "search": return <svg {...base}><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>;
     case "target": return <svg {...base}><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>;
     case "film": return <svg {...base}><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m10 9.5 4.5 2.5-4.5 2.5z"/><path d="M3.5 9h2M3.5 15h2M18.5 9h2M18.5 15h2"/></svg>;
+    case "globe": return <svg {...base}><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5S9.6 5.8 12 3.5z"/></svg>;
     case "inbox": return <svg {...base}><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m4 6.5 8 6 8-6"/></svg>;
     default: return <svg {...base}><path d="M5 5l14 14M19 5 5 19"/></svg>;
   }

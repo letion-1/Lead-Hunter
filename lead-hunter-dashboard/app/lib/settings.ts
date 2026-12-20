@@ -20,6 +20,7 @@ export const SETTINGS: Spec[] = [
   { key: "OPENROUTER_MODEL", label: "OpenRouter model", group: "AI", shared: true },
   { key: "BRAVE_SEARCH_API_KEY", label: "Brave Search API key", group: "Lead sources", secret: true },
   { key: "BRAVE_STORAGE_RIGHTS_CONFIRMED", label: "Brave storage rights confirmed (1)", group: "Lead sources" },
+  { key: "PAGESPEED_API_KEY", label: "Google PageSpeed key (free; phone speed check on Websites)", group: "Lead sources", secret: true },
   { key: "X_BEARER_TOKEN", label: "X API bearer token (read)", group: "Lead sources", secret: true },
   { key: "MS_CLIENT_ID", label: "Microsoft app (client) id (optional: leave empty to use Lead Hunter's shared app)", group: "Outlook", shared: true },
   { key: "MS_CLIENT_SECRET", label: "Microsoft client secret value (only with your own app id)", group: "Outlook", secret: true, shared: true },

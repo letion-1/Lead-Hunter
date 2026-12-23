@@ -571,7 +571,7 @@ export async function startRun(id: number, action: Action, wanted: string[], exp
 }
 
 /** The job (worker when hosted, background locally). */
-export async function runVideoJob(input: Record<string, unknown>, deps: { http?: Fetch; every?: number } = {}): Promise<unknown> {
+export async function runVideoJob(input: Record<string, unknown>, deps: { http?: Fetch; every?: number; link?: MediaLink } = {}): Promise<unknown> {
   const http = deps.http || fetch;
   const id = Number(input.id);
   const action = String(input.action) as Action;
@@ -579,7 +579,7 @@ export async function runVideoJob(input: Record<string, unknown>, deps: { http?:
   const project = await readProject(id);
   if (!project) throw new Error("Video not found.");
   if (action === "stills") await Promise.all(project.shots.filter(s => wanted.includes(s.id)).map(s => makeShotStill(project, s, http)));
-  else if (action === "clips") await Promise.all(project.shots.filter(s => wanted.includes(s.id)).map(s => makeShotClip(project, s, http, deps.every)));
+  else if (action === "clips") await Promise.all(project.shots.filter(s => wanted.includes(s.id)).map(s => makeShotClip(project, s, http, deps.every, deps.link)));
   else if (action === "finish") await finishProject(project, http, deps.every);
   else throw new Error("Unknown video step.");
   const after = await readProject(id);
@@ -622,9 +622,30 @@ async function makeShotStill(project: Project, shot: Shot, http: Fetch): Promise
   }
 }
 
-async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: number): Promise<void> {
+type MediaLink = (file: string, seconds?: number) => Promise<string | null>;
+/**
+ * The shot's piece of the song as a private link that stops working after an hour: the video
+ * service fetches sound itself and takes no uploads. `temporary` is the piece to delete
+ * from storage once the clip is made.
+ */
+async function songLink(project: Project, shot: Shot, songAt: number, link: MediaLink): Promise<{ url: string; temporary: string }> {
+  const set = project.settings;
+  let file = set.song;
+  let temporary = "";
+  if (!set.song_cut) {
+    file = temporary = `video/${project.batch}/${shot.id}-voice-${stamp()}.mp3`;
+    await saveMedia(file, await cutSong(diskPath(set.song), songAt, shot.seconds));
+  }
+  const url = await link(file, 3600);
+  if (url) return { url, temporary };
+  if (temporary) await removeMedia(temporary);
+  throw new Error("The song could not be shared with the video service. Lip sync needs the online workspace (Supabase storage). Nothing was charged.");
+}
+
+async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: number, link: MediaLink = signedMediaUrl): Promise<void> {
   const n = project.shots.indexOf(shot) + 1;
   const set = project.settings;
+  let temporary = "";
   try {
     const faces = await faceImages(project);
     let firstFrame: string | undefined;
@@ -645,11 +666,7 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
     if (lipSync(project)) {
       if (!validVideoFile(set.song) || !(await mediaToDisk(set.song))) throw new Error("The song is missing. Add it again.");
       songAt = songSpans(project)[project.shots.indexOf(shot)].start;
-      if (set.song_cut) {
-        const audio = await readMedia(set.song);
-        if (!audio) throw new Error("The audio is missing. Add it again.");
-        song = dataUrl(audio, mediaType(set.song));
-      } else song = dataUrl(await cutSong(diskPath(set.song), songAt, shot.seconds), "audio/mpeg");
+      ({ url: song, temporary } = await songLink(project, shot, songAt, link));
     }
     const job = await submitVideo({ model: set.model || videoModelId(), prompt: shot.clip.prompt || shotMotion(project, shot), seconds: shot.seconds,
       resolution: set.resolution, aspect: set.aspect, audio: set.audio && (model?.audio ?? true), firstFrame, images, song }, http);
@@ -660,6 +677,8 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
     await record(project.id, shot.id, "clip", { file, state: "ready", error: "", cost: charged, song_at: songAt }, charged, `Clip for shot ${n}`);
   } catch (error) {
     await record(project.id, shot.id, "clip", { state: "failed", error: message(error, "The clip could not be made.") }, 0, `Clip for shot ${n}`);
+  } finally {
+    if (temporary) await removeMedia(temporary);
   }
 }
 

@@ -222,7 +222,7 @@ export const dataUrl = (data: Buffer, type: string) => `data:${type};base64,${da
 export type VideoRequest = {
   model: string; prompt?: string; seconds?: number; resolution?: Resolution; aspect?: Aspect; audio?: boolean; seed?: number;
   firstFrame?: string; video?: string; upscale?: number;
-  /** Reference photos (data URLs) for a face or a look, and a piece of a song to lip-sync to. */
+  /** Reference photos (data URLs) for a face or a look, and an https link to a piece of a song to lip-sync to. */
   images?: string[]; song?: string;
 };
 export type VideoJob = { id: string; status: "pending" | "in_progress" | "completed" | "failed" | "cancelled" | "expired"; cost: number | null; error: string };
@@ -243,6 +243,8 @@ export async function submitVideo(request: VideoRequest, http: Fetch = fetch): P
   const references: Record<string, unknown>[] = [];
   if (request.video) references.push({ type: "video_url", video_url: { url: request.video } });
   for (const url of request.images || []) references.push({ type: "image_url", image_url: { url } });
+  // OpenRouter takes pictures inside the request, but sound only from an https address.
+  if (request.song && !request.song.startsWith("https://")) throw new Error("The song has to be sent to the video service as an https link.");
   if (request.song) references.push({ type: "audio_url", audio_url: { url: request.song } });
   // Sent together, the references would be dropped without an error and the clip still charged.
   if (references.length && request.firstFrame) throw new Error("A clip can start from an exact first frame or use references (photos, a song), not both.");

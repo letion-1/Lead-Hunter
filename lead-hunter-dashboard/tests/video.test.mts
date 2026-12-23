@@ -39,6 +39,8 @@ const MODELS = { data: [
   { id: "google/veo-3.1-fast", name: "Veo", supported_resolutions: ["720p", "1080p"], supported_durations: [4, 6, 8], supported_frame_images: ["first_frame"],
     generate_audio: true, pricing_skus: { duration_seconds_with_audio: "0.12", duration_seconds_with_audio_720p: "0.10" } },
   { id: "black-forest-labs/flux-video-upscale", pricing_skus: { cents_per_megapixel_second_precise: "3.5", cents_per_megapixel_second_creative: "5" } },
+  { id: "alibaba/happywan", name: "HappyWan", supported_resolutions: ["480p", "720p", "1080p"], supported_durations: [2, 5, 10, 45], supported_frame_images: ["first_frame", "last_frame"], generate_audio: true,
+    pricing_skus: { duration_seconds_480p: "0.05", duration_seconds_720p: "0.1", duration_seconds_1080p: "0.2", input_video_seconds_480p: "0.05" } },
   { id: "someone/text-only", name: "Text only", supported_frame_images: [], pricing_skus: { video_tokens: 0.000001 } },
 ] };
 
@@ -350,6 +352,11 @@ describe("Video studio", () => {
     // A model that cannot take the song is stopped before it costs anything.
     await store.saveProject(project.id, { settings: { model: "google/veo-3.1-fast", resolution: "720p" } });
     assert.match(String((await store.quote((await store.readProject(project.id))!, "clips", [], fake.fn)).blocker), /cannot follow a song/);
+    // HappyWan follows a song and has a price per second for each quality: 3 clips of 4 s.
+    await store.saveProject(project.id, { settings: { model: "alibaba/happywan", resolution: "720p" } });
+    const happy = await store.quote((await store.readProject(project.id))!, "clips", [], fake.fn);
+    assert.equal(happy.blocker, null);
+    assert.equal(happy.total_usd, 1.2);
     await store.saveProject(project.id, { settings: { model: project.settings.model, resolution: "480p" } });
     await store.runVideoJob({ id: project.id, action: "clips", shots: clipQuote.shots }, { http: fake.fn, every: 1 });
     project = (await store.readProject(project.id))!;

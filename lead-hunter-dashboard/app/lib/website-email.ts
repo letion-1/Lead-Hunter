@@ -120,3 +120,44 @@ export function demoLinkIn(body: string): string {
 
 /** A short, non-reversible key for a visitor address, only used to slow down spam on the form. */
 export const senderKey = (address: string) => createHash("sha256").update(`demo-form:${address}`).digest("hex").slice(0, 24);
+
+export type ContactKit = { script: string[]; message: string };
+
+/**
+ * For a business with only a phone number: what to say when you call, and a short message to
+ * send yourself (Instagram, Facebook, or by text once they said yes). Lead Hunter never sends
+ * texts or WhatsApp messages itself. Pure: easy to test.
+ */
+export function contactKit(input: { company: string; address?: string; language: Language; need: Pick<Need, "kind" | "problems">;
+  siteLabel?: string; demoUrl: string; booking?: string; sender: string; agency: string }): ContactKit {
+  const de = input.language === "de";
+  const name = shortName(input.company || "") || (de ? "Ihr Unternehmen" : "your business");
+  const city = cityOf(input.address || "");
+  const me = input.sender.trim() || (de ? "[Ihr Name]" : "[your name]");
+  const finding = websiteFinding(input.need, input.siteLabel)[input.language];
+  const booking = bookingLink(input.booking);
+  const link = input.demoUrl || (de ? "[Link: erst die Demo veröffentlichen]" : "[link: publish the demo first]");
+  const script = de ? [
+    `„Guten Tag, hier ist ${me} von ${input.agency}. Spreche ich mit dem Inhaber oder der Inhaberin von ${name}?“`,
+    `„Ich habe ${name} bei Google Maps gefunden. ${finding} Deshalb habe ich einen kostenlosen Entwurf für Ihre Website gemacht, mit den Angaben aus Ihrem Google-Eintrag.“`,
+    "„Darf ich Ihnen den Link schicken? An welche E-Mail-Adresse oder Handynummer am besten?“",
+    "Wenn ja: Adresse notieren (unten eintragen) und gleich danach die Nachricht schicken. Wenn nein: freundlich bedanken und nicht noch einmal anrufen.",
+  ] : [
+    `"Hi, this is ${me} from ${input.agency}. Am I speaking with the owner of ${name}?"`,
+    `"I came across ${name} on Google Maps${city ? ` here in ${city}` : ""}. ${finding} So I put together a free draft of a website for you, using the details from your Google listing."`,
+    "\"Can I send you the link? What's the best email or mobile number for it?\"",
+    "If yes: note the address (add it below) and send the message right away. If no: thank them and don't call again.",
+  ];
+  const message = de ? [
+    `Guten Tag, hier ist ${me} von ${input.agency}. ${finding} Ich habe deshalb einen kostenlosen Entwurf für eine Website von ${name} gemacht:`,
+    link,
+    `Nur ein Entwurf, unverbindlich. Wenn er Ihnen gefällt, sagen Sie mir über „Diese Website übernehmen“ auf der Seite, was anders sein soll.${booking ? ` Oder wählen Sie einen Termin: ${booking}` : ""}`,
+    "Wenn Sie kein Interesse haben, sagen Sie es einfach, dann melde ich mich nicht mehr.",
+  ].join("\n\n") : [
+    `Hi, this is ${me} from ${input.agency}. ${finding} So I made a free draft of a website for ${name}:`,
+    link,
+    `It's only a draft, no obligation. If you like it, the "Make this website mine" button on the page lets you tell me what to change.${booking ? ` Or pick a time to talk: ${booking}` : ""}`,
+    "If you're not interested, just say so and I won't message again.",
+  ].join("\n\n");
+  return { script, message };
+}

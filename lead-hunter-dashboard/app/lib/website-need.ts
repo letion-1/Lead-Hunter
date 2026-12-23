@@ -181,7 +181,7 @@ export function websiteNeed(lead: { website?: string; review_count?: string; rev
 export type WebsiteLead = {
   lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
   google_maps: string; review_count: string; review_rating: string; created_at: string; discovery_job_id: string;
-  contacted: boolean; need: Need; speed: SpeedCheck | null; researched_at: string;
+  contacted: boolean; reached: boolean; need: Need; speed: SpeedCheck | null; researched_at: string;
   demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string } | null;
 };
 
@@ -199,7 +199,7 @@ export async function readSpeedChecks(): Promise<Record<string, SpeedCheck>> {
 /** Every business that is not rejected, with its "needs a website" score, best first. */
 export async function websiteLeads(): Promise<WebsiteLead[]> {
   const db = database();
-  const [rows, research, speeds, contacted, demos] = await Promise.all([
+  const [rows, research, speeds, contacted, demos, deals] = await Promise.all([
     db.all<Record<string, string>>(
       "SELECT p.lead_number, p.company, p.website, p.phone, p.email, p.category, p.address, p.google_maps, p.review_count, " +
       "p.review_rating, p.created_at, p.discovery_job_id FROM prospects p LEFT JOIN reviews r ON r.lead_number = p.lead_number " +
@@ -208,6 +208,8 @@ export async function websiteLeads(): Promise<WebsiteLead[]> {
     readSpeedChecks(),
     db.all<{ lead_number: string }>("SELECT DISTINCT lead_number FROM send_log WHERE mode = 'live' AND status = 'sent'"),
     allDemos(),
+    // Reached another way: you set a deal stage, e.g. "I reached them" after a call.
+    db.all<{ lead_number: string }>("SELECT lead_number FROM deals"),
   ]);
   const facts = new Map(research.map(r => {
     const data = parse<ResearchFacts>(r.data);
@@ -215,6 +217,7 @@ export async function websiteLeads(): Promise<WebsiteLead[]> {
     return [r.lead_number, data ? { evidence_status: data.evidence_status, signals: data.signals, updated_at: r.updated_at, website: data.website } : null] as const;
   }));
   const sent = new Set(contacted.map(r => r.lead_number));
+  const reached = new Set(deals.map(r => r.lead_number));
   const leads = rows.map(row => {
     const stored = facts.get(row.lead_number) ?? null;
     // Research of an older address does not count (the business changed its website since).
@@ -225,7 +228,7 @@ export async function websiteLeads(): Promise<WebsiteLead[]> {
       lead_number: row.lead_number, company: row.company, website: row.website || "", phone: row.phone || "", email: row.email || "",
       category: row.category || "", address: row.address || "", google_maps: row.google_maps || "", review_count: row.review_count || "",
       review_rating: row.review_rating || "", created_at: row.created_at || "", discovery_job_id: row.discovery_job_id || "",
-      contacted: sent.has(row.lead_number), need: websiteNeed(row, fact, speed), speed, researched_at: fact?.updated_at || "",
+      contacted: sent.has(row.lead_number), reached: reached.has(row.lead_number), need: websiteNeed(row, fact, speed), speed, researched_at: fact?.updated_at || "",
       demo: demos[row.lead_number] ? (({ slug, status, source, views, last_viewed_at, updated_at }) => ({ slug, status, source, views, last_viewed_at, updated_at }))(demos[row.lead_number]) : null,
     };
   });

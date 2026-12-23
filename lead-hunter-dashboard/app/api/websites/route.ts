@@ -11,7 +11,7 @@ import { aiPhotoOn, stockPhotosOn } from "../../lib/demo-site";
 import { usableEmails } from "../../lib/email-quality";
 import { bookingLink } from "../../lib/website-email";
 import { contentHash, demoStillPublished } from "../../proposal-store";
-import { createWebsiteDraft, demoRequests, markRequestsSeen, publicOrigin } from "../../website-outreach";
+import { contactKitFor, createWebsiteDraft, demoRequests, findLeadEmail, markContacted, markRequestsSeen, publicOrigin, setLeadEmail } from "../../website-outreach";
 import { checkSpeed, speedKeySet, SUGGESTED_TRADES, websiteLeads, websitesPlan } from "../../lib/website-need";
 
 export const maxDuration = 60;
@@ -81,6 +81,15 @@ export async function POST(request: Request) {
       const outcome = await createWebsiteDraft(leads[0], publicOrigin(request), currentTenant()?.slug || "default");
       if ("error" in outcome) return Response.json({ error: outcome.error }, { status: outcome.code });
       return Response.json({ ok: true, title: outcome.proposal.title, body: outcome.proposal.body }, { headers: noStore });
+    }
+    // Businesses with only a phone number. Nothing here contacts anyone.
+    if (["set_email", "find_email", "contact_kit", "contacted"].includes(String(body.action))) {
+      if (leads.length !== 1) return Response.json({ error: "Choose one business." }, { status: 400 });
+      const lead = leads[0];
+      if (body.action === "set_email") return Response.json({ email: await setLeadEmail(lead, String(body.email ?? "")) }, { headers: noStore });
+      if (body.action === "find_email") return Response.json(await findLeadEmail(lead), { headers: noStore });
+      if (body.action === "contacted") { await markContacted(lead, String(body.how ?? "phone")); return Response.json({ ok: true }, { headers: noStore }); }
+      return Response.json(await contactKitFor(lead, publicOrigin(request), currentTenant()?.slug || "default"), { headers: noStore });
     }
     if (body.action === "seen") {
       const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter(id => Number.isInteger(id) && id > 0).slice(0, 200) : [];

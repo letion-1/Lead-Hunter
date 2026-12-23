@@ -29,8 +29,10 @@ const LINES: Record<Look["line"], string> = {
   arc: "M0 100 C 300 100, 400 20, 600 20 S 900 100, 1200 100",
 };
 
+const CALLISH = /\b(call|ring|phone|anruf|anrufen|rufen|telefon)/i;
+
 const WORDS = {
-  de: { services: "Leistungen", about: "Über uns", contact: "Kontakt", why: "Warum {name}", call: "Anrufen", route: "Route planen", write: "E-Mail schreiben",
+  de: { services: "Leistungen", about: "Über uns", contact: "Kontakt", why: "Warum {name}", call: "Anrufen", callNow: "Jetzt anrufen", route: "Route planen", write: "E-Mail schreiben",
     reviews: "Google-Bewertungen", address: "Adresse", phone: "Telefon", email: "E-Mail", gallery: "Eindrücke", photos: "Fotos",
     demo: "Entwurf: Diese Website hat {agency} als Vorschlag für {name} gestaltet. Sie ist noch nicht online.", preview: "Vorschau: nur Sie sehen diese Seite, bis Sie sie freigeben.",
     mineLink: "Diese Website übernehmen", mineEyebrow: "Gehört Ihnen {name}?", mineTitle: "Diese Website übernehmen",
@@ -45,7 +47,7 @@ const WORDS = {
     how: "So einfach geht es", faq: "Häufige Fragen", rated: "Bewertet auf Google", ratedText: "{reviews} Kundinnen und Kunden haben {name} auf Google bewertet.",
     ratedLink: "Bewertungen auf Google lesen", ready: "Bereit, wenn Sie es sind.", readyText: "Ein Anruf genügt. Wir nehmen uns Zeit für Ihr Anliegen.",
     process: "Ablauf", scroll: "Mehr", skip: "Zum Inhalt", menu: "Menü" },
-  en: { services: "Services", about: "About us", contact: "Contact", why: "Why {name}", call: "Call", route: "Get directions", write: "Send an email",
+  en: { services: "Services", about: "About us", contact: "Contact", why: "Why {name}", call: "Call", callNow: "Call now", route: "Get directions", write: "Send an email",
     reviews: "Google reviews", address: "Address", phone: "Phone", email: "Email", gallery: "A look inside", photos: "Photos",
     demo: "Demo: {agency} designed this website as a proposal for {name}. It is not live yet.", preview: "Preview: only you can see this page until you approve it.",
     mineLink: "Make this website mine", mineEyebrow: "Is {name} your business?", mineTitle: "Make this website mine",
@@ -127,7 +129,10 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
   const route = content.maps_url || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
   const [hero, about, ...gallery] = content.photos;
   const banner = (options.preview ? w.preview + " " : "") + w.demo.replace("{agency}", options.agency).replace("{name}", content.name);
-  const callButton = (cls: string, label = content.cta_label) => tel ? `<a class="${cls}" href="tel:${esc(tel)}">${esc(label)}</a>` : `<a class="${cls}" href="#kontakt">${esc(label)}</a>`;
+  // The button only calls (or scrolls to the contact details), so its words must say that: never
+  // "Order now" or "Book online" for a business that may have no online ordering or booking.
+  const ctaText = tel ? (CALLISH.test(content.cta_label) ? content.cta_label : w.callNow) : w.contact;
+  const callButton = (cls: string, label = ctaText) => tel ? `<a class="${cls}" href="tel:${esc(tel)}">${esc(label)}</a>` : `<a class="${cls}" href="#kontakt">${esc(label)}</a>`;
   const initial = esc((content.name.match(/\p{L}|\p{N}/u)?.[0] || "•").toUpperCase());
   const favicon = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${look.dark}"/><text x="32" y="43" font-family="Georgia,serif" font-size="34" text-anchor="middle" fill="${look.accent}">${initial}</text></svg>`)}`;
   const steps = content.steps || [];

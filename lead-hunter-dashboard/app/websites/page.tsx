@@ -15,7 +15,7 @@ type Need = {
 type Speed = { method: "pagespeed" | "basic"; status: "ok" | "failed"; mobile_score: number | null; load_seconds: number | null; detail: string; checked_at: string };
 type Lead = {
   lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
-  google_maps: string; review_count: string; review_rating: string; contacted: boolean; need: Need; speed: Speed | null;
+  google_maps: string; review_count: string; review_rating: string; contacted: boolean; reached?: boolean; need: Need; speed: Speed | null;
   demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string } | null;
 };
 type SearchState = { industry: string; city: string; state: string; found: number; added: number; message: string };
@@ -43,9 +43,15 @@ function safeLink(raw: string): string | undefined {
   catch { return undefined; }
 }
 function cityOf(address: string): string {
-  const match = address.match(/\b\d{4,5}\s+([^,]+)/);
-  if (match) return match[1].trim();
+  // Same rules as cityOf in lib/demo-site.ts (that file is server-only).
   const parts = address.split(",").map(p => p.trim()).filter(Boolean);
+  for (const part of parts.slice(1)) {
+    const german = part.match(/^\d{4,5}\s+([^,\d]+)/);
+    if (german) return german[1].trim();
+  }
+  if (parts.length === 1) return parts[0].match(/\b\d{4,5}\s+([^,\d]+)/)?.[1].trim() || "";
+  const state = parts.findIndex((part, i) => i > 0 && /^[A-Z]{2}\s*\d{5}(-\d{4})?$/.test(part));
+  if (state > 0) return parts[state - 1];
   return parts.length >= 2 ? parts[parts.length - 2].replace(/\b[A-Z]{2}\s*\d{5}(-\d{4})?\b/, "").replace(/\s+[A-Z0-9]{2,4}\s?[A-Z0-9]{3}$/, "").trim() : "";
 }
 const post = async (body: object, url = "/api/websites") => {
@@ -92,6 +98,13 @@ export default function WebsitesPage() {
   const [mailDone, setMailDone] = useState(0);
   const [mailTotal, setMailTotal] = useState(0);
   const [mailFailed, setMailFailed] = useState(0);
+
+  // Businesses with only a phone number: add or find an email, or call / message them yourself.
+  const [addingFor, setAddingFor] = useState("");
+  const [emailText, setEmailText] = useState("");
+  const [busyLead, setBusyLead] = useState("");
+  const [kitFor, setKitFor] = useState("");
+  const [kit, setKit] = useState<{ script: string[]; message: string; phone: string; published: boolean } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -169,7 +182,7 @@ export default function WebsitesPage() {
     for (const lead of data?.leads || []) if (lead.category) count.set(lead.category, (count.get(lead.category) || 0) + 1);
     return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [data]);
-  const leads = useMemo(() => (data?.leads || []).filter(lead => !(hideContacted && lead.contacted) && (!industry || lead.category === industry)),
+  const leads = useMemo(() => (data?.leads || []).filter(lead => !(hideContacted && (lead.contacted || lead.reached)) && (!industry || lead.category === industry)),
     [data, hideContacted, industry]);
   const counts = useMemo(() => ({
     high: leads.filter(l => l.need.level === "high").length,
@@ -238,6 +251,28 @@ export default function WebsitesPage() {
   }
   function writeEmails(list: string[]) {
     setNote(""); setError(""); setMailDone(0); setMailFailed(0); setMailTotal(list.length); setMailQueue(list);
+  }
+  async function leadAction(lead: string, action: string, extra: object = {}) {
+    setBusyLead(lead); setError(""); setNote("");
+    try { return await post({ action, leads: [lead], ...extra }); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); return null; }
+    finally { setBusyLead(""); }
+  }
+  async function saveEmail(lead: string) {
+    const result = await leadAction(lead, "set_email", { email: emailText });
+    if (result) { setAddingFor(""); setEmailText(""); setNote(`Saved ${result.email}. ${data?.leads.find(l => l.lead_number === lead)?.demo?.status === "APPROVED" ? "You can write the website email now." : "Publish the demo, then write the website email."}`); setTick(v => v + 1); }
+  }
+  async function findEmail(lead: string) {
+    const result = await leadAction(lead, "find_email");
+    if (result) { setNote(result.email ? `Found and saved ${result.email}.` : result.note); if (result.email) setTick(v => v + 1); }
+  }
+  async function openKit(lead: string) {
+    if (kitFor === lead) { setKitFor(""); setKit(null); return; }
+    const result = await leadAction(lead, "contact_kit");
+    if (result) { setKitFor(lead); setKit(result); }
+  }
+  async function markContacted(lead: string) {
+    if (await leadAction(lead, "contacted", { how: "phone or message" })) { setNote("Marked as contacted. It's on Replies & pipeline now."); setKitFor(""); setKit(null); setTick(v => v + 1); }
   }
   async function markSeen(ids: number[]) {
     try { await post({ action: "seen", ids }); setTick(value => value + 1); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -414,7 +449,7 @@ export default function WebsitesPage() {
             {industries.map(([name, n]) => <option key={name} value={name}>{name} ({n})</option>)}
           </select>
         </label>
-        <label className="opp-check web-hide"><input type="checkbox" checked={hideContacted} onChange={e => setHideContacted(e.target.checked)}/> Hide businesses you already emailed</label>
+        <label className="opp-check web-hide"><input type="checkbox" checked={hideContacted} onChange={e => setHideContacted(e.target.checked)}/> Hide businesses you already contacted</label>
       </div>
 
       {!data ? <p className="empty">Loading…</p> : list.length === 0 ? <p className="empty">
@@ -466,7 +501,7 @@ export default function WebsitesPage() {
                 {lead.demo?.status === "APPROVED" && !lead.contacted && (() => {
                   const m = mailOf(lead.lead_number);
                   if (writing === lead.lead_number) return <span className="muted web-mail">Writing the email…</span>;
-                  if (!m.address) return <span className="muted web-mail">No email address yet: use Find email on <Link href="/">Prospects</Link>.</span>;
+                  if (!m.address) return null;
                   if (m.draft === "APPROVED" && m.current) return <span className="web-mail"><span className="web-level web-low">Email approved</span> <a className="button-quiet" href={`/proposals?lead=${encodeURIComponent(lead.lead_number)}`}>Send it on Outreach</a></span>;
                   if (m.draft && m.current) return <span className="web-mail"><span className="web-level web-medium">Email written</span> <a className="button-quiet" href={`/proposals?lead=${encodeURIComponent(lead.lead_number)}`}>Read and approve</a></span>;
                   return <span className="web-mail">
@@ -476,12 +511,38 @@ export default function WebsitesPage() {
                 })()}
               </div>
               <div className="opp-actions web-contact">
+                {(() => {
+                  const address = mailOf(lead.lead_number).address;
+                  if (address) return <a className="button-quiet" href={`mailto:${address}`}>{address}</a>;
+                  return <>
+                    <span className="opp-chip web-noemail">No email found</span>
+                    <button type="button" className="button-quiet" onClick={() => { setAddingFor(addingFor === lead.lead_number ? "" : lead.lead_number); setEmailText(""); }}>Add email</button>
+                    {lead.website && <button type="button" className="button-quiet" disabled={busyLead === lead.lead_number} onClick={() => void findEmail(lead.lead_number)}>{busyLead === lead.lead_number ? "Looking…" : "Find email on their page"}</button>}
+                    {lead.phone && <button type="button" className="button-secondary" disabled={busyLead === lead.lead_number} onClick={() => void openKit(lead.lead_number)}>{kitFor === lead.lead_number ? "Hide call script" : "Call script & message"}</button>}
+                  </>;
+                })()}
                 {lead.phone && <a className="button-quiet" href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}>{lead.phone}</a>}
-                {lead.email && <a className="button-quiet" href={`mailto:${lead.email}`}>{lead.email}</a>}
                 {site && <a className="button-quiet" href={site} target="_blank" rel="noopener noreferrer">Open their site</a>}
                 {maps && <a className="button-quiet" href={maps} target="_blank" rel="noopener noreferrer">Google Maps</a>}
                 {lead.need.next === "speed" && <button type="button" className="button-quiet" disabled={speedRunning} onClick={() => checkSpeed([lead.lead_number])}>Check phone speed</button>}
               </div>
+              {addingFor === lead.lead_number && <div className="opp-run-controls web-note">
+                <label>Their email (for example from a call or their Instagram) <input type="email" value={emailText} onChange={e => setEmailText(e.target.value)} placeholder="owner@business.com"/></label>
+                <button type="button" className="button-secondary" disabled={!emailText.trim() || busyLead === lead.lead_number} onClick={() => void saveEmail(lead.lead_number)}>Save email</button>
+              </div>}
+              {kitFor === lead.lead_number && kit && <div className="web-kit">
+                <p className="muted">Lead Hunter doesn&apos;t text or call for you. Call them yourself, then send the message yourself once they say yes (or on their Instagram or Facebook page). Cold texts and WhatsApp messages break the rules in many countries.</p>
+                <h4>When you call {kit.phone && <a href={`tel:${kit.phone.replace(/[^\d+]/g, "")}`}>{kit.phone}</a>}</h4>
+                <ol>{kit.script.map((line, i) => <li key={i}>{line}</li>)}</ol>
+                <h4>The message with the demo link</h4>
+                {!kit.published && <p className="muted">Publish the demo first: then the message has its link.</p>}
+                <textarea readOnly rows={8} value={kit.message}/>
+                <div className="opp-actions">
+                  <button type="button" className="button-secondary" onClick={() => void navigator.clipboard.writeText(kit.message).then(() => setNote("Message copied."), () => setNote(kit.message))}>Copy message</button>
+                  <button type="button" className="button-quiet" onClick={() => setAddingFor(lead.lead_number)}>They gave me an email</button>
+                  <button type="button" className="button-quiet" disabled={busyLead === lead.lead_number} onClick={() => void markContacted(lead.lead_number)}>Reached them, no email</button>
+                </div>
+              </div>}
             </div>
           </li>;
         })}

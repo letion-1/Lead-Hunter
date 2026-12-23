@@ -59,11 +59,11 @@ const TEMPLATES: Record<Group, Record<Language, Template>> = {
     de: T("Ihr Moment für sich.", "{category} in {city}", "Bei {name} nehmen wir uns Zeit für Sie: persönliche Beratung, sorgfältige Arbeit und eine entspannte Atmosphäre.",
       [["Beratung", "Wir hören zu und finden gemeinsam, was zu Ihnen passt."], ["Behandlung", "Sorgfältig, mit Liebe zum Detail und hochwertigen Produkten."], ["Pflege", "Tipps, damit das Ergebnis auch zu Hause lange hält."], ["Termine", "Rufen Sie an, wir finden schnell einen passenden Termin."]],
       "{name} ist Ihre Adresse für {category} in {city}. Bei uns sollen Sie sich wohlfühlen und mit einem Lächeln nach Hause gehen.",
-      [["Persönlich", "Jeder Besuch beginnt mit einem Gespräch."], ["Sorgfältig", "Wir arbeiten in Ruhe und genau."], ["Gut erreichbar", "Mitten in {city}, einfach anrufen."]], "Termin vereinbaren", "beauty salon interior"),
+      [["Persönlich", "Jeder Besuch beginnt mit einem Gespräch."], ["Sorgfältig", "Wir arbeiten in Ruhe und genau."], ["Gut erreichbar", "Mitten in {city}, einfach anrufen."]], "Für einen Termin anrufen", "beauty salon interior"),
     en: T("Time for you.", "{category} in {city}", "At {name} we take our time: personal advice, careful work and a relaxed atmosphere.",
       [["Consultation", "We listen and find what suits you."], ["Treatments", "Careful work with an eye for detail and quality products."], ["Aftercare", "Tips so the result lasts at home too."], ["Appointments", "Give us a call and we will find a time that works."]],
       "{name} is your place for {category} in {city}. We want you to feel at home and leave with a smile.",
-      [["Personal", "Every visit starts with a conversation."], ["Careful", "We work calmly and precisely."], ["Easy to reach", "Right here in {city}, just call."]], "Book an appointment", "beauty salon interior"),
+      [["Personal", "Every visit starts with a conversation."], ["Careful", "We work calmly and precisely."], ["Easy to reach", "Right here in {city}, just call."]], "Call to book", "beauty salon interior"),
   },
   trades: {
     de: T("Saubere Arbeit. Fester Termin.", "{category} in {city} und Umgebung", "{name} erledigt Ihren Auftrag zuverlässig, ordentlich und zum vereinbarten Termin.",
@@ -79,31 +79,31 @@ const TEMPLATES: Record<Group, Record<Language, Template>> = {
     de: T("Schön, dass Sie da sind.", "{category} in {city}", "Bei {name} erwartet Sie gutes Essen und eine Atmosphäre zum Wohlfühlen.",
       [["Speisekarte", "Frisch zubereitet, mit Zutaten, die wir gerne verwenden."], ["Reservierung", "Rufen Sie an, wir halten Ihnen einen Tisch frei."], ["Zum Mitnehmen", "Fragen Sie nach, was wir für Sie einpacken können."], ["Feiern", "Für Geburtstage und Gruppen finden wir eine Lösung."]],
       "{name} ist ein Ort zum Genießen in {city}. Kommen Sie vorbei, wir freuen uns auf Sie.",
-      [["Frisch", "Mit Sorgfalt zubereitet."], ["Herzlich", "Bei uns sind Sie Gast, nicht Nummer."], ["Mitten in {city}", "Gut zu erreichen."]], "Tisch reservieren", "restaurant table food"),
+      [["Frisch", "Mit Sorgfalt zubereitet."], ["Herzlich", "Bei uns sind Sie Gast, nicht Nummer."], ["Mitten in {city}", "Gut zu erreichen."]], "Zum Reservieren anrufen", "restaurant table food"),
     en: T("Good to see you.", "{category} in {city}", "At {name} you can expect good food and a place to feel at home.",
       [["Menu", "Freshly made, with ingredients we love to cook with."], ["Reservations", "Call us and we will keep a table for you."], ["Takeaway", "Ask what we can pack for you."], ["Celebrations", "Birthdays and groups are welcome."]],
       "{name} is a place to enjoy in {city}. Drop by, we look forward to seeing you.",
-      [["Fresh", "Made with care."], ["Welcoming", "You are a guest here, not a number."], ["In {city}", "Easy to reach."]], "Reserve a table", "restaurant table food"),
+      [["Fresh", "Made with care."], ["Welcoming", "You are a guest here, not a number."], ["In {city}", "Easy to reach."]], "Call to reserve", "restaurant table food"),
   },
   health: {
     de: T("In guten Händen.", "{category} in {city}", "{name} nimmt sich Zeit für Sie: verständliche Erklärungen und eine ruhige, freundliche Atmosphäre.",
       [["Erstgespräch", "Wir hören zu und erklären verständlich."], ["Behandlung", "Sorgfältig und auf Sie abgestimmt."], ["Nachsorge", "Wir begleiten Sie auch danach."], ["Termine", "Rufen Sie an, wir finden einen passenden Termin."]],
       "{name} ist Ihre Anlaufstelle für {category} in {city}. Bei uns stehen Sie als Mensch im Mittelpunkt.",
-      [["Zeit für Sie", "Kein Fließband."], ["Verständlich", "Wir erklären jeden Schritt."], ["Gut erreichbar", "In {city}, einfach anrufen."]], "Termin vereinbaren", "modern clinic reception"),
+      [["Zeit für Sie", "Kein Fließband."], ["Verständlich", "Wir erklären jeden Schritt."], ["Gut erreichbar", "In {city}, einfach anrufen."]], "Für einen Termin anrufen", "modern clinic reception"),
     en: T("In good hands.", "{category} in {city}", "{name} takes time for you: clear explanations and a calm, friendly atmosphere.",
       [["First visit", "We listen and explain things clearly."], ["Treatment", "Careful and tailored to you."], ["Follow-up", "We are there for you afterwards too."], ["Appointments", "Call us and we will find a time."]],
       "{name} is your place for {category} in {city}. Here you are a person, not a case number.",
-      [["Time for you", "No conveyor belt."], ["Clear", "We explain every step."], ["Easy to reach", "In {city}, just call."]], "Book an appointment", "modern clinic reception"),
+      [["Time for you", "No conveyor belt."], ["Clear", "We explain every step."], ["Easy to reach", "In {city}, just call."]], "Call to book", "modern clinic reception"),
   },
   auto: {
     de: T("Ihr Auto. Unsere Sorgfalt.", "{category} in {city}", "{name} kümmert sich um Ihr Fahrzeug: ehrlich, schnell und zu fairen Bedingungen.",
       [["Inspektion", "Damit Sie sicher unterwegs sind."], ["Reparatur", "Wir finden den Fehler und beheben ihn."], ["Reifen", "Wechsel und Einlagerung, fragen Sie nach."], ["Termine", "Rufen Sie an, wir finden schnell einen Termin."]],
       "{name} ist Ihre Werkstatt in {city}. Wir sagen Ihnen vorher, was gemacht werden muss, und halten uns daran.",
-      [["Ehrlich", "Keine unnötigen Arbeiten."], ["Schnell", "Kurze Wartezeiten."], ["Vor Ort", "Mitten in {city}."]], "Termin vereinbaren", "car mechanic garage"),
+      [["Ehrlich", "Keine unnötigen Arbeiten."], ["Schnell", "Kurze Wartezeiten."], ["Vor Ort", "Mitten in {city}."]], "Für einen Termin anrufen", "car mechanic garage"),
     en: T("Your car. Our care.", "{category} in {city}", "{name} looks after your vehicle: honest, quick and fair.",
       [["Servicing", "So you stay safe on the road."], ["Repairs", "We find the fault and fix it."], ["Tyres", "Fitting and storage, just ask."], ["Bookings", "Call us for a quick appointment."]],
       "{name} is your garage in {city}. We tell you what needs doing before we start, and we stick to it.",
-      [["Honest", "No unnecessary work."], ["Quick", "Short waiting times."], ["Local", "Right here in {city}."]], "Book a service", "car mechanic garage"),
+      [["Honest", "No unnecessary work."], ["Quick", "Short waiting times."], ["Local", "Right here in {city}."]], "Call to book", "car mechanic garage"),
   },
   general: {
     de: T("Für Sie da in {city}.", "{category}", "{name} ist für Sie da: persönlich, zuverlässig und ganz in Ihrer Nähe.",
@@ -161,9 +161,17 @@ export type Facts = {
 };
 
 export function cityOf(address: string): string {
-  const german = address.match(/\b\d{4,5}\s+([^,\d]+)/);
-  if (german) return german[1].trim();
   const parts = address.split(",").map(p => p.trim()).filter(Boolean);
+  // German style "Kölner Str. 12, 40211 Düsseldorf": a later part starts with the postcode.
+  // (The first part is the street, so a US house number like "4112 Medical Pkwy" is skipped.)
+  for (const part of parts.slice(1)) {
+    const german = part.match(/^\d{4,5}\s+([^,\d]+)/);
+    if (german) return german[1].trim();
+  }
+  if (parts.length === 1) return parts[0].match(/\b\d{4,5}\s+([^,\d]+)/)?.[1].trim() || "";
+  // US style "4112 Medical Pkwy, Austin, TX 78756, United States": the part before "TX 78756".
+  const state = parts.findIndex((part, i) => i > 0 && /^[A-Z]{2}\s*\d{5}(-\d{4})?$/.test(part));
+  if (state > 0) return parts[state - 1];
   return parts.length >= 2 ? parts[parts.length - 2].replace(/\b[A-Z]{2}\s*\d{5}(-\d{4})?\b/, "").replace(/\s+[A-Z0-9]{2,4}\s?[A-Z0-9]{3}$/, "").trim() : "";
 }
 
@@ -241,7 +249,7 @@ const INSTRUCTIONS = "You write the words for a one-page website for a small loc
   'Return ONLY JSON: {"headline": string (max 8 words), "tagline": string (max 10 words, e.g. the trade and the city), ' +
   '"intro": string (1-2 sentences), "services": [{"title": string (1-4 words), "text": string (1 sentence)}] (4 to 6), ' +
   '"about": string (2-4 sentences), "reasons": [{"title": string (1-3 words), "text": string (1 short sentence)}] (exactly 3), ' +
-  '"cta_label": string (2-3 words, e.g. "Termin vereinbaren"), "photo_query": string (2-4 English words for stock photos of this kind of business, no brand or place names), ' +
+  '"cta_label": string (2-3 words; the button only phones the business, so it must say calling, e.g. "Jetzt anrufen", "Call to book", never order or book online), "photo_query": string (2-4 English words for stock photos of this kind of business, no brand or place names), ' +
   '"steps": [{"title": string (2-4 words), "text": string (1 sentence)}] (exactly 3: how a customer goes from first contact to done), ' +
   '"faq": [{"title": string (a question customers ask), "text": string (1-2 sentence honest answer without invented facts)}] (3 or 4), ' +
   '"hero_scene": string (English, max 30 words: a photo scene of this kind of business for the top of the page; a place, objects and light, nobody\'s face up close, no text or signs)}';

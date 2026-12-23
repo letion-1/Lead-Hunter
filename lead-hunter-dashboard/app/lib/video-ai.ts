@@ -32,6 +32,8 @@ export const FALLBACK_MODELS: VideoModel[] = [
     pricing: { video_tokens: 0.000007, video_tokens_with_video_input: 0.0000043 } },
   { id: "bytedance/seedance-2.0", label: "Seedance 2.0 (up to 1080p, 15 s)", resolutions: ["480p", "720p", "1080p"], min: 4, max: 15, audio: true, frames: true,
     pricing: { video_tokens: 0.000007, video_tokens_1080p: 0.0000077, video_tokens_without_audio: 0.000007 } },
+  { id: "alibaba/happywan", label: "HappyWan (takes photos of real people, up to 45 s)", resolutions: ["480p", "720p", "1080p"], min: 2, max: 45, audio: true, frames: true,
+    pricing: { duration_seconds_480p: 0.05, duration_seconds_720p: 0.10, duration_seconds_1080p: 0.20 } },
   { id: "google/veo-3.1-fast", label: "Veo 3.1 Fast (Google)", resolutions: ["720p", "1080p"], min: 4, max: 8, audio: true, frames: true,
     pricing: { duration_seconds_with_audio: 0.12, duration_seconds_without_audio: 0.10, duration_seconds_with_audio_720p: 0.10, duration_seconds_without_audio_720p: 0.08 } },
 ];
@@ -90,8 +92,10 @@ export async function videoModels(http: Fetch = fetch): Promise<{ models: VideoM
         audio: row.generate_audio === undefined ? Boolean(fallback?.audio) : Boolean(row.generate_audio), frames: frames || Boolean(fallback?.frames), pricing,
       });
     }
-    // Our recommended models first, then the rest by name.
-    models.sort((a, b) => (known.has(b.id) ? 1 : 0) - (known.has(a.id) ? 1 : 0) || a.label.localeCompare(b.label));
+    // Our recommended models first, in our order, then the rest by name.
+    const order = [...known.keys()];
+    const rank = (id: string) => known.has(id) ? order.indexOf(id) : order.length;
+    models.sort((a, b) => rank(a.id) - rank(b.id) || a.label.localeCompare(b.label));
     if (!models.length) throw new Error("no models");
     Object.assign(cache, { at: Date.now(), models, upscale: Object.keys(upscale).length ? upscale : UPSCALE_FALLBACK });
     return { models, upscale: cache.upscale, live: true };
@@ -140,7 +144,8 @@ export function clipCost(model: VideoModel, opts: { seconds: number; resolution:
     return round(width * height * 24 * opts.seconds / 1024 * p[tokenKey]);
   }
   const withAudio = opts.audio ? "with_audio" : "without_audio";
-  const secondKey = pick(p, [`duration_seconds_${withAudio}${opts.resolution === "720p" ? "_720p" : ""}`, `duration_seconds_${withAudio}`, "duration_seconds"]);
+  const secondKey = pick(p, [`duration_seconds_${withAudio}${opts.resolution === "720p" ? "_720p" : ""}`, `duration_seconds_${withAudio}`,
+    `duration_seconds_${opts.resolution}`, "duration_seconds"]);
   if (secondKey) return round(p[secondKey] * opts.seconds);
   return null;
 }
@@ -152,7 +157,7 @@ export function upscaleCost(pricing: Pricing, width: number, height: number, sec
   return round((width * UPSCALE_FACTOR) * (height * UPSCALE_FACTOR) / 1e6 * seconds * cents / 100);
 }
 
-export const round = (usd: number) => Math.ceil(usd * 100) / 100;
+export const round = (usd: number) => Math.ceil(Number((usd * 100).toFixed(6))) / 100;
 
 // ------------------------------------------------------------------ stills
 const fromDataUrl = (value: string) => {
@@ -223,7 +228,7 @@ export type VideoRequest = {
 export type VideoJob = { id: string; status: "pending" | "in_progress" | "completed" | "failed" | "cancelled" | "expired"; cost: number | null; error: string };
 
 /** Models that take a piece of audio as a reference, which lip sync needs. */
-export const takesAudioReference = (model: string) => /^(bytedance\/seedance-2|alibaba\/wan-2\.6)/.test(model);
+export const takesAudioReference = (model: string) => /^(bytedance\/seedance-2|alibaba\/(happywan|wan-3\.0|wan-2\.6))/.test(model);
 
 /** Ask OpenRouter for a video. Returns its job id at once; the video takes minutes. */
 export async function submitVideo(request: VideoRequest, http: Fetch = fetch): Promise<string> {

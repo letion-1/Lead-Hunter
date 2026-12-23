@@ -511,7 +511,7 @@ export async function quote(project: Project, action: Action, wanted: string[] =
       lines.push({ label: `Clip for shot ${n}: ${shot.seconds} s, ${set.resolution}${set.audio && model?.audio ? ", with sound" : ""}`, usd: usd ?? 0 });
     }
     if (lipSync(project)) {
-      if (model && !takesAudioReference(model.id)) blocker ||= `${model.label} cannot follow a song. Pick a Seedance model, or switch lip sync off.`;
+      if (model && !takesAudioReference(model.id)) blocker ||= `${model.label} cannot follow a song. Pick HappyWan or a Seedance model, or switch lip sync off.`;
       const spans = songSpans(project);
       const over = shots.find(s => project.settings.song_seconds > 0 && spans[project.shots.indexOf(s)].end > project.settings.song_seconds + 0.5);
       if (over) blocker ||= `Shot ${project.shots.indexOf(over) + 1} runs past the end of the song. Make the shots shorter or start earlier in the song.`;
@@ -713,7 +713,7 @@ async function finishProject(project: Project, http: Fetch, every?: number): Pro
 const REAL_PERSON = /PrivacyInformation|real (person|people|human)/i;
 const message = (error: unknown, fallback: string) => {
   const said = error instanceof Error ? error.message : fallback;
-  return (REAL_PERSON.test(said) ? `The video model refused the picture because it looks like a real person's face. Trying again with the same photo will not help. (${said})` : said).slice(0, 400);
+  return (REAL_PERSON.test(said) ? `The video model refused the picture because it looks like a real person's face. Trying again with the same photo will not help: pick HappyWan as the video model. (${said})` : said).slice(0, 400);
 };
 
 // ------------------------------------------------------------------ for other pages

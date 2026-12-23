@@ -358,7 +358,17 @@ describe("Video studio", () => {
     assert.equal(happy.blocker, null);
     assert.equal(happy.total_usd, 1.2);
     await store.saveProject(project.id, { settings: { model: project.settings.model, resolution: "480p" } });
-    await store.runVideoJob({ id: project.id, action: "clips", shots: clipQuote.shots }, { http: fake.fn, every: 1 });
+    const shared: { file: string; url: string; seconds?: number; duration: number }[] = [];
+    const link = async (file: string, seconds?: number) => {
+      const url = `https://storage.test/${file}`;
+      shared.push({ file, url, seconds, duration: (await edit.probe(files.diskPath(file))).duration });
+      return url;
+    };
+    // Without shared storage nothing is sent, so nothing is charged.
+    await store.runVideoJob({ id: project.id, action: "clips", shots: clipQuote.shots.slice(0, 1) }, { http: fake.fn, every: 1 });
+    assert.match((await store.readProject(project.id))!.shots[0].clip.error, /could not be shared/);
+    assert.ok(!fake.calls.some(c => c.url.endsWith("/api/v1/videos")));
+    await store.runVideoJob({ id: project.id, action: "clips", shots: clipQuote.shots }, { http: fake.fn, every: 1, link });
     project = (await store.readProject(project.id))!;
     assert.deepEqual(project.shots.map(s => s.clip.song_at), [6, 10, 14]);
     const submits = fake.calls.filter(c => c.url.endsWith("/api/v1/videos"));
@@ -368,11 +378,12 @@ describe("Video studio", () => {
       // The still, then the face. No first frame: OpenRouter would drop the song and the photos.
       assert.equal(refs.filter(r => r.type === "image_url").length, 2);
       const audio = refs.find(r => r.type === "audio_url")!;
-      assert.match(audio.audio_url!.url, /^data:audio\/mpeg;base64,/);
-      const piece = path.join(folder, `piece-${submits.indexOf(submit)}.mp3`);
-      const { writeFileSync } = await import("node:fs");
-      writeFileSync(piece, Buffer.from(audio.audio_url!.url.split(",")[1], "base64"));
-      assert.ok(Math.abs((await edit.probe(piece)).duration - 4) < 0.15);
+      // A private link (OpenRouter refuses sound inside the request), to a 4 s piece that is deleted afterwards.
+      const sent = shared.find(x => x.url === audio.audio_url!.url)!;
+      assert.match(sent.url, /^https:\/\/storage\.test\/.*-voice-.*\.mp3$/);
+      assert.equal(sent.seconds, 3600);
+      assert.ok(Math.abs(sent.duration - 4) < 0.15);
+      assert.equal(existsSync(files.diskPath(sent.file)), false);
       assert.match(String(submit.body.prompt), /^The video opens on the picture in reference image 1.*face is the one in reference image 2\..*reference audio/);
       assert.equal(submit.body.frame_images, undefined);
     }
@@ -437,7 +448,7 @@ describe("Video studio", () => {
     const vidQuote = await store.quote(vid, "clips", [], fake.fn);
     assert.equal(vidQuote.blocker, null);
     assert.match(vidQuote.note, /Lip-synced/);
-    await store.runVideoJob({ id: vid.id, action: "clips", shots: vidQuote.shots }, { http: fake.fn, every: 1 });
+    await store.runVideoJob({ id: vid.id, action: "clips", shots: vidQuote.shots }, { http: fake.fn, every: 1, link: async file => `https://storage.test/${file}` });
     vid = (await store.readProject(vid.id))!;
     assert.equal(vid.shots[0].clip.state, "ready", vid.shots[0].clip.error);
     const submit = fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).at(-1)!;
@@ -446,7 +457,8 @@ describe("Video studio", () => {
     assert.equal(submit.body.frame_images, undefined);
     const refs = submit.body.input_references as { type: string; audio_url?: { url: string } }[];
     assert.equal(refs.filter(r => r.type === "image_url").length, 2);
-    assert.match(refs.find(r => r.type === "audio_url")!.audio_url!.url, /^data:audio\/wav;base64,UklGR/);
+    assert.equal(refs.find(r => r.type === "audio_url")!.audio_url!.url, `https://storage.test/${vid.settings.song}`);
+    assert.ok(existsSync(files.diskPath(vid.settings.song)));
 
     // Without photos or audio: a plain text-to-video, no frame.
     const plain = await store.createQuick({ kind: "video", prompt: "Waves at night", seconds: 5 });

@@ -31,6 +31,7 @@ import {
   clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, submitVideo, takesAudioReference, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
   videoModels, waitForVideo, type Resolution, type VideoModel,
 } from "./lib/video-ai";
+import { cleanCaption, shotCaption, timedCaptions } from "./lib/video-captions";
 import { cutSong, finish as finishEdit, probe, stitch, type Sound } from "./lib/video-edit";
 import { CAMERA, camera, isAspect, LIP_SYNC, motionPrompt, openingFromReference, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
 
@@ -286,7 +287,7 @@ export function applyEdits(project: Project, edits: Record<string, unknown>): Pr
       if (typeof change.beat === "string") shot.beat = text(change.beat, 600);
       if (typeof change.camera === "string") shot.camera = camera(change.camera).id;
       if (change.seconds !== undefined) shot.seconds = clampSeconds(change.seconds);
-      if (typeof change.caption === "string") shot.caption = text(change.caption, 120);
+      if (typeof change.caption === "string") shot.caption = cleanCaption(change.caption);
       if (typeof change.still_prompt === "string") shot.still_prompt = String(change.still_prompt).trim().slice(0, 1500);
       shots.push(shot);
     }
@@ -560,7 +561,8 @@ export async function quote(project: Project, action: Action, wanted: string[] =
       if (moved >= 0) blocker ||= `Shot ${moved + 1} was lip-synced to another part of the song (the shots moved or changed length). Animate it again.`;
     }
     const seconds = project.shots.reduce((sum, s) => sum + s.seconds, 0);
-    lines.push({ label: `Join ${project.shots.length} clips${set.captions ? ", captions" : ""}${set.music && set.sound !== "clip" ? ", music" : ""} (on your computer, free)`, usd: 0 });
+    const captioned = set.captions ? project.shots.filter(s => shotCaption(s, isMusicVideo(project))) : [];
+    lines.push({ label: `Join ${project.shots.length} clips${captioned.length ? ", captions" : ""}${set.music && set.sound !== "clip" ? ", music" : ""} (on your computer, free)`, usd: 0 });
     if (set.upscale) {
       const { width, height } = dimensions(set.resolution, set.aspect);
       const usd = upscaleCost(upscale, width, height, seconds);
@@ -568,11 +570,15 @@ export async function quote(project: Project, action: Action, wanted: string[] =
       lines.push({ label: `Upscale ${UPSCALE_FACTOR}x to ${width * UPSCALE_FACTOR}x${height * UPSCALE_FACTOR} (${seconds} s)`, usd: usd ?? 0 });
     }
     note = "Joining happens on your PC worker, so it needs ffmpeg there.";
+    if (set.captions && captioned.length < project.shots.length) {
+      const empty = project.shots.flatMap((s, n) => captioned.includes(s) ? [] : [n + 1]);
+      note = `${captioned.length ? `No words will show on shot ${empty.join(", ")}: the caption box is empty.` : "No captions will show: the caption box of every shot is empty."} ${note}`;
+    }
   }
   const total = round(lines.reduce((sum, l) => sum + l.usd, 0));
   if (total > maxSpend()) blocker ||= `This costs $${total.toFixed(2)}, more than your limit of $${maxSpend().toFixed(2)} per click (Settings > Video studio). Do fewer shots at once.`;
   const hash = createHash("sha256").update(JSON.stringify(["video-v1", project.id, action, shots.map(s => [s.id, s.seconds, action === "stills" ? shotStill(project, s) : shotMotion(project, s), s.still.file]),
-    action === "finish" ? [set.captions, set.sound, set.music, set.upscale, project.shots.map(s => [s.caption, s.clip.file])] : [set.model, set.resolution, set.aspect, set.audio],
+    action === "finish" ? [set.captions, set.sound, set.music, set.upscale, project.shots.map(s => [shotCaption(s, isMusicVideo(project)), s.clip.file])] : [set.model, set.resolution, set.aspect, set.audio],
     [set.song, set.vocals, set.song_start, set.faces, set.lipsync, songSpans(project), set.image_model, set.first_frame], lines, total])).digest("hex");
   return { action, shots: shots.map(s => s.id), lines, total_usd: total, hash, blocker, note };
 }
@@ -748,7 +754,7 @@ async function finishProject(project: Project, http: Fetch, every?: number): Pro
     if (set.sound === "song" && (!validVideoFile(set.song) || !(await mediaToDisk(set.song)))) throw new Error("The song is missing. Add it again.");
     const file = `video/${project.batch}/final-${stamp()}.mp4`;
     await finishEdit(diskPath(source), diskPath(file), {
-      captions: set.captions ? project.shots.map((s, n) => ({ text: s.caption, start: spans[n].start, end: spans[n].end })) : [],
+      captions: set.captions ? project.shots.flatMap((s, n) => timedCaptions(shotCaption(s, isMusicVideo(project)), spans[n].start, spans[n].end)) : [],
       music: set.music ? diskPath(set.music) : undefined, sound: set.sound, musicVolume: set.music_volume,
       song: set.sound === "song" && set.song ? { file: diskPath(set.song), start: set.song_start } : undefined,
     });

@@ -4,6 +4,7 @@
 // (Seedance), then join, caption, add music and upscale. Every paid step shows its price
 // first and only runs after you confirm it.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { MAX_CAPTION, quotedLyrics, shotCaption } from "../lib/video-captions";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import QuickCreate, { shrink, type QuickData, type QuickProject } from "./quick-create";
 
@@ -129,6 +130,7 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   const music = Boolean(project.settings.song);
+  const withoutCaption = edits.shots.flatMap((s, n) => shotCaption(s, music) ? [] : [n + 1]);
   const songStart = Number(edits.settings.song_start) || 0;
   const spans = edits.shots.map((_, n) => {
     const start = songStart + edits.shots.slice(0, n).reduce((sum, s) => sum + Number(s.seconds || 0), 0);
@@ -239,7 +241,11 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
               <small className="muted">{cam?.hint}</small></label>
             <label>Seconds{model ? ` (${model.min}–${model.max})` : ""}<input type="number" min={model?.min || 3} max={model?.max || 30} value={shot.seconds}
               onChange={e => setShot(shot.id, { seconds: Number(e.target.value) })}/></label>
-            <label className="span-all">Caption on screen (optional)<input maxLength={120} value={shot.caption} onChange={e => setShot(shot.id, { caption: e.target.value })}/></label>
+            {music ? <label className="span-all">Lyrics on screen (one line per row, shown one after the other)
+              <textarea maxLength={MAX_CAPTION} style={{ minHeight: 90 }} value={shot.caption} placeholder={quotedLyrics(shot.beat) || "Type the words sung in this shot"}
+                onChange={e => setShot(shot.id, { caption: e.target.value })}/>
+              {!shot.caption.trim() && quotedLyrics(shot.beat) && <small className="muted">Left empty, it shows the lyrics from &quot;What happens&quot;, as in grey above.</small>}</label>
+              : <label className="span-all">Caption on screen (optional)<input maxLength={120} value={shot.caption} onChange={e => setShot(shot.id, { caption: e.target.value })}/></label>}
           </div>
           <details><summary className="muted">Picture prompt (advanced)</summary>
             <textarea maxLength={1500} style={{ minHeight: 70, width: "100%" }} placeholder="Leave empty to build it from 'What happens' and the style." value={shot.still_prompt}
@@ -271,7 +277,10 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
           {project.settings.music && <small className="muted">Added. <audio src={media(project, project.settings.music)} controls preload="none"/></small>}</label>
         {project.settings.music && <label>Music volume<input type="range" min={0.05} max={1} step={0.05} value={edits.settings.music_volume}
           onChange={e => set({ music_volume: Number(e.target.value) })}/></label>}
-        <label className="studio-check"><input type="checkbox" checked={edits.settings.captions} onChange={e => set({ captions: e.target.checked })}/> Show the captions</label>
+        <label className="studio-check"><input type="checkbox" checked={edits.settings.captions} onChange={e => set({ captions: e.target.checked })}/> {music ? "Show the lyrics on screen" : "Show the captions"}</label>
+        {edits.settings.captions && withoutCaption.length > 0 && <p className="ads-warning span-all">{withoutCaption.length === edits.shots.length
+          ? "No words will show: the caption box of every shot is empty. Fill it in under each shot above."
+          : `No words will show on shot ${withoutCaption.join(", ")}: the caption box is empty.`}</p>}
         <label className="studio-check"><input type="checkbox" checked={edits.settings.upscale} onChange={e => set({ upscale: e.target.checked })}/> Upscale 2x (sharper, e.g. 720p to 1440p; costs extra)</label>
       </div>
       {project.finish.state === "ready" && <div className="studio-final">

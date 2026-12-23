@@ -5,7 +5,7 @@
 // first and only runs after you confirm it.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import WorkspaceSidebar from "../components/workspace-sidebar";
-import QuickCreate, { type QuickData, type QuickProject } from "./quick-create";
+import QuickCreate, { shrink, type QuickData, type QuickProject } from "./quick-create";
 
 type AssetState = "none" | "making" | "ready" | "failed";
 type Asset = { file: string; state: AssetState; error: string; cost: number; prompt: string };
@@ -119,7 +119,7 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
       await save();
       const form = new FormData();
       form.set("id", String(project.id));
-      form.set("file", file);
+      if (to === "face") form.set("file", await shrink(file), "photo.jpg"); else form.set("file", file);
       const response = await fetch(`/api/video/${to}`, { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
       const json = await response.json().catch(() => ({ error: response.status === 413 ? "The file is too large." : "Upload failed" }));
       if (!response.ok) throw new Error(json.error || "Upload failed");

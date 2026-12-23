@@ -12,7 +12,7 @@
 // Music videos: a project with a song (the artist's own track) and face photos. Shots run
 // back to back through the song from song_start. Each still is made from the face photos,
 // each clip gets its own piece of the song as an audio reference so the lips match the
-// vocals, and the finished video plays the original song, not the clips' sound.
+// vocals (with the still as a reference picture, not an exact first frame), and the finished video plays the original song, not the clips' sound.
 //
 // Money: every step that calls a paid model first shows its price (quote()). The person
 // confirms that exact price; startRun() recomputes it and refuses if anything changed, if
@@ -28,11 +28,11 @@ import { diskPath, mediaToDisk, mediaType, readMedia, removeMedia, signedMediaUr
 import { startJob } from "./lib/jobs";
 import { setting } from "./lib/settings";
 import {
-  clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, submitVideo, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
+  clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, submitVideo, takesAudioReference, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
   videoModels, waitForVideo, type Resolution, type VideoModel,
 } from "./lib/video-ai";
 import { cutSong, finish as finishEdit, stitch, type Sound } from "./lib/video-edit";
-import { CAMERA, camera, isAspect, LIP_SYNC, motionPrompt, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
+import { CAMERA, camera, isAspect, LIP_SYNC, motionPrompt, openingFromReference, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
 
 type Fetch = typeof fetch;
 export type AssetState = "none" | "making" | "ready" | "failed";
@@ -433,6 +433,13 @@ const modelFor = (models: VideoModel[], id: string) => models.find(m => m.id ===
 const shotStill = (project: Project, shot: Shot) => project.settings.quick ? withReferences(shot.still_prompt, project)
   : shot.still_prompt.trim() || stillPrompt(shot.beat, project.settings.style, project.settings.aspect);
 
+/**
+ * Does a clip start from its picture as an exact first frame? The video models take either a
+ * first frame or references, never both, so a lip-synced clip (the song is a reference) and a
+ * quick video with more than one photo send every picture as a reference instead.
+ */
+const usesFirstFrame = (project: Project) => !lipSync(project) && (project.settings.quick ? project.settings.first_frame && project.settings.faces.length <= 1 : true);
+
 /** The @image numbers a quick prompt uses (@image1 = the first photo). */
 export const mentionedImages = (prompt: string) => [...new Set([...prompt.matchAll(/@image(\d+)/gi)].map(m => Number(m[1])))];
 /**
@@ -442,7 +449,7 @@ export const mentionedImages = (prompt: string) => [...new Set([...prompt.matchA
  */
 export function withReferences(prompt: string, project: Project): string {
   const set = project.settings;
-  const fromFrame = set.quick === "video" && set.first_frame;
+  const fromFrame = set.quick === "video" && set.first_frame && usesFirstFrame(project);
   return prompt.replace(/@image(\d+)/gi, (_, n: string) => {
     const index = Number(n);
     if (fromFrame && index === 1) return "the first frame";
@@ -451,7 +458,10 @@ export function withReferences(prompt: string, project: Project): string {
   }).trim();
 }
 const lipSync = (project: Project) => isMusicVideo(project) && project.settings.lipsync;
-const shotMotion = (project: Project, shot: Shot) => `${project.settings.quick ? withReferences(shot.beat, project) : motionPrompt(shot.beat, shot.camera, project.settings.style)}${lipSync(project) ? ` ${LIP_SYNC}` : ""}`;
+/** Told to the model when the opening picture goes in as reference image 1. */
+const opening = (project: Project) => usesFirstFrame(project) ? "" : !project.settings.quick ? openingFromReference(project.settings.faces.length)
+  : project.settings.first_frame && project.settings.faces.length ? openingFromReference(0) : "";
+const shotMotion = (project: Project, shot: Shot) => `${opening(project)}${project.settings.quick ? withReferences(shot.beat, project) : motionPrompt(shot.beat, shot.camera, project.settings.style)}${lipSync(project) ? ` ${LIP_SYNC}` : ""}`;
 /** Quick videos are made straight from the prompt and photos, without a picture step. */
 const needsStill = (project: Project) => project.settings.quick !== "video";
 
@@ -501,6 +511,7 @@ export async function quote(project: Project, action: Action, wanted: string[] =
       lines.push({ label: `Clip for shot ${n}: ${shot.seconds} s, ${set.resolution}${set.audio && model?.audio ? ", with sound" : ""}`, usd: usd ?? 0 });
     }
     if (lipSync(project)) {
+      if (model && !takesAudioReference(model.id)) blocker ||= `${model.label} cannot follow a song. Pick a Seedance model, or switch lip sync off.`;
       const spans = songSpans(project);
       const over = shots.find(s => project.settings.song_seconds > 0 && spans[project.shots.indexOf(s)].end > project.settings.song_seconds + 0.5);
       if (over) blocker ||= `Shot ${project.shots.indexOf(over) + 1} runs past the end of the song. Make the shots shorter or start earlier in the song.`;
@@ -621,10 +632,11 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
     if (needsStill(project)) {
       const still = validVideoFile(shot.still.file) ? await readMedia(shot.still.file) : null;
       if (!still) throw new Error("The shot's picture is missing. Make it again.");
-      firstFrame = dataUrl(still, mediaType(shot.still.file));
+      const picture = dataUrl(still, mediaType(shot.still.file));
+      if (usesFirstFrame(project)) { firstFrame = picture; images = []; } else images = [picture, ...faces];
     } else if (set.first_frame) {
       if (!faces.length) throw new Error("The photo the video starts from is missing. Add it again.");
-      [firstFrame, ...images] = faces;
+      if (usesFirstFrame(project)) { firstFrame = faces[0]; images = []; }
     }
     const { models } = await videoModels(http);
     const model = modelFor(models, set.model || videoModelId());
@@ -661,7 +673,8 @@ async function finishProject(project: Project, http: Fetch, every?: number): Pro
     const size = dimensions(set.resolution, set.aspect);
     const cut = `video/${project.batch}/cut-${stamp()}.mp4`;
     await mkdir(path.dirname(diskPath(cut)), { recursive: true });
-    const spans = await stitch(project.shots.map(s => diskPath(s.clip.file)), diskPath(cut), size);
+    const spans = await stitch(project.shots.map(s => diskPath(s.clip.file)), diskPath(cut), size,
+      set.sound === "song" ? project.shots.map(s => s.seconds) : undefined);
     let source = cut;
     if (set.upscale) {
       await uploadMedia(cut);
@@ -697,7 +710,11 @@ async function finishProject(project: Project, http: Fetch, every?: number): Pro
   }
 }
 
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback).slice(0, 400);
+const REAL_PERSON = /PrivacyInformation|real (person|people|human)/i;
+const message = (error: unknown, fallback: string) => {
+  const said = error instanceof Error ? error.message : fallback;
+  return (REAL_PERSON.test(said) ? `The video model refused the picture because it looks like a real person's face. Trying again with the same photo will not help. (${said})` : said).slice(0, 400);
+};
 
 // ------------------------------------------------------------------ for other pages
 /** Finished videos, newest first: for the Ads page and, later, social posting. */

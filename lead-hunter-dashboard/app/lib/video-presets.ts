@@ -128,6 +128,14 @@ export function stillPrompt(beat: string, styleId: string, aspect: Aspect): stri
 export const LIP_SYNC = "The person performs the reference audio: their lips, jaw and breathing match every word of the vocals exactly, " +
   "with natural head movement and hand gestures on the beat. The face stays exactly the face from the reference photos.";
 
+/**
+ * A lip-synced clip cannot take its picture as an exact first frame: the video models use
+ * either a first frame or references (photos and audio), never both. So the shot's picture
+ * is sent as reference image 1, the face photos after it, and the prompt says what each is.
+ */
+export const openingFromReference = (facePhotos: number) => "The video opens on the picture in reference image 1: the same person, clothes, place, light and framing. " +
+  (facePhotos > 0 ? `The person's face is the one in reference image${facePhotos > 1 ? `s 2 to ${facePhotos + 1}` : " 2"}. ` : "");
+
 /** The prompt that animates a still: what moves, how the camera moves, and the look. */
 export function motionPrompt(beat: string, cameraId: string, styleId: string): string {
   return `${beat.trim()} ${camera(cameraId).prompt} ${style(styleId).prompt} Keep the subject, faces and products exactly as in the first frame. ` +

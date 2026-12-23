@@ -66,11 +66,14 @@ const ENCODE = ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt"
 /**
  * Join clips in order into one MP4 of the given size (each clip is scaled to fit, centred,
  * 24 fps). Clips without sound get silence, so the sound stays in step with the pictures.
+ * With `seconds`, each clip is cut (or its last frame held) to exactly that length, so a
+ * music video's later clips do not drift away from the song.
  * Returns where each clip starts and ends, for captions.
  */
-export async function stitch(clips: string[], output: string, size: { width: number; height: number }): Promise<{ start: number; end: number }[]> {
+export async function stitch(clips: string[], output: string, size: { width: number; height: number }, seconds?: number[]): Promise<{ start: number; end: number }[]> {
   if (!clips.length) throw new Error("There are no clips to put together.");
-  const info = await Promise.all(clips.map(probe));
+  const info = (await Promise.all(clips.map(probe))).map((clip, n) => ({ ...clip, duration: seconds?.[n] || clip.duration }));
+  const exact = (n: number) => seconds?.[n] ? `,tpad=stop_mode=clone:stop_duration=1,trim=0:${seconds[n].toFixed(3)},setpts=PTS-STARTPTS` : "";
   const args: string[] = ["-y"];
   for (const clip of clips) args.push("-i", clip);
   info.forEach(clip => { if (!clip.audio) args.push("-f", "lavfi", "-t", clip.duration.toFixed(3), "-i", "anullsrc=r=48000:cl=stereo"); });
@@ -79,9 +82,9 @@ export async function stitch(clips: string[], output: string, size: { width: num
   const inputs: string[] = [];
   info.forEach((clip, n) => {
     const { width: w, height: h } = size;
-    parts.push(`[${n}:v]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=24,format=yuv420p[v${n}]`);
+    parts.push(`[${n}:v]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=24,format=yuv420p${exact(n)}[v${n}]`);
     const audio = clip.audio ? `${n}:a` : `${silent++}:a`;
-    parts.push(`[${audio}]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${clip.duration.toFixed(3)},asetpts=PTS-STARTPTS[a${n}]`);
+    parts.push(`[${audio}]aresample=48000,aformat=channel_layouts=stereo${seconds?.[n] ? ",apad" : ""},atrim=0:${clip.duration.toFixed(3)},asetpts=PTS-STARTPTS[a${n}]`);
     inputs.push(`[v${n}][a${n}]`);
   });
   parts.push(`${inputs.join("")}concat=n=${clips.length}:v=1:a=1[v][a]`);

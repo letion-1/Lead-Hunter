@@ -31,7 +31,7 @@ import {
   clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, submitVideo, takesAudioReference, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
   videoModels, waitForVideo, type Resolution, type VideoModel,
 } from "./lib/video-ai";
-import { cutSong, finish as finishEdit, stitch, type Sound } from "./lib/video-edit";
+import { cutSong, finish as finishEdit, probe, stitch, type Sound } from "./lib/video-edit";
 import { CAMERA, camera, isAspect, LIP_SYNC, motionPrompt, openingFromReference, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
 
 type Fetch = typeof fetch;
@@ -45,6 +45,8 @@ export type VideoSettings = {
   sound: Sound; music: string; music_volume: number; captions: boolean; upscale: boolean;
   /** Music videos: the artist's song, its length, where the video starts in it and how much of it to use (0 = to the end). */
   song: string; song_name: string; song_seconds: number; song_start: number; song_length: number;
+  /** Optional: the same song with only the voice in it. The lips follow it; the finished video plays the song. */
+  vocals: string; vocals_name: string;
   /** Up to 4 photos of the artist's face, used for every still and clip. */
   faces: string[];
   /** Send each clip its piece of the song so the lips match the vocals. */
@@ -74,7 +76,7 @@ export const studioEnabled = () => (setting("VIDEO_STUDIO_ENABLED") || "1").trim
 const blankAsset = (): Asset => ({ file: "", state: "none", error: "", cost: 0, prompt: "", started: "" });
 const DEFAULTS: VideoSettings = {
   aspect: "9:16", resolution: "720p", model: "", audio: true, style: "cinematic", sound: "clip", music: "", music_volume: 0.8, captions: true, upscale: false,
-  song: "", song_name: "", song_seconds: 0, song_start: 0, song_length: 0, faces: [], lipsync: true,
+  song: "", song_name: "", song_seconds: 0, song_start: 0, song_length: 0, vocals: "", vocals_name: "", faces: [], lipsync: true,
   quick: "", image_model: "", first_frame: false, song_cut: false,
 };
 const parse = <T>(value: unknown, fallback: T): T => { try { return (JSON.parse(String(value)) as T) ?? fallback; } catch { return fallback; } };
@@ -274,7 +276,8 @@ export function applyEdits(project: Project, edits: Record<string, unknown>): Pr
   if (s.song_length !== undefined) next.settings.song_length = Math.min(3600, Math.max(0, Math.round(Number(s.song_length)) || 0));
   // Faces can only be removed here (uploads add them); keep the ones the project already has.
   if (Array.isArray(s.faces)) next.settings.faces = project.settings.faces.filter(f => (s.faces as unknown[]).includes(f));
-  if (s.song === "") Object.assign(next.settings, { song: "", song_name: "", song_seconds: 0, sound: next.settings.sound === "song" ? "clip" : next.settings.sound });
+  if (s.song === "") Object.assign(next.settings, { song: "", song_name: "", song_seconds: 0, vocals: "", vocals_name: "", sound: next.settings.sound === "song" ? "clip" : next.settings.sound });
+  if (s.vocals === "") Object.assign(next.settings, { vocals: "", vocals_name: "" });
   if (Array.isArray(edits.shots)) {
     const shots: Shot[] = [];
     for (const change of (edits.shots as Record<string, unknown>[]).slice(0, MAX_SHOTS)) {
@@ -308,6 +311,8 @@ export async function saveProject(id: number, edits: Record<string, unknown>): P
     p.shots = fresh.shots.map(s => ({ ...s, still: p.shots.find(x => x.id === s.id)?.still || s.still, clip: p.shots.find(x => x.id === s.id)?.clip || s.clip }));
   });
   for (const shot of removed) for (const file of [shot.still.file, shot.clip.file]) if (validVideoFile(file)) await removeMedia(file);
+  const vocals = project.settings.vocals;
+  if (validVideoFile(vocals) && updated && !updated.settings.vocals) await removeMedia(vocals);
   return { code: 200, project: updated as Project, note: "Saved." };
 }
 
@@ -334,16 +339,41 @@ export async function saveSong(id: number, name: string, data: Buffer, seconds: 
   const length = seconds > 0 ? seconds : kind === "wav" ? wavSeconds(data) : 0;
   const file = `video/${project.batch}/song-${stamp()}.${kind}`;
   await saveMedia(file, data);
-  const old = project.settings.song;
+  const { song: old, vocals } = project.settings;
   const updated = await change(id, p => {
-    Object.assign(p.settings, { song: file, song_name: text(name.replace(/\.[a-z0-9]+$/i, ""), 80), song_seconds: Math.round(length * 10) / 10, sound: "song", captions: false });
+    Object.assign(p.settings, { song: file, song_name: text(name.replace(/\.[a-z0-9]+$/i, ""), 80), song_seconds: Math.round(length * 10) / 10, sound: "song", captions: false,
+      vocals: "", vocals_name: "" }); // The old song's voice does not fit a new song.
     if (p.settings.quick) Object.assign(p.settings, { song_cut: true, song_start: 0 });
     if (p.settings.song_start >= length && length > 0) p.settings.song_start = 0;
   });
   if (validVideoFile(old) && old !== file) await removeMedia(old);
+  if (validVideoFile(vocals)) await removeMedia(vocals);
   const at = length ? ` (${Math.floor(length / 60)}:${String(Math.round(length % 60)).padStart(2, "0")})` : "";
   return { code: 200, project: updated as Project, note: `Song added${at}. Every shot is lip-synced to its part of it, and the finished video plays it.` };
 }
+
+/** The song's voice on its own: clips lip-sync to it, so the beat does not move the mouth. */
+export async function saveVocals(id: number, name: string, data: Buffer, seconds: number): Promise<Outcome> {
+  const project = await readProject(id);
+  if (!project) return fail(404, "Video not found.");
+  if (busy(project)) return fail(409, "Wait until the current step is finished.");
+  if (!isMusicVideo(project) || project.settings.quick) return fail(409, "Add the full song first, then its vocals.");
+  const kind = musicKind(data);
+  if (!kind) return fail(400, "That is not an MP3, M4A or WAV file.");
+  const length = seconds > 0 ? seconds : kind === "wav" ? wavSeconds(data) : 0;
+  const song = project.settings.song_seconds;
+  if (length && song && Math.abs(length - song) > VOCALS_SLACK) return fail(400, vocalsMismatch(length, song));
+  const file = `video/${project.batch}/vocals-${stamp()}.${kind}`;
+  await saveMedia(file, data);
+  const old = project.settings.vocals;
+  const updated = await change(id, p => { Object.assign(p.settings, { vocals: file, vocals_name: text(name.replace(/\.[a-z0-9]+$/i, ""), 80) }); });
+  if (validVideoFile(old) && old !== file) await removeMedia(old);
+  return { code: 200, project: updated as Project, note: "Vocals added. New clips follow them, and the finished video still plays the full song." };
+}
+/** The vocals must line up with the song from the first second, so both last equally long (MP3s differ a little). */
+const VOCALS_SLACK = 0.3;
+const vocalsMismatch = (vocals: number, song: number) => `The vocals last ${vocals.toFixed(1)} s and the song ${song.toFixed(1)} s. ` +
+  "Use vocals made from exactly the same song file, so the lips stay in time.";
 
 /** Connector: a quick video's audio is a whole song; each run cuts its piece from `start` on the worker. */
 export async function setQuickAudioStart(id: number, start: number): Promise<void> {
@@ -422,7 +452,7 @@ export async function removeProject(id: number): Promise<Outcome> {
   const project = await readProject(id);
   if (!project) return fail(404, "Video not found.");
   if (busy(project)) return fail(409, "Wait until the current step is finished.");
-  const files = [...project.shots.flatMap(s => [s.still.file, s.clip.file]), project.finish.file, project.settings.music, project.settings.song, ...project.settings.faces];
+  const files = [...project.shots.flatMap(s => [s.still.file, s.clip.file]), project.finish.file, project.settings.music, project.settings.song, project.settings.vocals, ...project.settings.faces];
   for (const file of files) if (validVideoFile(file)) await removeMedia(file);
   await database().run("DELETE FROM video_projects WHERE id = ?", [id]);
   return { code: 200, project };
@@ -543,7 +573,7 @@ export async function quote(project: Project, action: Action, wanted: string[] =
   if (total > maxSpend()) blocker ||= `This costs $${total.toFixed(2)}, more than your limit of $${maxSpend().toFixed(2)} per click (Settings > Video studio). Do fewer shots at once.`;
   const hash = createHash("sha256").update(JSON.stringify(["video-v1", project.id, action, shots.map(s => [s.id, s.seconds, action === "stills" ? shotStill(project, s) : shotMotion(project, s), s.still.file]),
     action === "finish" ? [set.captions, set.sound, set.music, set.upscale, project.shots.map(s => [s.caption, s.clip.file])] : [set.model, set.resolution, set.aspect, set.audio],
-    [set.song, set.song_start, set.faces, set.lipsync, songSpans(project), set.image_model, set.first_frame], lines, total])).digest("hex");
+    [set.song, set.vocals, set.song_start, set.faces, set.lipsync, songSpans(project), set.image_model, set.first_frame], lines, total])).digest("hex");
   return { action, shots: shots.map(s => s.id), lines, total_usd: total, hash, blocker, note };
 }
 
@@ -630,11 +660,11 @@ type MediaLink = (file: string, seconds?: number) => Promise<string | null>;
  */
 async function songLink(project: Project, shot: Shot, songAt: number, link: MediaLink): Promise<{ url: string; temporary: string }> {
   const set = project.settings;
-  let file = set.song;
+  let file = set.vocals || set.song;
   let temporary = "";
   if (!set.song_cut) {
-    file = temporary = `video/${project.batch}/${shot.id}-voice-${stamp()}.mp3`;
-    await saveMedia(file, await cutSong(diskPath(set.song), songAt, shot.seconds));
+    file = temporary = `video/${project.batch}/${shot.id}-voice-${stamp()}.wav`;
+    await saveMedia(file, await cutSong(diskPath(set.vocals || set.song), songAt, shot.seconds));
   }
   const url = await link(file, 3600);
   if (url) return { url, temporary };
@@ -665,6 +695,12 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
     let songAt = -1;
     if (lipSync(project)) {
       if (!validVideoFile(set.song) || !(await mediaToDisk(set.song))) throw new Error("The song is missing. Add it again.");
+      if (set.vocals) {
+        if (!validVideoFile(set.vocals) || !(await mediaToDisk(set.vocals))) throw new Error("The vocals file is missing. Add it again, or remove it.");
+        // The online dashboard cannot measure an MP3, so it is checked here, before anything is paid.
+        const [voice, whole] = await Promise.all([probe(diskPath(set.vocals)), probe(diskPath(set.song))]);
+        if (Math.abs(voice.duration - whole.duration) > VOCALS_SLACK) throw new Error(`${vocalsMismatch(voice.duration, whole.duration)} Nothing was charged.`);
+      }
       songAt = songSpans(project)[project.shots.indexOf(shot)].start;
       ({ url: song, temporary } = await songLink(project, shot, songAt, link));
     }
@@ -744,6 +780,6 @@ export async function finishedVideos(): Promise<{ id: number; title: string; fil
 
 /** Is this file one the project itself lists (for serving it to the page)? */
 export function projectHasFile(project: Project, file: string): boolean {
-  return validVideoFile(file) && [project.finish.file, project.settings.music, project.settings.song, ...project.settings.faces,
+  return validVideoFile(file) && [project.finish.file, project.settings.music, project.settings.song, project.settings.vocals, ...project.settings.faces,
     ...project.shots.flatMap(s => [s.still.file, s.clip.file])].includes(file);
 }

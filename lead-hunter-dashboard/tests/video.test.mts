@@ -380,7 +380,7 @@ describe("Video studio", () => {
       const audio = refs.find(r => r.type === "audio_url")!;
       // A private link (OpenRouter refuses sound inside the request), to a 4 s piece that is deleted afterwards.
       const sent = shared.find(x => x.url === audio.audio_url!.url)!;
-      assert.match(sent.url, /^https:\/\/storage\.test\/.*-voice-.*\.mp3$/);
+      assert.match(sent.url, /^https:\/\/storage\.test\/.*-voice-.*\.wav$/);
       assert.equal(sent.seconds, 3600);
       assert.ok(Math.abs(sent.duration - 4) < 0.15);
       assert.equal(existsSync(files.diskPath(sent.file)), false);
@@ -399,6 +399,57 @@ describe("Video studio", () => {
     // Moving the start makes the lip sync wrong: finishing is blocked until the clips are made again.
     await store.saveProject(project.id, { settings: { song_start: 8 } });
     assert.match(String((await store.quote((await store.readProject(project.id))!, "finish", [], fake.fn)).blocker), /another part of the song/);
+  });
+
+  test("vocals only: the clips follow the voice, the finished video keeps the song", { skip: !hasFfmpeg && "ffmpeg is not installed" }, async () => {
+    const fake = fakeOpenRouter({ clip: sampleClip(4) });
+    const project = await store.createProject({ recipe: "music_promo" });
+    const tone = (name: string, source: string) => {
+      const file = path.join(folder, name);
+      execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", source, "-ar", "44100", "-ac", "2", file], { stdio: "ignore" });
+      return readFileSync(file);
+    };
+    const loud = tone("full.wav", "sine=frequency=330:duration=14");
+    const silent = tone("voice.wav", "anullsrc=duration=14");
+    assert.equal((await store.saveVocals(project.id, "Voice.wav", silent, 0)).code, 409);
+    await store.saveSong(project.id, "Song.wav", loud, 0);
+    await store.saveFace(project.id, PNG);
+    const short = await store.saveVocals(project.id, "Voice.wav", tone("short.wav", "anullsrc=duration=9"), 0);
+    assert.match("error" in short ? short.error : "", /exactly the same song/);
+    assert.equal((await store.saveVocals(project.id, "Voice.wav", silent, 0)).code, 200);
+    await store.saveProject(project.id, { settings: { resolution: "480p" }, shots: project.shots.map(s => ({ id: s.id, seconds: 4 })) });
+    let now = (await store.readProject(project.id))!;
+    assert.ok(store.projectHasFile(now, now.settings.vocals));
+    await store.runVideoJob({ id: project.id, action: "stills", shots: now.shots.map(s => s.id) }, { http: fake.fn });
+
+    const sent: Buffer[] = [];
+    const link = async (file: string) => { sent.push(readFileSync(files.diskPath(file))); return `https://storage.test/${file}`; };
+    const clips = async () => { sent.length = 0; await store.runVideoJob({ id: project.id, action: "clips", shots: [now.shots[1].id] }, { http: fake.fn, every: 1, link }); };
+    const hasSound = (wav: Buffer) => wav.subarray(200).some(b => b !== 0);
+    await clips();
+    assert.equal(sent.length, 1);
+    assert.equal(hasSound(sent[0]), false, "the clip follows the vocals file");
+
+    // An MP3 the online dashboard could not measure is still caught before anything is paid.
+    const paid = fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).length;
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "sine=duration=9", path.join(folder, "short.mp3")], { stdio: "ignore" });
+    assert.equal((await store.saveVocals(project.id, "Short.mp3", readFileSync(path.join(folder, "short.mp3")), 0)).code, 200);
+    await clips();
+    assert.match((await store.readProject(project.id))!.shots[1].clip.error, /exactly the same song.*Nothing was charged/);
+    assert.equal(fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).length, paid);
+
+    // Without vocals the clips follow the song again, and the vocals file is gone.
+    now = (await store.readProject(project.id))!;
+    const old = now.settings.vocals;
+    await store.saveProject(project.id, { settings: { vocals: "" } });
+    assert.equal(existsSync(files.diskPath(old)), false);
+    await clips();
+    assert.equal(hasSound(sent[0]), true);
+
+    // A new song drops the old song's vocals.
+    await store.saveVocals(project.id, "Voice.wav", silent, 0);
+    await store.saveSong(project.id, "Other.wav", loud, 0);
+    assert.equal((await store.readProject(project.id))!.settings.vocals, "");
   });
 
   test("joining a music video keeps every clip exactly as long as its part of the song", { skip: !hasFfmpeg && "ffmpeg is not installed" }, async () => {

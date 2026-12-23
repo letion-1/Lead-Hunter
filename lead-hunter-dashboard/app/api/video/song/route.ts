@@ -1,11 +1,12 @@
 // Upload the song for a music video (MP3, M4A or WAV). The whole track is kept, so each
 // shot can be lip-synced to its own part of it. Running on your own PC the file can be up
 // to 150 MB (a full WAV is fine); a hosted dashboard takes at most 4 MB, so use an MP3 there.
+// With part = "vocals" the file is the same song with only the voice in it, for the lips to follow.
 // Use only music you have the rights to.
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { saveSong } from "../../../video-store";
+import { saveSong, saveVocals } from "../../../video-store";
 import { isLocalWrite, localOnly } from "../../../lib/local-request";
 import { hostedMode } from "../../../lib/tenant";
 import { probe } from "../../../lib/video-edit";
@@ -40,7 +41,7 @@ export async function POST(request: Request) {
       ? "The online dashboard takes songs up to 4 MB. Export the song as a 128 kbps MP3, or add it from Lead Hunter on your own PC."
       : "The song is larger than 150 MB. Export it as an MP3 or a 16-bit WAV." }, { status: 413 });
     const data = Buffer.from(await file.arrayBuffer());
-    const outcome = await saveSong(id, file.name, data, await seconds(file.name, data));
+    const outcome = await (form.get("part") === "vocals" ? saveVocals : saveSong)(id, file.name, data, await seconds(file.name, data));
     if ("error" in outcome) return Response.json({ error: outcome.error }, { status: outcome.code });
     return Response.json({ note: outcome.note });
   } catch (error) {

@@ -46,15 +46,16 @@ export async function probe(file: string): Promise<{ duration: number; width: nu
 }
 
 /**
- * A piece of a song as a small MP3, for a clip to lip-sync to. Made on the worker, where
- * ffmpeg is.
+ * A piece of a song as a WAV, for a clip to lip-sync to. Made on the worker, where ffmpeg
+ * is. Not an MP3: those start with about 25 ms of silence that some players do not skip,
+ * and the lips would follow it late.
  */
 export async function cutSong(song: string, start: number, seconds: number): Promise<Buffer> {
   const work = await mkdtemp(path.join(tmpdir(), "lh-song-"));
   try {
-    const out = path.join(work, "piece.mp3");
+    const out = path.join(work, "piece.wav");
     await run(ffmpegPath(), ["-y", "-ss", Math.max(0, start).toFixed(3), "-t", Math.max(0.5, seconds).toFixed(3), "-i", path.resolve(song),
-      "-vn", "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "160k", out]);
+      "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", out]);
     return await readFile(out);
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => undefined);

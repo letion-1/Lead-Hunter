@@ -135,7 +135,7 @@ function privateAddress(address: string): boolean {
 }
 
 /** Only public http(s) sites: never this server, the local network or cloud metadata. */
-async function publicUrl(value: string): Promise<URL> {
+export async function publicUrl(value: string): Promise<URL> {
   const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || (url.port && !["80", "443"].includes(url.port))) {
     throw new Error("Enter your website's normal address, for example https://example.com.");
@@ -148,7 +148,7 @@ async function publicUrl(value: string): Promise<URL> {
   return url;
 }
 
-async function getPage(address: string, get: Fetch): Promise<{ url: URL; html: string } | null> {
+export async function getPage(address: string, get: Fetch): Promise<{ url: URL; html: string } | null> {
   let url = await publicUrl(address);
   for (let hop = 0; hop < 4; hop++) {
     const response = await get(url, { redirect: "manual", signal: AbortSignal.timeout(15000),

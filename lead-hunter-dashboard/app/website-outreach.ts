@@ -7,13 +7,16 @@
 // can only be written for a business whose demo website is published.
 import { database, getProspect, getResearchData, now } from "./lib/db";
 import { readProfile, signatureWebsite } from "./lib/business-profile";
-import { contentHash as demoHash, demoFor, type DemoRow } from "./lib/demo-site";
+import { agencyName, contentHash as demoHash, demoFor, type DemoRow } from "./lib/demo-site";
 import { setting } from "./lib/settings";
 import { usableEmails } from "./lib/email-quality";
 import { siteKind, websiteNeed, readSpeedChecks, type ResearchFacts } from "./lib/website-need";
-import { composeWebsiteEmail, senderKey } from "./lib/website-email";
+import { composeWebsiteEmail, contactKit, senderKey, type ContactKit } from "./lib/website-email";
 import { readDraft, saveNewDraft, senderName, type Proposal } from "./proposal-store";
 import { readToken, sendMail } from "./lib/outlook";
+import { getPage } from "./lib/business-profile";
+import { isEmail, normalEmail } from "./lib/do-not-contact";
+import { setDeal } from "./deal-store";
 
 /** The public link of a demo, on this Lead Hunter's address. */
 export const demoUrl = (origin: string, workspace: string, slug: string) => `${origin.replace(/\/$/, "")}/s/${workspace}/${slug}`;
@@ -155,4 +158,71 @@ export async function demoRequests(): Promise<DemoRequest[]> {
 
 export async function markRequestsSeen(ids: number[]): Promise<void> {
   for (const id of ids) await database().run("UPDATE demo_requests SET status = 'seen' WHERE id = ?", [id]);
+}
+
+// ------------------------------------------------------------------ businesses with only a phone number
+
+/** Save an address you found yourself (by phone, on Instagram ...). The website email then works as usual. */
+export async function setLeadEmail(leadNumber: string, raw: string): Promise<string> {
+  const lead = await getProspect(leadNumber);
+  if (!lead) throw new Error("That business is not in your leads any more.");
+  const email = normalEmail(String(raw || ""));
+  if (!isEmail(email) || !usableEmails(email, lead.website)[0]) throw new Error("That doesn't look like a real email address.");
+  await database().run("UPDATE prospects SET email = ?, email_status = 'manual' WHERE lead_number = ?", [email, leadNumber]);
+  return email;
+}
+
+// Link pages that often list an email: Linktree and similar. Instagram and Facebook hide
+// addresses from anyone not signed in, so they are not read.
+const LINK_PAGES = /(^|\.)(linktr\.ee|linktree\.com|beacons\.ai|lnk\.bio|campsite\.bio|bio\.link|taplink\.cc|carrd\.co|solo\.to|komi\.io|stan\.store|msha\.ke|linkin\.bio)$/i;
+const SOCIAL = /(^|\.)(instagram\.com|facebook\.com|fb\.com|tiktok\.com|linkedin\.com|x\.com|twitter\.com)$/i;
+
+export function emailsOnPage(html: string, website = ""): string[] {
+  const decoded = html.replace(/\\u0040/gi, "@").replace(/&#64;|&#x40;/gi, "@").replace(/%40/g, "@");
+  const mailto = [...decoded.matchAll(/mailto:([^"'?<>\s\\]+)/gi)].map(m => { try { return decodeURIComponent(m[1]); } catch { return m[1]; } });
+  return usableEmails([...mailto, decoded.replace(/<[^>]+>/g, " ")].join(" ; "), website).slice(0, 3);
+}
+
+/**
+ * Look for an email on the page the business links to instead of a website (Linktree and
+ * similar), and on its own website if it has one. Saves the first one found.
+ */
+export async function findLeadEmail(leadNumber: string, get: typeof fetch = fetch): Promise<{ email: string; note: string }> {
+  const lead = await getProspect(leadNumber);
+  if (!lead) throw new Error("That business is not in your leads any more.");
+  const site = String(lead.website || "").trim();
+  if (!site) return { email: "", note: "This business lists no page to look on. Call them and ask where to send the link." };
+  let host = "";
+  try { host = new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`).hostname.toLowerCase(); } catch { /* bad address */ }
+  if (SOCIAL.test(host)) return { email: "", note: "Instagram and Facebook hide email addresses from apps. Open their page and look for an Email button, or message them there." };
+  const page = await getPage(site, get).catch(() => null);
+  if (!page) return { email: "", note: "Their page could not be read. Open it yourself, or call them." };
+  const found = emailsOnPage(page.html, LINK_PAGES.test(host) ? "" : site);
+  if (!found.length) return { email: "", note: "No email on their page. Call them, or message them on social media." };
+  await database().run("UPDATE prospects SET email = ?, emails = ?, email_status = 'found' WHERE lead_number = ? AND (email IS NULL OR email = '')",
+    [found[0], found.join("; "), leadNumber]);
+  return { email: found[0], note: "" };
+}
+
+/** You reached them by phone or a message: the business counts as contacted (deal stage Contacted). */
+export async function markContacted(leadNumber: string, how: string): Promise<void> {
+  if (!(await getProspect(leadNumber))) throw new Error("That business is not in your leads any more.");
+  await setDeal(leadNumber, "contacted", `Reached about the demo website (${String(how || "phone").slice(0, 40)})`);
+}
+
+/** The call script and the ready message for one business, with its published demo link (if published). */
+export async function contactKitFor(leadNumber: string, origin: string, workspace: string): Promise<ContactKit & { phone: string; published: boolean }> {
+  const lead = await getProspect(leadNumber);
+  if (!lead) throw new Error("That business is not in your leads any more.");
+  const demo = await demoFor(leadNumber);
+  const published = Boolean(demo && demo.status === "APPROVED" && demo.approved_hash === demoHash(demo.content));
+  const research = await getResearchData<ResearchFacts>(leadNumber);
+  const fact = research && (research.website === undefined || (research.website || "") === (lead.website || "")) ? research : null;
+  const speed = (await readSpeedChecks())[leadNumber];
+  const need = websiteNeed(lead, fact, speed && speed.website === (lead.website || "") ? speed : null);
+  const kit = contactKit({
+    company: lead.company || "", address: lead.address || "", language: demo?.language || "en", need, siteLabel: siteKind(lead.website || "").label,
+    demoUrl: published ? demoUrl(origin, workspace, demo!.slug) : "", booking: setting("BOOKING_URL"), sender: senderName(), agency: await agencyName(),
+  });
+  return { ...kit, phone: String(lead.phone || ""), published };
 }

@@ -1021,3 +1021,8 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .opp-list+.opp-run{margin-top:16px}
 .settings-more{margin-top:18px;border-top:1px solid var(--line,rgba(255,255,255,.12));padding-top:12px}
 .settings-more>summary{cursor:pointer;font-weight:600;padding:6px 0}
+.opp-chip.web-noemail{background:rgba(160,160,160,.16)}
+.web-kit{margin-top:10px;padding:14px 16px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:14px;display:grid;gap:8px}
+.web-kit h4{margin:6px 0 0;font-size:14px}
+.web-kit ol{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.web-kit textarea{width:100%;font:inherit;font-size:14px;padding:10px 12px;border-radius:10px;border:1px solid var(--line,rgba(255,255,255,.16));background:transparent;color:inherit;resize:vertical}

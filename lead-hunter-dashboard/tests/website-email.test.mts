@@ -197,3 +197,50 @@ describe("Make this website mine", () => {
     await writeConnection("microsoft.json", null);
   });
 });
+
+describe("businesses with only a phone number", () => {
+  test("the call script and message carry the demo link and an opt-out; no hype, no long dashes", () => {
+    const kit = mail.contactKit({ company: "Little House LLC", address: "4112 Medical Pkwy, Austin, TX 78756, United States", language: "en",
+      need: { kind: "none", problems: [] }, demoUrl: "https://lh.example/s/default/little-house-1a2b3", booking: "https://calendly.com/example/intro",
+      sender: "Badmuon", agency: "INTRIGUE Studios" });
+    assert.match(kit.script[0], /this is Badmuon from INTRIGUE Studios/);
+    assert.match(kit.script.join(" "), /Little House on Google Maps here in Austin\./, "the city, not the street");
+    assert.match(kit.script.join(" "), /What's the best email or mobile number/);
+    assert.match(kit.message, /https:\/\/lh\.example\/s\/default\/little-house-1a2b3/);
+    assert.match(kit.message, /calendly\.com\/example\/intro/);
+    assert.match(kit.message, /not interested, just say so/);
+    assert.equal(HYPE.test(kit.message), false);
+    assert.equal(/—/.test(kit.message + kit.script.join("")), false);
+    const unpublished = mail.contactKit({ company: "Salon Anna", language: "de", need: { kind: "social", problems: [] }, siteLabel: "Instagram",
+      demoUrl: "", sender: "", agency: "INTRIGUE Studios" });
+    assert.match(unpublished.message, /erst die Demo veröffentlichen/);
+    assert.match(unpublished.script[0], /\[Ihr Name\]/);
+  });
+
+  test("emails are read from a link page: mailto links, plain text and encoded @; junk is dropped", () => {
+    const html = `<a href="mailto:hello%40minihub.com?subject=Hi">Email</a> {"url":"mailto:team\\u0040minihub.com"} write to info&#64;minihub.com
+      <script src="https://sentry.io/x"></script> bugs@wixpress.com`;
+    assert.deepEqual(store.emailsOnPage(html).sort(), ["hello@minihub.com", "info@minihub.com", "team@minihub.com"]);
+  });
+
+  test("an email you add is checked and saved; social pages are not read", async () => {
+    await assert.rejects(store.setLeadEmail(LEAD, "not an email"), /real email/);
+    await assert.rejects(store.setLeadEmail(LEAD, "bugs@wixpress.com"), /real email/);
+    await db.database().run("UPDATE prospects SET email = '', emails = '', website = 'https://www.instagram.com/salonanna' WHERE lead_number = ?", [LEAD]);
+    const social = await store.findLeadEmail(LEAD, (async () => { throw new Error("must not fetch"); }) as unknown as typeof fetch);
+    assert.equal(social.email, "");
+    assert.match(social.note, /Instagram and Facebook hide/);
+    assert.equal(await store.setLeadEmail(LEAD, " Owner@Salon-Anna.de "), "owner@salon-anna.de");
+    assert.equal((await db.getProspect(LEAD))?.email, "owner@salon-anna.de");
+  });
+
+  test("the demo button never promises online ordering: it says call", () => {
+    const content = { ...demo.templateContent(demo.factsFor({ ...lead, category: "Restaurant" }, null)), cta_label: "Order Now" };
+    const page = renderDemo(content, { language: "en", agency: "X" });
+    assert.doesNotMatch(page, />Order Now</);
+    assert.match(page, />Call now</);
+    const keep = renderDemo({ ...content, cta_label: "Call to reserve" }, { language: "en", agency: "X" });
+    assert.match(keep, />Call to reserve</);
+  });
+});
+

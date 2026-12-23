@@ -6,8 +6,8 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { Caption } from "./video-captions";
 
-export type Caption = { text: string; start: number; end: number };
 /** "song": a music video. The artist's song plays from where the video starts in it, in place of the clips' sound. */
 export type Sound = "clip" | "music" | "both" | "none" | "song";
 
@@ -103,7 +103,7 @@ function wrap(text: string, width: number): string[] {
     if (line && (line + " " + word).length > width) { lines.push(line); line = word; } else line = line ? `${line} ${word}` : word;
   }
   if (line) lines.push(line);
-  return lines.slice(0, 3);
+  return lines;
 }
 
 /**

@@ -13,6 +13,7 @@ process.env.LEAD_HUNTER_DB = path.join(folder, "test.db");
 const db = await import("../app/lib/db.ts");
 const ai = await import("../app/lib/video-ai.ts");
 const presets = await import("../app/lib/video-presets.ts");
+const captions = await import("../app/lib/video-captions.ts");
 const edit = await import("../app/lib/video-edit.ts");
 const store = await import("../app/video-store.ts");
 const files = await import("../app/lib/files.ts");
@@ -274,6 +275,21 @@ describe("Video studio", () => {
     assert.ok(!store.projectHasFile(project, "video/abcdefabcdef/other.mp4"));
   });
 
+  test("music video captions are the shot's lyrics, one line at a time", () => {
+    const beat = 'The artist raps to the camera. The "OPEN" sign glows. He raps: "On god, on God I had a vision I was famous. Momma proud and the fridge is full of pastries."';
+    assert.equal(captions.quotedLyrics(beat), "On god, on God I had a vision I was famous\nMomma proud and the fridge is full of pastries");
+    assert.equal(captions.quotedLyrics('He sings: “The come up is a struggle, but we will always make it in the end”'), "The come up is a struggle\nbut we will always make it in the end");
+    assert.equal(captions.quotedLyrics('A neon sign says "OPEN".'), "");
+    assert.equal(captions.shotCaption({ beat, caption: " My  line \n\n two " }, true), "My line\ntwo");
+    assert.equal(captions.shotCaption({ beat, caption: "" }, false), "");
+    const timed = captions.timedCaptions("one\na much longer second line", 10, 20);
+    assert.equal(timed[0].start, 10);
+    assert.equal(timed[0].end, timed[1].start);
+    assert.equal(timed[1].end, 20);
+    assert.ok(timed[1].end - timed[1].start > timed[0].end - timed[0].start);
+    assert.deepEqual(captions.timedCaptions("", 0, 5), []);
+  });
+
   test("music video: a song and face photos; shots fill the song back to back", async () => {
     let project = await store.createProject({ recipe: "music_promo" });
     assert.equal(project.shots.length, 3);
@@ -388,6 +404,16 @@ describe("Video studio", () => {
       assert.equal(submit.body.frame_images, undefined);
     }
 
+    // Captions ticked with nothing to show: the price check says so.
+    await store.saveProject(project.id, { settings: { captions: true } });
+    let check = await store.quote((await store.readProject(project.id))!, "finish", [], fake.fn);
+    assert.match(check.note, /No captions will show/);
+    assert.doesNotMatch(check.lines[0].label, /captions/);
+    await store.saveProject(project.id, { shots: project.shots.map((s, n) => ({ id: s.id, caption: n === 1 ? "First line\nSecond line" : "" })) });
+    check = await store.quote((await store.readProject(project.id))!, "finish", [], fake.fn);
+    assert.match(check.note, /shot 1, 3/);
+    assert.match(check.lines[0].label, /captions/);
+
     // The finished video is as long as the shots and plays the song.
     await store.runVideoJob({ id: project.id, action: "finish" }, { http: fake.fn });
     project = (await store.readProject(project.id))!;
@@ -395,6 +421,10 @@ describe("Video studio", () => {
     const info = await edit.probe(files.diskPath(project.finish.file));
     assert.ok(info.audio);
     assert.ok(Math.abs(info.duration - 12) < 0.3, `duration ${info.duration}`);
+    // The words are really in the picture: dark caption box in shot 2, untouched test card in shot 1.
+    const row = (at: number) => execFileSync("ffmpeg", ["-v", "error", "-ss", String(at), "-i", files.diskPath(project.finish.file), "-frames:v", "1",
+      "-vf", "crop=100:20:190:664,scale=1:1", "-f", "rawvideo", "-pix_fmt", "gray", "-"])[0];
+    assert.notEqual(row(5), row(1));
 
     // Moving the start makes the lip sync wrong: finishing is blocked until the clips are made again.
     await store.saveProject(project.id, { settings: { song_start: 8 } });

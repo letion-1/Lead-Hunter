@@ -40,7 +40,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 const media = (id: number, file: string) => `/api/video/media?id=${id}&file=${encodeURIComponent(file)}`;
 
 /** Photos are shrunk in the browser (longest side 1600 px, JPEG) so they upload fast and fit any size limit. */
-async function shrink(file: File): Promise<Blob> {
+export async function shrink(file: File): Promise<Blob> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");

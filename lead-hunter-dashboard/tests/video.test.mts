@@ -347,6 +347,10 @@ describe("Video studio", () => {
     const clipQuote = await store.quote((await store.readProject(project.id))!, "clips", [], fake.fn);
     assert.equal(clipQuote.blocker, null);
     assert.match(clipQuote.note, /lip-synced/);
+    // A model that cannot take the song is stopped before it costs anything.
+    await store.saveProject(project.id, { settings: { model: "google/veo-3.1-fast", resolution: "720p" } });
+    assert.match(String((await store.quote((await store.readProject(project.id))!, "clips", [], fake.fn)).blocker), /cannot follow a song/);
+    await store.saveProject(project.id, { settings: { model: project.settings.model, resolution: "480p" } });
     await store.runVideoJob({ id: project.id, action: "clips", shots: clipQuote.shots }, { http: fake.fn, every: 1 });
     project = (await store.readProject(project.id))!;
     assert.deepEqual(project.shots.map(s => s.clip.song_at), [6, 10, 14]);
@@ -354,15 +358,16 @@ describe("Video studio", () => {
     assert.equal(submits.length, 3);
     for (const submit of submits) {
       const refs = submit.body.input_references as { type: string; image_url?: { url: string }; audio_url?: { url: string } }[];
-      assert.equal(refs.filter(r => r.type === "image_url").length, 1);
+      // The still, then the face. No first frame: OpenRouter would drop the song and the photos.
+      assert.equal(refs.filter(r => r.type === "image_url").length, 2);
       const audio = refs.find(r => r.type === "audio_url")!;
       assert.match(audio.audio_url!.url, /^data:audio\/mpeg;base64,/);
       const piece = path.join(folder, `piece-${submits.indexOf(submit)}.mp3`);
       const { writeFileSync } = await import("node:fs");
       writeFileSync(piece, Buffer.from(audio.audio_url!.url.split(",")[1], "base64"));
       assert.ok(Math.abs((await edit.probe(piece)).duration - 4) < 0.15);
-      assert.match(String(submit.body.prompt), /reference audio/);
-      assert.ok(submit.body.frame_images);
+      assert.match(String(submit.body.prompt), /^The video opens on the picture in reference image 1.*face is the one in reference image 2\..*reference audio/);
+      assert.equal(submit.body.frame_images, undefined);
     }
 
     // The finished video is as long as the shots and plays the song.
@@ -376,6 +381,18 @@ describe("Video studio", () => {
     // Moving the start makes the lip sync wrong: finishing is blocked until the clips are made again.
     await store.saveProject(project.id, { settings: { song_start: 8 } });
     assert.match(String((await store.quote((await store.readProject(project.id))!, "finish", [], fake.fn)).blocker), /another part of the song/);
+  });
+
+  test("joining a music video keeps every clip exactly as long as its part of the song", { skip: !hasFfmpeg && "ffmpeg is not installed" }, async () => {
+    const files = [4.3, 3.8].map((seconds, n) => {
+      const file = path.join(folder, `drift-${n}.mp4`);
+      execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", `testsrc=size=180x320:rate=24:duration=${seconds}`, "-pix_fmt", "yuv420p", file], { stdio: "ignore" });
+      return file;
+    });
+    const out = path.join(folder, "drift-out.mp4");
+    const spans = await edit.stitch(files, out, { width: 180, height: 320 }, [4, 4]);
+    assert.deepEqual(spans, [{ start: 0, end: 4 }, { start: 4, end: 8 }]);
+    assert.ok(Math.abs((await edit.probe(out)).duration - 8) < 0.06);
   });
 
   test("quick create: a picture from a chosen model, and a video straight from photos and cut audio", async () => {
@@ -418,10 +435,10 @@ describe("Video studio", () => {
     assert.equal(vid.shots[0].clip.state, "ready", vid.shots[0].clip.error);
     const submit = fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).at(-1)!;
     assert.equal(submit.body.duration, 6);
-    assert.match(String(submit.body.prompt), /^He raps to the crowd/);
-    assert.ok(submit.body.frame_images);
+    assert.match(String(submit.body.prompt), /^The video opens on the picture in reference image 1.*He raps to the crowd/);
+    assert.equal(submit.body.frame_images, undefined);
     const refs = submit.body.input_references as { type: string; audio_url?: { url: string } }[];
-    assert.equal(refs.filter(r => r.type === "image_url").length, 1);
+    assert.equal(refs.filter(r => r.type === "image_url").length, 2);
     assert.match(refs.find(r => r.type === "audio_url")!.audio_url!.url, /^data:audio\/wav;base64,UklGR/);
 
     // Without photos or audio: a plain text-to-video, no frame.
@@ -443,12 +460,22 @@ describe("Video studio", () => {
     await store.saveFace(vid.id, PNG);
     vid = (await store.readProject(vid.id))!;
     assert.equal((await store.quote(vid, "clips", [], fake.fn)).blocker, null);
-    // Photo 1 is the first frame, so photo 3 is the second reference.
-    assert.equal(store.withReferences(vid.shots[0].beat, vid), "the first frame raps wearing the chain from the person or thing in reference image 2");
+    // More than one photo: all of them are references, in order (a first frame would switch them off).
+    assert.equal(store.withReferences(vid.shots[0].beat, vid), "the person or thing in reference image 1 raps wearing the chain from the person or thing in reference image 3");
     await store.runVideoJob({ id: vid.id, action: "clips", shots: vid.shots.map(s => s.id) }, { http: fake.fn, every: 1 });
     const submit = fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).at(-1)!;
-    assert.match(String(submit.body.prompt), /reference image 2/);
-    assert.equal((submit.body.input_references as unknown[]).length, 2);
+    assert.match(String(submit.body.prompt), /reference image 3/);
+    assert.equal((submit.body.input_references as unknown[]).length, 3);
+    assert.equal(submit.body.frame_images, undefined);
+
+    // One photo and no song: that photo is the exact first frame.
+    const one = await store.createQuick({ kind: "video", prompt: "@image1 waves", seconds: 5, first_frame: true });
+    await store.saveFace(one.id, PNG);
+    await store.runVideoJob({ id: one.id, action: "clips", shots: one.shots.map(s => s.id) }, { http: fake.fn, every: 1 });
+    const framed = fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).at(-1)!;
+    assert.match(String(framed.body.prompt), /^the first frame waves/);
+    assert.ok(framed.body.frame_images);
+    assert.equal(framed.body.input_references, undefined);
 
     const pic = await store.createQuick({ kind: "image", prompt: "@IMAGE2 next to @image1" });
     await store.saveFace(pic.id, PNG);

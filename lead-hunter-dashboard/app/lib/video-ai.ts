@@ -3,8 +3,9 @@
 //   Stills:   POST /api/v1/images (VIDEO_IMAGE_MODEL, default Nano Banana = Gemini 2.5 Flash Image)
 //   Clips:    POST /api/v1/videos -> poll /api/v1/videos/{id} -> GET /api/v1/videos/{id}/content
 //             (VIDEO_MODEL, default ByteDance Seedance 2.5; the still is the first frame)
-//             A music video adds reference photos of the artist and the shot's piece of
-//             the song (input_references), so the clip is lip-synced to the real vocals.
+//             A lip-synced clip sends the still, photos of the artist and the shot's piece of
+//             the song as input_references instead, without a first frame: OpenRouter ignores
+//             every reference (the song too) when frame_images is set.
 //   Upscale:  the same video API with black-forest-labs/flux-video-upscale
 //   Prices:   GET /api/v1/videos/models (pricing_skus), read live and kept for an hour,
 //             with the prices from December 2026 as a fallback. Every price shown before a
@@ -221,6 +222,9 @@ export type VideoRequest = {
 };
 export type VideoJob = { id: string; status: "pending" | "in_progress" | "completed" | "failed" | "cancelled" | "expired"; cost: number | null; error: string };
 
+/** Models that take a piece of audio as a reference, which lip sync needs. */
+export const takesAudioReference = (model: string) => /^(bytedance\/seedance-2|alibaba\/wan-2\.6)/.test(model);
+
 /** Ask OpenRouter for a video. Returns its job id at once; the video takes minutes. */
 export async function submitVideo(request: VideoRequest, http: Fetch = fetch): Promise<string> {
   const body: Record<string, unknown> = { model: request.model };
@@ -235,6 +239,8 @@ export async function submitVideo(request: VideoRequest, http: Fetch = fetch): P
   if (request.video) references.push({ type: "video_url", video_url: { url: request.video } });
   for (const url of request.images || []) references.push({ type: "image_url", image_url: { url } });
   if (request.song) references.push({ type: "audio_url", audio_url: { url: request.song } });
+  // Sent together, the references would be dropped without an error and the clip still charged.
+  if (references.length && request.firstFrame) throw new Error("A clip can start from an exact first frame or use references (photos, a song), not both.");
   if (references.length) body.input_references = references;
   if (request.upscale) { body.upscale_factor = request.upscale; body.creativity = 0; }
   const response = await http(`${API}/videos`, {

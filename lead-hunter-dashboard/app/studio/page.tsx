@@ -12,7 +12,7 @@ type Asset = { file: string; state: AssetState; error: string; cost: number; pro
 type Shot = { id: string; beat: string; camera: string; seconds: number; caption: string; still_prompt: string; still: Asset; clip: Asset };
 type Settings = { aspect: string; resolution: string; model: string; audio: boolean; style: string; sound: "clip" | "music" | "both" | "none" | "song";
   music: string; music_volume: number; captions: boolean; upscale: boolean;
-  song: string; song_name: string; song_seconds: number; song_start: number; song_length: number; faces: string[]; lipsync: boolean };
+  song: string; song_name: string; song_seconds: number; song_start: number; song_length: number; vocals: string; vocals_name: string; faces: string[]; lipsync: boolean };
 type Project = {
   id: number; batch: string; title: string; brief: string; source: string; settings: Settings; shots: Shot[]; spent_usd: number; created_at: string; busy: boolean;
   finish: { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean };
@@ -112,15 +112,16 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
     await act({ action: "run", step: quote.action, shots: quote.shots, quote_hash: quote.hash, confirm: true });
     setQuote(null);
   }
-  async function upload(file: File | undefined, to: "music" | "song" | "face" = "music") {
+  async function upload(file: File | undefined, to: "music" | "song" | "vocals" | "face" = "music") {
     if (!file) return;
-    setBusy(true); setError(""); setNote(to === "song" ? "Uploading the song…" : "");
+    setBusy(true); setError(""); setNote(to === "song" ? "Uploading the song…" : to === "vocals" ? "Uploading the vocals…" : "");
     try {
       await save();
       const form = new FormData();
       form.set("id", String(project.id));
       if (to === "face") form.set("file", await shrink(file), "photo.jpg"); else form.set("file", file);
-      const response = await fetch(`/api/video/${to}`, { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
+      if (to === "vocals") form.set("part", "vocals");
+      const response = await fetch(`/api/video/${to === "vocals" ? "song" : to}`, { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
       const json = await response.json().catch(() => ({ error: response.status === 413 ? "The file is too large." : "Upload failed" }));
       if (!response.ok) throw new Error(json.error || "Upload failed");
       setNote(json.note || "Added.");
@@ -190,6 +191,13 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
             onChange={e => set({ song_length: Number(e.target.value) })}/>
             <small className="muted">The AI plans shots for exactly this much. Your shots now: {totalSeconds} s.</small></label>
           <label className="studio-check"><input type="checkbox" checked={edits.settings.lipsync} onChange={e => set({ lipsync: e.target.checked })}/> Lip-sync every clip to its part of the song</label>
+          {edits.settings.lipsync && <label>Vocals only (optional, for closer lip sync)<input type="file" accept=".wav,.mp3,.m4a,audio/*" disabled={busy || project.busy}
+            onChange={e => void upload(e.target.files?.[0], "vocals")}/>
+            <small className="muted">The same song with only the voice. The lips follow it, and the finished video plays the full song.</small>
+            {project.settings.vocals && <small className="muted">{project.settings.vocals_name}{" "}
+              <audio src={media(project, project.settings.vocals)} controls preload="none"/>
+              <button type="button" className="proposal-secondary" disabled={busy || project.busy}
+                onClick={e => { e.preventDefault(); void act({ action: "save", project: { ...edits, settings: { ...edits.settings, vocals: "" } } }, "Vocals removed."); }}>Remove</button></small>}</label>}
         </>}
         <div className="span-all">
           <strong>Face photos</strong> <small className="muted">({project.settings.faces.length}/4) 2 or 3 clear photos: front-on and slightly turned, good light, no sunglasses.</small>

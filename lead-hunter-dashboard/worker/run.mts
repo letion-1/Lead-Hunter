@@ -4,7 +4,8 @@
 // Run it on any machine that has the repo's Python .venv (and ffmpeg and the Maps
 // scraper, if you use them), with the same DATABASE_URL and SUPABASE_* keys as Vercel:
 //   cd lead-hunter-dashboard && npm run worker
-// Stop it with Ctrl+C; a job it was running is marked failed after an hour.
+// Stop it with Ctrl+C (it finishes its current job first). If it is closed in the middle of
+// a job, that job is marked failed as soon as a worker starts again on the same machine.
 // Every 30 minutes it also checks each workspace's Outlook inbox for replies and writes
 // drafts for follow-ups that are due (see app/inbox-sweep.ts).
 // It never sends emails or publishes posts: those stay a person's click in the dashboard.
@@ -12,8 +13,9 @@ import { hostname } from "node:os";
 import { listWorkspaces, workspaceById, tenantFor } from "../app/lib/control";
 import { sweepInbox } from "../app/inbox-sweep";
 import { sendDue } from "../app/send-queue";
-import { claimJob, finishJob, heartbeat, requeueStale, runHandler, type JobKind } from "../app/lib/jobs";
+import { claimJob, endOwnStopped, finishJob, heartbeat, requeueStale, runHandler, type JobKind } from "../app/lib/jobs";
 import { loadSettings } from "../app/lib/settings";
+import { patiently } from "../app/lib/retry";
 import { usePostgres } from "../app/lib/sql";
 import { runAs } from "../app/lib/tenant";
 
@@ -30,6 +32,13 @@ process.on("SIGTERM", () => { stopping = true; });
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 console.log(`Lead Hunter worker ${name} is waiting for jobs.`);
+/** Is that process still running? Our own id can only be a predecessor's: this worker has no job yet. */
+const processAlive = (pid: number) => {
+  if (pid === process.pid) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as { code?: string }).code === "EPERM"; }
+};
+const ended = await endOwnStopped(hostname(), processAlive).catch(() => 0);
+if (ended) console.log(`Ended ${ended} job(s) a stopped worker had left open.`);
 let lastCleanup = 0;
 let lastSweep = 0;
 let lastQueue = 0;
@@ -96,7 +105,7 @@ while (!stopping) {
   const started = Date.now();
   console.log(`Job ${job.id}: ${job.kind} for workspace ${job.workspace_id}...`);
   // A long job tells the queue it is still alive, so it is never mistaken for a stopped one.
-  const alive = setInterval(() => { void heartbeat(job.id).catch(() => undefined); }, 5 * 60_000);
+  const alive = setInterval(() => { void heartbeat(job.id).catch(() => undefined); }, 60_000);
   try {
     const workspace = await workspaceById(job.workspace_id);
     if (!workspace) throw new Error("The workspace no longer exists.");
@@ -105,10 +114,10 @@ while (!stopping) {
       await loadSettings();
       return runHandler(job.kind as JobKind, JSON.parse(job.payload || "{}") as Record<string, unknown>);
     });
-    await finishJob(job.id, true, result);
+    await patiently(() => finishJob(job.id, true, result));
     console.log(`Job ${job.id} done in ${Math.round((Date.now() - started) / 1000)} s.`);
   } catch (error) {
-    await finishJob(job.id, false, error).catch(() => undefined);
+    await patiently(() => finishJob(job.id, false, error)).catch(() => undefined);
     console.error(`Job ${job.id} failed:`, error instanceof Error ? error.message : error);
   } finally {
     clearInterval(alive);

@@ -2,7 +2,7 @@
 // Steps that cost money need the exact price the person saw (quote hash), a confirmation
 // and an owner or admin; see video-store.ts.
 import {
-  busy, createProject, createQuick, events, fromAd, listProjects, quote, readProject, removeProject, saveProject, startRun, storyboard, studioEnabled,
+  busy, createProject, createQuick, events, fromAd, listProjects, quote, readProject, releaseStopped, removeProject, saveProject, startRun, storyboard, studioEnabled,
   type Action, type Project,
 } from "../../video-store";
 import { adminOnly, isAdmin, isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
   const [{ models, live }, images] = await Promise.all([key ? videoModels() : { models: FALLBACK_MODELS, live: false },
     key ? imageModels() : [{ id: stillModelId(), label: stillModelId() }]]);
   return Response.json({
-    projects: await Promise.all((await listProjects()).map(view)),
+    projects: await Promise.all((await listProjects()).map(async project => view(await releaseStopped(project)))),
     presets: { camera: CAMERA, styles: STYLES, recipes: RECIPES, aspects: ASPECTS },
     image_models: images,
     models: models.map(m => ({ id: m.id, label: m.label, resolutions: m.resolutions, min: m.min, max: m.max, audio: m.audio })),
@@ -51,7 +51,8 @@ export async function POST(request: Request) {
     }
     const id = Number(body.id);
     if (!Number.isInteger(id) || id < 1) return Response.json({ error: "Invalid video" }, { status: 400 });
-    const project = await readProject(id);
+    const found = await readProject(id);
+    const project = found && await releaseStopped(found);
     if (!project) return Response.json({ error: "Video not found." }, { status: 404 });
     const shots = Array.isArray(body.shots) ? body.shots.map(String).slice(0, 30) : [];
     let outcome;

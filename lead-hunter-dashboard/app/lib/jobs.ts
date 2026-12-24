@@ -106,6 +106,20 @@ export async function heartbeat(id: number): Promise<void> {
   await (await controlDb()).run("UPDATE jobs SET started_at = ? WHERE id = ? AND status = 'running'", [now(), id]);
 }
 
+/**
+ * A worker that starts again on the same machine ends the jobs its stopped predecessor left
+ * "running", so the dashboard frees them at once. Workers are named <machine>-<process id>.
+ */
+export async function endOwnStopped(machine: string, alive: (pid: number) => boolean): Promise<number> {
+  const running = await (await controlDb()).all<{ id: number; worker: string }>("SELECT id, worker FROM jobs WHERE status = 'running'");
+  const left = running.filter(job => {
+    const pid = job.worker.startsWith(`${machine}-`) ? Number(job.worker.slice(machine.length + 1)) : NaN;
+    return Number.isInteger(pid) && !alive(pid);
+  });
+  for (const job of left) await stopJob(Number(job.id), "The worker stopped before finishing.");
+  return left.length;
+}
+
 /** Jobs left "running" by a worker that stopped (crash, PC turned off) go back to the queue once. */
 export async function requeueStale(maxMinutes = 60): Promise<number> {
   const since = new Date(Date.now() - maxMinutes * 60_000).toISOString();

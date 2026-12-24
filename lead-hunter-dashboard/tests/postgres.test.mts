@@ -137,6 +137,45 @@ describe("postgres", () => {
     assert.equal((await jobs.openJobs()).length, 0);
   });
 
+  test("a video step whose worker or connection stopped is freed instead of blocking the project", async () => {
+    const store = await import("../app/video-store.ts");
+    const project = await store.createProject({});
+    const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+    const making = async (started: string) => {
+      const shots = (await store.readProject(project.id))!.shots.map(s => ({ ...s, still: { ...s.still, state: "making", started } }));
+      await db.database().run("UPDATE video_projects SET shots = ? WHERE id = ?", [JSON.stringify(shots), project.id]);
+      return (await store.readProject(project.id))!;
+    };
+    const state = async (p: Awaited<ReturnType<typeof making>>) => (await store.releaseStopped(p)).shots[0].still.state;
+
+    assert.equal(await state(await making(minutesAgo(0))), "making", "a step that only just started is left alone");
+    // Waiting for the worker, then running with a worker that is alive: still being made.
+    const id = await jobs.startJob("video_studio", { id: project.id, action: "stills", shots: [project.shots[0].id] });
+    const stuck = await making(minutesAgo(5));
+    assert.equal(await state(stuck), "making");
+    assert.equal((await jobs.claimJob("pc-100"))?.id, id);
+    assert.equal(await state(stuck), "making");
+    // The worker went quiet.
+    await pg.query("UPDATE lh_control.jobs SET started_at = $1 WHERE id = $2", [minutesAgo(13), id]);
+    const freed = await store.releaseStopped(stuck);
+    assert.equal(freed.shots[0].still.state, "failed");
+    assert.match(freed.shots[0].still.error, /Try again/);
+    assert.equal(store.busy(freed), false);
+    assert.equal((await jobs.readJob(id))?.status, "failed");
+    // The job ended, but its result never reached the project (connection lost while saving).
+    assert.equal(await state(await making(minutesAgo(5))), "failed");
+  });
+
+  test("a worker that starts again ends only the jobs its stopped predecessor left open", async () => {
+    const own = await jobs.startJob("video_studio", { id: 1 });
+    const other = await jobs.startJob("video_studio", { id: 2 });
+    const live = await jobs.startJob("video_studio", { id: 3 });
+    for (const worker of ["my-pc-100", "my-pc-two-100", "my-pc-200"]) await jobs.claimJob(worker);
+    assert.equal(await jobs.endOwnStopped("my-pc", pid => pid === 200), 1);
+    assert.deepEqual([(await jobs.readJob(own))?.status, (await jobs.readJob(other))?.status, (await jobs.readJob(live))?.status], ["failed", "running", "running"]);
+    for (const id of [other, live]) await jobs.stopJob(id, "test over");
+  });
+
   test("a Discovery search the worker never picks up says so, and a lost one fails instead of running forever", async () => {
     const run = await import("../app/lib/discovery-run.ts");
     const status = await import("../app/lib/discovery-status.ts");

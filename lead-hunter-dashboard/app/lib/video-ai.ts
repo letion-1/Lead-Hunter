@@ -284,7 +284,12 @@ export async function waitForVideo(id: string, http: Fetch = fetch, opts: { ever
   const until = Date.now() + (opts.timeout ?? 25 * 60_000);
   while (Date.now() < until) {
     const job = await checkVideo(id, http).catch(() => null);
-    if (job?.status === "completed") return { data: await downloadVideo(id, http), cost: job.cost };
+    if (job?.status === "completed") {
+      try { return { data: await downloadVideo(id, http), cost: job.cost }; } catch (error) {
+        // The service answered: that is final. No answer (connection lost): the clip is paid for, so keep trying.
+        if (error instanceof Error && /\(\d{3}\)|did not return/.test(error.message)) throw error;
+      }
+    }
     if (job && ["failed", "cancelled", "expired"].includes(job.status)) throw new Error(job.error || `The video service says: ${job.status}.`);
     await sleep(opts.every ?? 10_000);
   }

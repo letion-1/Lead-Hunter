@@ -29,12 +29,12 @@ import { openJobs, startJob, stopJob, usesWorker } from "./lib/jobs";
 import { patiently } from "./lib/retry";
 import { setting } from "./lib/settings";
 import {
-  checkVideo, clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, submitVideo, takesAudioReference, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
+  checkVideo, clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, stillModelId, submitVideo, takesAudioReference, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
   videoModels, waitForVideo, type Resolution, type VideoModel,
 } from "./lib/video-ai";
 import { cleanCaption, shotCaption, timedCaptions } from "./lib/video-captions";
 import { cutSong, finish as finishEdit, probe, stitch, type Sound } from "./lib/video-edit";
-import { CAMERA, camera, isAspect, LIP_SYNC, motionPrompt, openingFromReference, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
+import { CAMERA, camera, isAspect, LIP_SYNC, MAX_PHOTOS, motionPrompt, openingFromReference, photoLimit, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
 
 type Fetch = typeof fetch;
 export type AssetState = "none" | "making" | "ready" | "failed";
@@ -51,7 +51,7 @@ export type VideoSettings = {
   song: string; song_name: string; song_seconds: number; song_start: number; song_length: number;
   /** Optional: the same song with only the voice in it. The lips follow it; the finished video plays the song. */
   vocals: string; vocals_name: string;
-  /** Up to 4 photos of the artist's face, used for every still and clip. */
+  /** Up to MAX_PHOTOS photos (the artist's face, clothes, logos, a car), used for every still and clip. */
   faces: string[];
   /** Send each clip its piece of the song so the lips match the vocals. */
   lipsync: boolean;
@@ -70,7 +70,6 @@ export type Action = "stills" | "clips" | "finish";
 export type Quote = { action: Action; shots: string[]; lines: { label: string; usd: number }[]; total_usd: number; hash: string; blocker: string | null; note: string };
 
 export const MAX_SHOTS = 30;
-export const MAX_FACES = 4;
 const STUCK_MINUTES = 45;
 /** A worker tells the queue it is alive every few minutes; after this long without a word it is gone. */
 const WORKER_LOST_MINUTES = 12;
@@ -164,7 +163,7 @@ export async function createProject(input: CreateInput, extra: { source?: string
 export type QuickInput = { kind?: unknown; prompt?: unknown; aspect?: unknown; model?: unknown; image_model?: unknown;
   seconds?: unknown; resolution?: unknown; audio?: unknown; first_frame?: unknown };
 /**
- * Quick create, like Higgsfield: one picture or one video from a prompt and up to 4 photos.
+ * Quick create, like Higgsfield: one picture or one video from a prompt and up to 10 photos.
  * It is a project with one shot, so prices, the spending limit and the worker work as for
  * every other video. Photos and audio are uploaded to it next (face and song routes).
  */
@@ -421,11 +420,11 @@ export async function saveFace(id: number, data: Buffer): Promise<Outcome> {
   if (!project) return fail(404, "Video not found.");
   const kind = imageKind(data);
   if (!kind) return fail(400, "That is not a PNG, JPG or WebP photo.");
-  if (project.settings.faces.length >= MAX_FACES) return fail(409, `Up to ${MAX_FACES} face photos. Remove one first.`);
+  if (project.settings.faces.length >= MAX_PHOTOS) return fail(409, `Up to ${MAX_PHOTOS} photos. Remove one first.`);
   const file = `video/${project.batch}/face-${stamp()}${randomBytes(2).toString("hex")}.${kind}`;
   await saveMedia(file, data);
-  const updated = await change(id, p => { p.settings.faces = [...p.settings.faces, file].slice(0, MAX_FACES); });
-  return { code: 200, project: updated as Project, note: "Face photo added. New pictures and clips use it." };
+  const updated = await change(id, p => { p.settings.faces = [...p.settings.faces, file].slice(0, MAX_PHOTOS); });
+  return { code: 200, project: updated as Project, note: "Photo added. New pictures and clips use it." };
 }
 
 /** The length of a WAV file in seconds, from its header (0 when it cannot be read). */
@@ -538,6 +537,17 @@ function targets(project: Project, action: Action, wanted: string[]): Shot[] {
   return project.shots.filter(s => action === "stills" ? s.still.state !== "ready" : s.clip.state !== "ready");
 }
 
+/** Says before paying when a model cannot use every photo. `extra`: pictures sent besides the photos (the shot's own). */
+function photoCheck(model: string, label: string, photos: number, extra: number): { blocker: string | null; note: string } {
+  const limit = photoLimit(model);
+  const most = limit?.most === undefined ? Infinity : limit.most - extra;
+  if (photos > most) return { blocker: `${label} takes up to ${most} photos and this has ${photos}. Remove ${photos - most}, or pick another model.`, note: "" };
+  if (limit?.good && photos > limit.good) return { blocker: null, note: `This has ${photos} photos, but Nano Banana (Gemini 2.5) follows only about ${limit.good} well, ` +
+    "so details like logos can go missing. Nano Banana 3 takes up to 14 for about the same price: type google/gemini-nano-banana-3 as the still picture model in Settings > Video studio, or pick it in quick create." };
+  if (!limit && photos > 4) return { blocker: null, note: `It is not known how many photos ${model} takes, so it may not use all ${photos}.` };
+  return { blocker: null, note: "" };
+}
+
 /** The price of a step, line by line, and anything that stops it. */
 export async function quote(project: Project, action: Action, wanted: string[] = [], http: Fetch = fetch): Promise<Quote> {
   const { models, upscale } = await videoModels(http);
@@ -563,6 +573,9 @@ export async function quote(project: Project, action: Action, wanted: string[] =
     }
     if (isMusicVideo(project) && !project.settings.quick && !project.settings.faces.length) blocker ||= "Add at least one photo of your face first, so every picture shows you.";
     note = "Pictures are cheap: make them again until each one looks right, before animating.";
+    const photos = photoCheck(set.image_model || stillModelId(), "The picture model", set.faces.length, 0);
+    blocker ||= photos.blocker;
+    if (photos.note) note = `${photos.note} ${note}`;
   } else if (action === "clips") {
     if (!model) blocker ||= `The video model ${set.model || videoModelId()} is not available on OpenRouter.`;
     for (const shot of shots) {
@@ -584,6 +597,12 @@ export async function quote(project: Project, action: Action, wanted: string[] =
     if (project.settings.quick) note = lipSync(project) ? "Lip-synced to your audio. Videos take 1 to 5 minutes." : "Videos take 1 to 5 minutes.";
     else note = lipSync(project) ? "Each clip gets its own part of the song and is lip-synced to it. Clips take 1 to 5 minutes each and are made at the same time."
       : "Clips take 1 to 5 minutes each and are made at the same time.";
+    // The photos only go along when the clip does not start from an exact first frame.
+    if (model && !usesFirstFrame(project)) {
+      const photos = photoCheck(model.id, model.label, set.faces.length, needsStill(project) ? 1 : 0);
+      blocker ||= photos.blocker;
+      if (photos.note) note = `${photos.note} ${note}`;
+    }
   } else {
     const missing = project.shots.findIndex(s => s.clip.state !== "ready");
     if (missing >= 0) blocker ||= `Shot ${missing + 1} needs its clip first.`;
@@ -679,7 +698,7 @@ const record = (id: number, shotId: string, kind: "still" | "clip", result: Part
 async function faceImages(project: Project): Promise<string[]> {
   if (!isMusicVideo(project) && !project.settings.faces.length) return [];
   const out: string[] = [];
-  for (const file of project.settings.faces.slice(0, MAX_FACES)) {
+  for (const file of project.settings.faces.slice(0, MAX_PHOTOS)) {
     const data = validVideoFile(file) ? await readMedia(file) : null;
     if (data) out.push(dataUrl(data, mediaType(file)));
   }

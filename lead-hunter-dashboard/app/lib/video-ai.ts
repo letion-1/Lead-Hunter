@@ -12,7 +12,7 @@
 //             generation comes from here; what OpenRouter really charged (usage.cost) is
 //             recorded after.
 import { imageKind } from "./ads-ai";
-import type { Aspect } from "./video-presets";
+import { MAX_PHOTOS, type Aspect } from "./video-presets";
 import { setting } from "./settings";
 
 type Fetch = typeof fetch;
@@ -196,7 +196,7 @@ async function makeStillWithReferences(prompt: string, aspect: Aspect, reference
   const content = [
     { type: "text", text: references.length ? `${prompt.slice(0, 3000)} Use the reference photos: any person in them keeps their exact face, ` +
       "skin tone, hairline and features." : prompt.slice(0, 3000) },
-    ...references.slice(0, 4).map(url => ({ type: "image_url", image_url: { url } })),
+    ...references.slice(0, MAX_PHOTOS).map(url => ({ type: "image_url", image_url: { url } })),
   ];
   const response = await http(`${API}/chat/completions`, {
     method: "POST", signal: AbortSignal.timeout(180000), headers: { ...auth(), "Content-Type": "application/json" },

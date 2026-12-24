@@ -363,6 +363,38 @@ describe("Video studio", () => {
     assert.ok(store.projectHasFile(project, project.settings.song) && store.projectHasFile(project, project.settings.faces[0]));
   });
 
+  test("up to 10 reference photos: all are sent, and a model that takes fewer says so before paying", async () => {
+    const fake = fakeOpenRouter();
+    const made = await store.createQuick({ kind: "image", prompt: "@image1 with the chain from @image10", image_model: "google/gemini-nano-banana-3" });
+    for (let n = 0; n < 10; n++) assert.equal((await store.saveFace(made.id, PNG)).code, 200);
+    const eleventh = await store.saveFace(made.id, PNG);
+    assert.equal(eleventh.code, 409);
+    const load = async () => (await store.readProject(made.id))!;
+    assert.equal((await load()).settings.faces.length, 10);
+    let q = await store.quote(await load(), "stills", [], fake.fn);
+    assert.equal(q.blocker, null);
+    assert.doesNotMatch(q.note, /photos/);
+    await store.runVideoJob({ id: made.id, action: "stills", shots: q.shots }, { http: fake.fn });
+    const still = fake.calls.find(c => c.url.endsWith("/chat/completions"))!;
+    const content = (still.body.messages as { content: { type: string }[] }[])[0].content;
+    assert.equal(content.filter(c => c.type === "image_url").length, 10);
+
+    // The default picture model takes them but follows about 3 well: a warning, not a stop.
+    const project = await load();
+    q = await store.quote({ ...project, settings: { ...project.settings, image_model: "google/gemini-2.5-flash-image" } }, "stills", project.shots.map(s => s.id), fake.fn);
+    assert.equal(q.blocker, null);
+    assert.match(q.note, /only about 3 well.*Nano Banana 3/);
+
+    const video = (model: string, photos = 10) => store.quote({ ...project, settings: { ...project.settings, quick: "video", model, resolution: "720p",
+      faces: project.settings.faces.slice(0, photos) } }, "clips", [], fake.fn);
+    assert.equal((await video("alibaba/happywan")).blocker, null);
+    assert.equal((await video("bytedance/seedance-2.5")).blocker, null);
+    assert.match(String((await video("google/veo-3.1-fast")).blocker), /takes up to 3 photos and this has 10\. Remove 7/);
+    assert.deepEqual(presets.photoLimit("bytedance/seedance-2.0"), { most: 9 });
+    assert.equal(presets.photoLimit("someone/new-model"), null);
+    assert.match(presets.openingFromReference(10), /reference images 2 to 11/);
+  });
+
   test("planned music video shots last exactly as long as the song piece", () => {
     const shot = (seconds: number) => ({ id: `s${seconds}`, beat: "b", camera: "push_in", seconds, caption: "", still_prompt: "",
       still: { file: "", state: "none", error: "", cost: 0, prompt: "", started: "" }, clip: { file: "", state: "none", error: "", cost: 0, prompt: "", started: "" } }) as never;

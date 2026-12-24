@@ -16,6 +16,8 @@ const presets = await import("../app/lib/video-presets.ts");
 const captions = await import("../app/lib/video-captions.ts");
 const edit = await import("../app/lib/video-edit.ts");
 const store = await import("../app/video-store.ts");
+const upscale = await import("../app/video-upscale.ts");
+const mp4 = await import("../app/lib/mp4.ts");
 const gallery = await import("../app/video-gallery.ts");
 const files = await import("../app/lib/files.ts");
 const connector = await import("../app/lib/studio-connector.ts");
@@ -208,7 +210,8 @@ describe("Video studio", () => {
     project = (await store.readProject(project.id))!;
     assert.ok(project.shots.every(s => s.clip.state === "ready" && s.clip.cost === 0.93));
     assert.equal(project.spent_usd, Math.round((0.08 + 0.93 * 2) * 100) / 100);
-    const submit = fake.calls.find(c => c.url.endsWith("/api/v1/videos"))!;
+    // Both clips are asked for at the same time, in no fixed order.
+    const submit = fake.calls.find(c => c.url.endsWith("/api/v1/videos") && c.body.duration === 4)!;
     assert.equal(submit.body.model, "bytedance/seedance-2.5");
     assert.equal(submit.body.resolution, "720p");
     assert.equal(submit.body.aspect_ratio, "9:16");
@@ -817,6 +820,109 @@ describe("Video studio", () => {
     } finally {
       delete process.env.VIDEO_CONNECTOR_KEY;
     }
+  });
+
+  test("the length and size of a video are read from the file, also for phone videos saved lying down", { skip: !hasFfmpeg && "ffmpeg is not installed" }, () => {
+    const info = mp4.videoInfo(sampleClip(4))!;
+    assert.deepEqual([info.width, info.height], [360, 640]);
+    assert.ok(Math.abs(info.seconds - 4) < 0.1);
+    const flat = path.join(folder, "flat.mp4"), turned = path.join(folder, "turned.mp4");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=24:duration=1", "-pix_fmt", "yuv420p", flat], { stdio: "ignore" });
+    execFileSync("ffmpeg", ["-y", "-display_rotation", "90", "-i", flat, "-c", "copy", turned], { stdio: "ignore" });
+    assert.deepEqual([mp4.videoInfo(readFileSync(flat))!.width, mp4.videoInfo(readFileSync(turned))!.width], [640, 360]);
+    assert.equal(mp4.videoInfo(PNG), null);
+    assert.equal(mp4.videoInfo(sampleClip(4).subarray(0, 60)), null);
+  });
+
+  test("upscale: your own video, priced from the file, keeps its sound and is paid once", { skip: !hasFfmpeg && "ffmpeg is not installed" }, async () => {
+    const project = await store.createProject({ title: "Own" });
+    const refused = await upscale.saveOwnVideo(project.id, "x.mp4", "", PNG);
+    assert.equal(refused.code, 400);
+    // Only a file uploaded for this project counts.
+    assert.equal((await upscale.saveOwnVideo(project.id, "x.mp4", "video/abcdefabcdef/own-1.mp4")).code, 400);
+    assert.match((await store.quote(project, "upscale", ["final"], fakeOpenRouter().fn)).blocker!, /Finish the video first/);
+    assert.match((await store.quote(project, "upscale", ["own"], fakeOpenRouter().fn)).blocker!, /Add your own video/);
+
+    assert.equal((await upscale.saveOwnVideo(project.id, "PUSH promo.mp4", "", sampleClip(5))).code, 200);
+    const ready = (await store.readProject(project.id))!;
+    assert.equal(ready.finish.state, "none");
+    assert.equal(ready.finish.up!.own!.name, "PUSH promo.mp4");
+    assert.ok(store.projectHasFile(ready, ready.finish.up!.own!.file));
+
+    // 720x1280 for 5 s at 3.5 cents per megapixel-second.
+    const silent = path.join(folder, "up.mp4");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "testsrc=size=720x1280:rate=24:duration=5", "-pix_fmt", "yuv420p", "-preset", "ultrafast", silent], { stdio: "ignore" });
+    const fake = fakeOpenRouter({ clip: readFileSync(silent) });
+    globalThis.fetch = fake.fn;
+    const q = await store.quote(ready, "upscale", ["own"], fake.fn);
+    assert.equal(q.blocker, null);
+    assert.equal(q.total_usd, ai.upscaleCost({ cents_per_megapixel_second_precise: 3.5 }, 360, 640, ready.finish.up!.own!.seconds));
+    assert.match(q.lines[0].label, /360x640 to 720x1280/);
+    assert.equal((await store.startRun(project.id, "upscale", ["own"], "0".repeat(64), fake.fn)).code, 409);
+
+    // The answer gets lost after paying: the job stays known, and trying again does not buy a second one.
+    const broken = (async (url: string, init?: RequestInit) => /\/content/.test(String(url)) ? new Response("", { status: 503 }) : fake.fn(url, init)) as unknown as typeof fetch;
+    await upscale.upscaleVideo(ready, "own", broken, 5);
+    const failed = (await store.readProject(project.id))!;
+    assert.equal(failed.finish.up!.state, "failed");
+    assert.ok(failed.finish.up!.job);
+    assert.equal(failed.spent_usd, 0);
+
+    const again = await store.quote(failed, "upscale", ["own"], fake.fn);
+    assert.equal((await store.startRun(project.id, "upscale", ["own"], again.hash, fake.fn)).code, 200);
+    const done = await waitIdle(project.id);
+    const up = done.finish.up!;
+    assert.equal(up.state, "ready", up.error);
+    assert.equal(up.job, undefined);
+    assert.equal(done.spent_usd, 0.93);
+    assert.deepEqual([up.width, up.height, up.from], [720, 1280, "own"]);
+    const probed = await edit.probe(files.diskPath(up.file));
+    assert.deepEqual([probed.width, probed.audio], [720, true]);
+    assert.ok(Math.abs(probed.duration - 5) < 0.15);
+    const bought = fake.calls.filter(c => c.url.endsWith("/api/v1/videos"));
+    assert.equal(bought.length, 1);
+    assert.equal(bought[0].body.model, "black-forest-labs/flux-video-upscale");
+    assert.equal(bought[0].body.upscale_factor, 2);
+    assert.equal(bought[0].body.creativity, 0);
+
+    // Paid for, so it stays in the gallery when the project goes; the uploaded original does not.
+    await store.removeProject(project.id, true);
+    assert.ok(existsSync(files.diskPath(up.file)) && !existsSync(files.diskPath(up.own!.file)));
+    const kept = (await gallery.assetsOf(project.id)).find(a => a.file === up.file)!;
+    assert.ok(kept.details.upscaled && kept.kind === "video");
+    assert.equal((await store.deleteGeneration(kept.id)).code, 200);
+    assert.ok(!existsSync(files.diskPath(up.file)));
+  });
+
+  test("upscale: limits are checked before paying; the finished video keeps its upscaled copy", { skip: !hasFfmpeg && "ffmpeg is not installed" }, async () => {
+    const project = await store.createProject({ title: "Limits" });
+    const long = path.join(folder, "long.mp4");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "color=size=64x64:rate=5:duration=70", "-pix_fmt", "yuv420p", long], { stdio: "ignore" });
+    const refused = await upscale.saveOwnVideo(project.id, "long.mp4", "", readFileSync(long));
+    assert.equal(refused.code, 400);
+    assert.match("error" in refused ? refused.error : "", /up to 60 s/);
+    assert.equal((await upscale.ownVideoLink(project.id, 60_000_000)).code, 413);
+    assert.deepEqual(await upscale.ownVideoLink(project.id, 1000).then(r => "url" in r && r.url), null);
+
+    const file = `video/${project.batch}/final-a.mp4`;
+    mkdirSync(path.dirname(files.diskPath(file)), { recursive: true });
+    (await import("node:fs")).writeFileSync(files.diskPath(file), sampleClip(4));
+    const finish = { state: "ready", error: "", file, cost: 0, seconds: 4, upscaled: false, started: "" } as const;
+    const q = await store.quote({ ...project, finish }, "upscale", ["final"], fakeOpenRouter().fn);
+    assert.equal(q.blocker, null);
+    assert.match(q.lines[0].label, /the finished video from 360x640/);
+    assert.match((await store.quote({ ...project, finish: { ...finish, upscaled: true } }, "upscale", ["final"], fakeOpenRouter().fn)).blocker!, /already upscaled/);
+    process.env.VIDEO_MAX_SPEND_USD = "0.5";
+    const large = { file, name: "big", seconds: 55, width: 720, height: 1280 };
+    const dear = await store.quote({ ...project, finish: { ...finish, up: { ...upscale.BLANK_UPSCALE, own: large } } }, "upscale", ["own"], fakeOpenRouter().fn);
+    assert.equal(dear.total_usd, 7.1);
+    assert.match(dear.blocker!, /more than your limit/);
+
+    const small = path.join(folder, "small.mp4");
+    const noisy = path.join(folder, "noisy.mp4");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "testsrc=size=360x640:rate=24:duration=6,noise=alls=60:allf=t", "-pix_fmt", "yuv420p", "-crf", "10", "-preset", "ultrafast", noisy], { stdio: "ignore" });
+    await edit.shrinkTo(noisy, small, 6, 1_000_000);
+    assert.ok(readFileSync(noisy).length > 2_000_000 && readFileSync(small).length < 1_000_000, String(readFileSync(small).length));
   });
 
   test("a video from an ad starts with the ad's chosen pictures", async () => {

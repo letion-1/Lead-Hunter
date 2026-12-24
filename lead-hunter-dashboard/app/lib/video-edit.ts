@@ -160,3 +160,16 @@ export async function finish(input: string, output: string,
     await rm(work, { recursive: true, force: true }).catch(() => undefined);
   }
 }
+
+/** The picture of one video with the sound of another, both copied as they are. */
+export async function withSoundOf(picture: string, sound: string, output: string): Promise<void> {
+  await run(ffmpegPath(), ["-y", "-i", path.resolve(picture), "-i", path.resolve(sound), "-map", "0:v:0", "-map", "1:a:0?", "-c", "copy", "-movflags", "+faststart", path.resolve(output)]);
+}
+
+/** A copy of a video that stays under `bytes`. */
+export async function shrinkTo(input: string, output: string, seconds: number, bytes: number): Promise<void> {
+  // 8% for the container and for how far the encoder may miss the rate; 256 kbit/s for the sound.
+  const rate = Math.max(500, Math.floor(bytes * 8 * 0.92 / Math.max(1, seconds) / 1000) - 256);
+  await run(ffmpegPath(), ["-y", "-i", path.resolve(input), "-c:v", "libx264", "-preset", "medium", "-b:v", `${rate}k`, "-maxrate", `${Math.round(rate * 1.4)}k`, "-bufsize", `${rate * 2}k`,
+    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", path.resolve(output)]);
+}

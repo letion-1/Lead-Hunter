@@ -36,6 +36,7 @@ import { cleanCaption, shotCaption, timedCaptions } from "./lib/video-captions";
 import { cutSong, finish as finishEdit, probe, stitch, type Sound } from "./lib/video-edit";
 import { CAMERA, camera, isAspect, LIP_SYNC, MAX_PHOTOS, motionPrompt, openingFromReference, photoLimit, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
 import { assetsOf, filesOf, forgetAssets, keepGenerations, readAsset, recordGeneration, releaseFiles } from "./video-gallery";
+import { upscaleFiles, upscaleOf, upscaleQuote, upscaleVideo, type Upscale } from "./video-upscale";
 
 type Fetch = typeof fetch;
 export type AssetState = "none" | "making" | "ready" | "failed";
@@ -61,13 +62,15 @@ export type VideoSettings = {
   /** Quick pictures: the picture model; quick videos: start from the first photo; the audio was already cut to length. */
   image_model: string; first_frame: boolean; song_cut: boolean;
 };
-export type Finish = { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean; started: string };
+export type Finish = { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean; started: string;
+  /** The upscaled copy of this video, or of one of the person's own (video-upscale.ts). */
+  up?: Upscale };
 export type Project = {
   id: number; batch: string; title: string; brief: string; source: string; settings: VideoSettings; shots: Shot[]; finish: Finish;
   spent_usd: number; created_at: string; updated_at: string;
 };
 export type VideoEvent = { id: number; project_id: number; action: string; actor: string; detail: string; cost_usd: number; created_at: string };
-export type Action = "stills" | "clips" | "finish";
+export type Action = "stills" | "clips" | "finish" | "upscale";
 export type Quote = { action: Action; shots: string[]; lines: { label: string; usd: number }[]; total_usd: number; hash: string; blocker: string | null; note: string };
 
 export const MAX_SHOTS = 30;
@@ -102,6 +105,7 @@ function asProject(row: unknown): Project {
   if (!Array.isArray(settings.faces)) settings.faces = [];
   const shots = parse<Shot[]>(r.shots, []).map(s => ({ ...s, still: settle({ ...blankAsset(), ...s.still }), clip: settle({ ...blankAsset(), ...s.clip }) }));
   const finish = settle({ state: "none", error: "", file: "", cost: 0, seconds: 0, upscaled: false, started: "", ...parse<Partial<Finish>>(r.finish, {}) } as Finish);
+  if (finish.up) finish.up = settle(finish.up);
   return { ...(r as unknown as Project), id: Number(r.id), spent_usd: Number(r.spent_usd) || 0, settings, shots, finish };
 }
 
@@ -126,13 +130,13 @@ export async function events(id: number): Promise<VideoEvent[]> {
   return (await database().all("SELECT * FROM video_events WHERE project_id = ? ORDER BY id DESC LIMIT 20", [id]))
     .map(r => ({ ...(r as object), cost_usd: Number((r as { cost_usd: unknown }).cost_usd) || 0 }) as VideoEvent);
 }
-async function event(id: number, action: "CONFIRMED" | "DONE" | "FAILED", detail: string, cost = 0): Promise<void> {
+export async function event(id: number, action: "CONFIRMED" | "DONE" | "FAILED", detail: string, cost = 0): Promise<void> {
   await database().run("INSERT INTO video_events (project_id, action, actor, detail, cost_usd, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     [id, action, reviewerName(), detail.slice(0, 500), round(cost), now()]);
 }
 
 /** Change a project from fresh data, inside a transaction (jobs and people edit at the same time). */
-async function change(id: number, edit: (project: Project) => void, spent = 0): Promise<Project | null> {
+export async function change(id: number, edit: (project: Project) => void, spent = 0): Promise<Project | null> {
   return database().tx(async db => {
     const row = await db.get(`SELECT * FROM video_projects WHERE id = ?${db.dialect === "postgres" ? " FOR UPDATE" : ""}`, [id]);
     if (!row) return null;
@@ -268,7 +272,7 @@ export async function storyboard(id: number, http: Fetch = fetch): Promise<Proje
 }
 
 // ------------------------------------------------------------------ editing
-export const busy = (project: Project) => project.finish.state === "making" || project.shots.some(s => s.still.state === "making" || s.clip.state === "making");
+export const busy = (project: Project) => project.finish.state === "making" || project.finish.up?.state === "making" || project.shots.some(s => s.still.state === "making" || s.clip.state === "making");
 
 const STOPPED = "The connection or the worker stopped before this was finished. Try again.";
 const STOPPED_CLIP = `${STOPPED} If you change nothing in the shot or the photos, a clip that was already paid for is picked up, not charged again.`;
@@ -281,7 +285,7 @@ const STOPPED_CLIP = `${STOPPED} If you change nothing in the shot or the photos
 export async function releaseStopped(project: Project): Promise<Project> {
   if (!usesWorker() || !busy(project)) return project;
   const at = Date.now();
-  const assets = [project.finish, ...project.shots.flatMap(s => [s.still, s.clip])].filter(a => a.state === "making");
+  const assets = [project.finish, ...(project.finish.up ? [project.finish.up] : []), ...project.shots.flatMap(s => [s.still, s.clip])].filter(a => a.state === "making");
   // The queue job is added just after the shots are marked, so a step that only just started is left alone.
   if (assets.some(a => at - new Date(a.started || 0).getTime() < 60_000)) return project;
   const jobs = (await openJobs("video_studio")).filter(job => Number(parse<{ id?: unknown }>(job.payload, {}).id) === project.id);
@@ -292,6 +296,7 @@ export async function releaseStopped(project: Project): Promise<Project> {
   const stopped = (a: { state: AssetState; started: string }) => a.state === "making" && seen.has(a.started);
   return (await change(project.id, p => {
     if (stopped(p.finish)) p.finish = { ...p.finish, state: "failed", error: STOPPED };
+    if (p.finish.up && stopped(p.finish.up)) p.finish.up = { ...p.finish.up, state: "failed", error: `${STOPPED} An upscale that was already paid for is picked up, not charged again.` };
     for (const shot of p.shots) {
       if (stopped(shot.still)) shot.still = { ...shot.still, state: "failed", error: STOPPED };
       if (stopped(shot.clip)) shot.clip = { ...shot.clip, state: "failed", error: STOPPED_CLIP };
@@ -570,15 +575,18 @@ export async function deleteGeneration(assetId: number): Promise<{ code: number;
   const projects = (await allProjects()).sort((a, b) => Number(Boolean(a.settings.quick)) - Number(Boolean(b.settings.quick)));
   for (const project of projects) {
     const shot = project.shots.findIndex(s => s.still.file === asset.file || s.clip.file === asset.file);
-    const finished = project.finish.file === asset.file;
+    const finished = project.finish.file === asset.file || project.finish.up?.file === asset.file;
     if (shot < 0 && !finished) continue;
     if (project.settings.quick) {
       const gone = await removeProject(project.id);
       return "error" in gone ? gone : { code: 200 };
     }
     if (shot >= 0) return { code: 409, error: `This is in use: shot ${shot + 1} of "${project.title}". Put something else in that shot first, or delete that video.` };
-    if (project.finish.state === "making") return { code: 409, error: "Wait until the current step is finished." };
-    await change(project.id, p => { if (p.finish.file === asset.file) p.finish = { ...p.finish, state: "none", file: "", error: "", seconds: 0, upscaled: false }; });
+    if (project.finish.state === "making" || project.finish.up?.state === "making") return { code: 409, error: "Wait until the current step is finished." };
+    await change(project.id, p => {
+      if (p.finish.up?.file === asset.file) p.finish.up = { ...p.finish.up, state: "none", file: "", note: "", error: "" };
+      if (p.finish.file === asset.file) p.finish = { ...p.finish, state: "none", file: "", error: "", seconds: 0, upscaled: false };
+    });
   }
   await forgetAssets([asset.id]);
   await releaseFiles([asset.file, ...asset.details.photos, asset.details.sound]);
@@ -643,6 +651,7 @@ function photoCheck(model: string, label: string, photos: number, extra: number)
 
 /** The price of a step, line by line, and anything that stops it. */
 export async function quote(project: Project, action: Action, wanted: string[] = [], http: Fetch = fetch): Promise<Quote> {
+  if (action === "upscale") return upscaleQuote(project, wanted[0] || "", http);
   const { models, upscale } = await videoModels(http);
   const shots = targets(project, action, wanted);
   const lines: Quote["lines"] = [];
@@ -741,6 +750,7 @@ export async function startRun(id: number, action: Action, wanted: string[], exp
   await keepGenerations([project]); // What this step replaces stays in the gallery.
   await change(id, p => {
     if (action === "finish") { p.finish = { ...p.finish, state: "making", error: "", started }; return; }
+    if (action === "upscale") { p.finish.up = { ...upscaleOf(p), state: "making", error: "", started }; return; }
     for (const shot of p.shots) {
       if (!q.shots.includes(shot.id)) continue;
       if (action === "stills") shot.still = { ...shot.still, state: "making", error: "", started, prompt: shotStill(p, shot) };
@@ -749,7 +759,7 @@ export async function startRun(id: number, action: Action, wanted: string[], exp
   });
   await event(id, "CONFIRMED", `${action}: ${q.lines.map(l => l.label).join("; ")} = $${q.total_usd.toFixed(2)}`, 0);
   await startJob("video_studio", { id, action, shots: q.shots, quoted: q.total_usd, started });
-  return { code: 200, project: (await readProject(id)) as Project, note: action === "finish" ? "Putting the video together. It appears here in a few minutes."
+  return { code: 200, project: (await readProject(id)) as Project, note: action === "upscale" ? "Upscaling. It appears here in a few minutes." : action === "finish" ? "Putting the video together. It appears here in a few minutes."
     : action === "stills" ? "Making the pictures. They appear here in a minute." : "Animating. Clips take 1 to 5 minutes each; this page updates by itself." };
 }
 
@@ -767,6 +777,7 @@ export async function runVideoJob(input: Record<string, unknown>, deps: { http?:
   if (action === "stills") await Promise.all(shots.filter(s => current(s.still)).map(s => makeShotStill(project, s, http)));
   else if (action === "clips") await Promise.all(shots.filter(s => current(s.clip)).map(s => makeShotClip(project, s, http, deps.every, deps.link)));
   else if (action === "finish") await finishProject(project, http, deps.every);
+  else if (action === "upscale") { if (current(upscaleOf(project))) await upscaleVideo(project, wanted[0] === "own" ? "own" : "final", http, deps.every); }
   else throw new Error("Unknown video step.");
   const after = await readProject(id);
   return { id, action, spent_usd: after?.spent_usd ?? 0 };
@@ -949,7 +960,7 @@ async function finishProject(project: Project, http: Fetch, every?: number): Pro
     const seconds = Math.round((spans.at(-1)?.end || 0) * 10) / 10;
     const finished: Finish = { state: "ready", error: "", file, cost: spent, seconds, upscaled: set.upscale, started: "" };
     await recordGeneration(project, null, "finish", finished);
-    await change(project.id, p => { p.finish = finished; }, spent);
+    await change(project.id, p => { p.finish = { ...finished, up: p.finish.up }; }, spent);
     await event(project.id, "DONE", `Finished video, ${seconds} s${set.upscale ? ", upscaled" : ""}`, spent);
   } catch (error) {
     await change(project.id, p => { p.finish = { ...p.finish, state: "failed", error: message(error, "The video could not be put together.") }; }, spent);
@@ -972,6 +983,6 @@ export async function finishedVideos(): Promise<{ id: number; title: string; fil
 
 /** Is this file one the project itself lists (for serving it to the page)? */
 export function projectHasFile(project: Project, file: string): boolean {
-  return validVideoFile(file) && [project.finish.file, project.settings.music, project.settings.song, project.settings.vocals, ...project.settings.faces,
+  return validVideoFile(file) && [project.finish.file, ...upscaleFiles(project), project.settings.music, project.settings.song, project.settings.vocals, ...project.settings.faces,
     ...project.shots.flatMap(s => [s.still.file, s.clip.file])].includes(file);
 }

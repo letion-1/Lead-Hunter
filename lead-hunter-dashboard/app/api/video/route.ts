@@ -14,7 +14,7 @@ import { ASPECTS, CAMERA, RECIPES, STYLES } from "../../lib/video-presets";
 
 export const maxDuration = 300;
 const HASH = /^[a-f0-9]{64}$/;
-const ACTIONS: Action[] = ["stills", "clips", "finish"];
+const ACTIONS: Action[] = ["stills", "clips", "finish", "upscale"];
 
 async function view(project: Project) {
   return { ...project, busy: busy(project), events: await events(project.id) };

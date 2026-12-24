@@ -5,6 +5,7 @@ import {
   busy, createProject, createQuick, events, fromAd, quote, readProject, releaseStopped, removeProject, saveProject, startRun, storyboard, studioEnabled, studioProjects,
   type Action, type Project,
 } from "../../video-store";
+import { createEdit, EDIT_STEPS, moveEdit } from "../../video-editor";
 import { keepGenerations } from "../../video-gallery";
 import { adminOnly, isAdmin, isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { openJobs } from "../../lib/jobs";
@@ -14,7 +15,7 @@ import { ASPECTS, CAMERA, RECIPES, STYLES } from "../../lib/video-presets";
 
 export const maxDuration = 300;
 const HASH = /^[a-f0-9]{64}$/;
-const ACTIONS: Action[] = ["stills", "clips", "finish", "upscale"];
+const ACTIONS: Action[] = ["stills", "clips", "finish", "upscale", ...EDIT_STEPS];
 
 async function view(project: Project) {
   return { ...project, busy: busy(project), events: await events(project.id) };
@@ -32,7 +33,7 @@ export async function GET(request: Request) {
     presets: { camera: CAMERA, styles: STYLES, recipes: RECIPES, aspects: ASPECTS },
     image_models: images,
     models: models.map(m => ({ id: m.id, label: m.label, resolutions: m.resolutions, min: m.min, max: m.max, audio: m.audio })),
-    setup: { enabled: studioEnabled(), ai: Boolean(setting("OPENROUTER_API_KEY")), live_prices: live, video_model: videoModelId(), still_model: stillModelId(),
+    setup: { enabled: studioEnabled(), ai: Boolean(setting("OPENROUTER_API_KEY")), lips: Boolean(setting("FAL_KEY")), live_prices: live, video_model: videoModelId(), still_model: stillModelId(),
       still_cost: stillCost(), max_spend: maxSpend(), admin: isAdmin(), worker_jobs: (await openJobs("video_studio")).length },
   }, { headers: { "Cache-Control": "no-store" } });
 }
@@ -52,6 +53,7 @@ export async function POST(request: Request) {
       const project = await fromAd(Number(body.campaign), String(body.ad || ""));
       return Response.json({ project: await view(project), note: "Made a video from the ad. Its pictures are the first frames; check the shots, then animate." });
     }
+    if (body.action === "edit") return Response.json({ project: await view(await createEdit({ asset: Number(body.asset) || 0, project: Number(body.project) || 0 })) });
     const id = Number(body.id);
     if (!Number.isInteger(id) || id < 1) return Response.json({ error: "Invalid video" }, { status: 400 });
     const found = await readProject(id);
@@ -78,6 +80,8 @@ export async function POST(request: Request) {
         outcome = await startRun(id, step, shots, body.quote_hash);
         break;
       }
+      case "undo": outcome = await moveEdit(id, -1); break;
+      case "redo": outcome = await moveEdit(id, 1); break;
       case "delete": outcome = await removeProject(id, body.keep === true); break;
       default: return Response.json({ error: "Unknown action" }, { status: 400 });
     }

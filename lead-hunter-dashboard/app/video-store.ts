@@ -36,6 +36,7 @@ import { cleanCaption, shotCaption, timedCaptions } from "./lib/video-captions";
 import { cutSong, finish as finishEdit, probe, stitch, type Sound } from "./lib/video-edit";
 import { CAMERA, camera, isAspect, LIP_SYNC, MAX_PHOTOS, motionPrompt, openingFromReference, photoLimit, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
 import { assetsOf, filesOf, forgetAssets, keepGenerations, readAsset, recordGeneration, releaseFiles } from "./video-gallery";
+import { editFiles, editOf, editQuote, isEditStep, keepEdit, runEdit, type EditState, type EditStep } from "./video-editor";
 import { upscaleFiles, upscaleOf, upscaleQuote, upscaleVideo, type Upscale } from "./video-upscale";
 
 type Fetch = typeof fetch;
@@ -64,13 +65,15 @@ export type VideoSettings = {
 };
 export type Finish = { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean; started: string;
   /** The upscaled copy of this video, or of one of the person's own (video-upscale.ts). */
-  up?: Upscale };
+  up?: Upscale;
+  /** The Editing studio (video-editor.ts): the versions of the video being edited. */
+  edit?: EditState };
 export type Project = {
   id: number; batch: string; title: string; brief: string; source: string; settings: VideoSettings; shots: Shot[]; finish: Finish;
   spent_usd: number; created_at: string; updated_at: string;
 };
 export type VideoEvent = { id: number; project_id: number; action: string; actor: string; detail: string; cost_usd: number; created_at: string };
-export type Action = "stills" | "clips" | "finish" | "upscale";
+export type Action = "stills" | "clips" | "finish" | "upscale" | EditStep;
 export type Quote = { action: Action; shots: string[]; lines: { label: string; usd: number }[]; total_usd: number; hash: string; blocker: string | null; note: string };
 
 export const MAX_SHOTS = 30;
@@ -106,6 +109,7 @@ function asProject(row: unknown): Project {
   const shots = parse<Shot[]>(r.shots, []).map(s => ({ ...s, still: settle({ ...blankAsset(), ...s.still }), clip: settle({ ...blankAsset(), ...s.clip }) }));
   const finish = settle({ state: "none", error: "", file: "", cost: 0, seconds: 0, upscaled: false, started: "", ...parse<Partial<Finish>>(r.finish, {}) } as Finish);
   if (finish.up) finish.up = settle(finish.up);
+  if (finish.edit) finish.edit = settle(finish.edit);
   return { ...(r as unknown as Project), id: Number(r.id), spent_usd: Number(r.spent_usd) || 0, settings, shots, finish };
 }
 
@@ -116,11 +120,15 @@ export async function readProject(id: number): Promise<Project | null> {
 export async function listProjects(limit = 30): Promise<Project[]> {
   return (await database().all("SELECT * FROM video_projects ORDER BY id DESC LIMIT ?", [limit])).map(asProject);
 }
-/** For the studio page: the newest videos and, separately, the newest quick items, so many quick ones never push a video off the page. */
+/** For the studio page: the newest videos and, separately, the newest quick items, so many quick ones never push a video off the page. Edits too. */
 export async function studioProjects(limit = 30): Promise<Project[]> {
-  const rows = await Promise.all(["NOT LIKE", "LIKE"].map(like =>
-    database().all(`SELECT * FROM video_projects WHERE source ${like} 'quick:%' ORDER BY id DESC LIMIT ?`, [limit])));
+  const rows = await Promise.all(["source NOT LIKE 'quick:%' AND source NOT LIKE 'edit:%'", "source LIKE 'quick:%'", "source LIKE 'edit:%'"].map(which =>
+    database().all(`SELECT * FROM video_projects WHERE ${which} ORDER BY id DESC LIMIT ?`, [limit])));
   return rows.flat().map(asProject).sort((a, b) => b.id - a.id);
+}
+/** The videos open in the Editing studio, newest first. */
+export async function listEdits(limit = 200): Promise<Project[]> {
+  return (await database().all("SELECT * FROM video_projects WHERE source LIKE 'edit:%' ORDER BY id DESC LIMIT ?", [limit])).map(asProject);
 }
 /** Every project, for filling the gallery. */
 export async function allProjects(): Promise<Project[]> {
@@ -272,7 +280,7 @@ export async function storyboard(id: number, http: Fetch = fetch): Promise<Proje
 }
 
 // ------------------------------------------------------------------ editing
-export const busy = (project: Project) => project.finish.state === "making" || project.finish.up?.state === "making" || project.shots.some(s => s.still.state === "making" || s.clip.state === "making");
+export const busy = (project: Project) => project.finish.state === "making" || project.finish.up?.state === "making" || project.finish.edit?.state === "making" || project.shots.some(s => s.still.state === "making" || s.clip.state === "making");
 
 const STOPPED = "The connection or the worker stopped before this was finished. Try again.";
 const STOPPED_CLIP = `${STOPPED} If you change nothing in the shot or the photos, a clip that was already paid for is picked up, not charged again.`;
@@ -285,7 +293,7 @@ const STOPPED_CLIP = `${STOPPED} If you change nothing in the shot or the photos
 export async function releaseStopped(project: Project): Promise<Project> {
   if (!usesWorker() || !busy(project)) return project;
   const at = Date.now();
-  const assets = [project.finish, ...(project.finish.up ? [project.finish.up] : []), ...project.shots.flatMap(s => [s.still, s.clip])].filter(a => a.state === "making");
+  const assets = [project.finish, ...(project.finish.up ? [project.finish.up] : []), ...(project.finish.edit ? [project.finish.edit] : []), ...project.shots.flatMap(s => [s.still, s.clip])].filter(a => a.state === "making");
   // The queue job is added just after the shots are marked, so a step that only just started is left alone.
   if (assets.some(a => at - new Date(a.started || 0).getTime() < 60_000)) return project;
   const jobs = (await openJobs("video_studio")).filter(job => Number(parse<{ id?: unknown }>(job.payload, {}).id) === project.id);
@@ -297,6 +305,7 @@ export async function releaseStopped(project: Project): Promise<Project> {
   return (await change(project.id, p => {
     if (stopped(p.finish)) p.finish = { ...p.finish, state: "failed", error: STOPPED };
     if (p.finish.up && stopped(p.finish.up)) p.finish.up = { ...p.finish.up, state: "failed", error: `${STOPPED} An upscale that was already paid for is picked up, not charged again.` };
+    if (p.finish.edit && stopped(p.finish.edit)) p.finish.edit = { ...p.finish.edit, state: "failed", error: `${STOPPED} A lip-sync fix that was already sent is picked up, not charged again.` };
     for (const shot of p.shots) {
       if (stopped(shot.still)) shot.still = { ...shot.still, state: "failed", error: STOPPED };
       if (stopped(shot.clip)) shot.clip = { ...shot.clip, state: "failed", error: STOPPED_CLIP };
@@ -524,7 +533,7 @@ export async function removeProject(id: number, keep = false): Promise<Outcome> 
   if (!project) return fail(404, "Video not found.");
   if (busy(project)) return fail(409, "Wait until the current step is finished.");
   const files = filesOf(project);
-  if (keep) await keepGenerations([project]);
+  if (keep) { await keepGenerations([project]); await keepEdit(project); }
   else {
     const made = await assetsOf(id);
     files.push(...made.flatMap(a => [a.file, ...a.details.photos, a.details.sound]));
@@ -652,6 +661,7 @@ function photoCheck(model: string, label: string, photos: number, extra: number)
 /** The price of a step, line by line, and anything that stops it. */
 export async function quote(project: Project, action: Action, wanted: string[] = [], http: Fetch = fetch): Promise<Quote> {
   if (action === "upscale") return upscaleQuote(project, wanted[0] || "", http);
+  if (isEditStep(action)) return editQuote(project, action, wanted);
   const { models, upscale } = await videoModels(http);
   const shots = targets(project, action, wanted);
   const lines: Quote["lines"] = [];
@@ -751,6 +761,7 @@ export async function startRun(id: number, action: Action, wanted: string[], exp
   await change(id, p => {
     if (action === "finish") { p.finish = { ...p.finish, state: "making", error: "", started }; return; }
     if (action === "upscale") { p.finish.up = { ...upscaleOf(p), state: "making", error: "", started }; return; }
+    if (isEditStep(action)) { p.finish.edit = { ...editOf(p), state: "making", error: "", note: "", started }; return; }
     for (const shot of p.shots) {
       if (!q.shots.includes(shot.id)) continue;
       if (action === "stills") shot.still = { ...shot.still, state: "making", error: "", started, prompt: shotStill(p, shot) };
@@ -759,7 +770,7 @@ export async function startRun(id: number, action: Action, wanted: string[], exp
   });
   await event(id, "CONFIRMED", `${action}: ${q.lines.map(l => l.label).join("; ")} = $${q.total_usd.toFixed(2)}`, 0);
   await startJob("video_studio", { id, action, shots: q.shots, quoted: q.total_usd, started });
-  return { code: 200, project: (await readProject(id)) as Project, note: action === "upscale" ? "Upscaling. It appears here in a few minutes." : action === "finish" ? "Putting the video together. It appears here in a few minutes."
+  return { code: 200, project: (await readProject(id)) as Project, note: isEditStep(action) ? "Working on it. The new version appears here by itself." : action === "upscale" ? "Upscaling. It appears here in a few minutes." : action === "finish" ? "Putting the video together. It appears here in a few minutes."
     : action === "stills" ? "Making the pictures. They appear here in a minute." : "Animating. Clips take 1 to 5 minutes each; this page updates by itself." };
 }
 
@@ -778,6 +789,7 @@ export async function runVideoJob(input: Record<string, unknown>, deps: { http?:
   else if (action === "clips") await Promise.all(shots.filter(s => current(s.clip)).map(s => makeShotClip(project, s, http, deps.every, deps.link)));
   else if (action === "finish") await finishProject(project, http, deps.every);
   else if (action === "upscale") { if (current(upscaleOf(project))) await upscaleVideo(project, wanted[0] === "own" ? "own" : "final", http, deps.every); }
+  else if (isEditStep(action)) { if (current(editOf(project))) await runEdit(project, action, wanted, http, deps.every, deps.link); }
   else throw new Error("Unknown video step.");
   const after = await readProject(id);
   return { id, action, spent_usd: after?.spent_usd ?? 0 };
@@ -825,7 +837,7 @@ async function makeShotStill(project: Project, shot: Shot, http: Fetch): Promise
   }
 }
 
-type MediaLink = (file: string, seconds?: number) => Promise<string | null>;
+export type MediaLink = (file: string, seconds?: number) => Promise<string | null>;
 /**
  * The shot's piece of the song as a private link that stops working after an hour: the video
  * service fetches sound itself and takes no uploads. `temporary` is the piece to delete
@@ -983,6 +995,6 @@ export async function finishedVideos(): Promise<{ id: number; title: string; fil
 
 /** Is this file one the project itself lists (for serving it to the page)? */
 export function projectHasFile(project: Project, file: string): boolean {
-  return validVideoFile(file) && [project.finish.file, ...upscaleFiles(project), project.settings.music, project.settings.song, project.settings.vocals, ...project.settings.faces,
+  return validVideoFile(file) && [project.finish.file, ...upscaleFiles(project), ...editFiles(project), project.settings.music, project.settings.song, project.settings.vocals, ...project.settings.faces,
     ...project.shots.flatMap(s => [s.still.file, s.clip.file])].includes(file);
 }

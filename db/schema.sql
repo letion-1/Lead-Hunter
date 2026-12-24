@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '14');
-UPDATE schema_meta SET value = '14' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 14;
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '15');
+UPDATE schema_meta SET value = '15' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 15;
 
 -- One row per business. lead_number is the stable id used across the app
 -- ("1".."99999" for pipeline leads, "imp-<24 hex>" for discovery imports).
@@ -487,3 +487,22 @@ CREATE TABLE IF NOT EXISTS care_plans (
   last_invoiced  TEXT NOT NULL DEFAULT '',     -- YYYY-MM of the last drafted care invoice
   updated_at     TEXT NOT NULL
 );
+
+-- Schema 15: Video studio gallery. Every picture, clip and finished video the studio made,
+-- kept when a newer one replaces it in its shot or its project is deleted. details is JSON
+-- (settings, reference photos, sound; see app/video-gallery.ts), so it can be made again.
+CREATE TABLE IF NOT EXISTS video_assets (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id    INTEGER NOT NULL,             -- the project may be gone
+  project_title TEXT NOT NULL DEFAULT '',
+  shot_id       TEXT NOT NULL DEFAULT '',
+  shot_number   INTEGER NOT NULL DEFAULT 0,
+  kind          TEXT NOT NULL CHECK (kind IN ('picture', 'clip', 'video')),
+  file          TEXT NOT NULL UNIQUE,
+  prompt        TEXT NOT NULL DEFAULT '',
+  details       TEXT NOT NULL DEFAULT '{}',
+  cost_usd      REAL NOT NULL DEFAULT 0,
+  exact         INTEGER NOT NULL DEFAULT 1,   -- 0: added later from its project, whose settings may have changed since
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS video_assets_created ON video_assets (created_at, id);

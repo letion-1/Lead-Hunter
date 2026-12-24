@@ -152,6 +152,22 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
     } catch (e) { setError(`${(e as Error).message}${added ? ` (${added} photo${added === 1 ? "" : "s"} added before that.)` : ""}`); }
     finally { await onChange().catch(() => undefined); setBusy(false); }
   }
+  async function uploadPicture(shotId: string, file: File | undefined) {
+    if (!file) return;
+    setBusy(true); setError(""); setNote("Uploading the picture…");
+    try {
+      await save();
+      const form = new FormData();
+      form.set("id", String(project.id));
+      form.set("shot", shotId);
+      form.set("file", await shrink(file), "picture.jpg");
+      const response = await fetch("/api/video/picture", { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
+      const json = await response.json().catch(() => ({ error: response.status === 413 ? "The picture is too large." : "Upload failed" }));
+      if (!response.ok) throw new Error(json.error || "Upload failed");
+      setNote(json.note || "Added.");
+      await onChange();
+    } catch (e) { setNote(""); setError((e as Error).message); } finally { setBusy(false); }
+  }
   const music = Boolean(project.settings.song);
   const withoutCaption = edits.shots.flatMap((s, n) => shotCaption(s, music) ? [] : [n + 1]);
   const songStart = Number(edits.settings.song_start) || 0;
@@ -276,6 +292,8 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
           <div className="proposal-actions">
             {saved && <button type="button" className="proposal-secondary" disabled={busy || project.busy} onClick={() => void price("stills", [shot.id])}>
               {saved.still.state === "ready" ? "New picture" : "Make picture"}</button>}
+            {saved && !project.busy && <label className="proposal-secondary">Use my own picture<input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy}
+              onChange={e => { void uploadPicture(shot.id, e.target.files?.[0]); e.target.value = ""; }}/></label>}
             {saved?.still.state === "ready" && <button type="button" className="proposal-secondary" disabled={busy || project.busy} onClick={() => void price("clips", [shot.id])}>
               {saved.clip.state === "ready" ? "Animate again" : "Animate this shot"}</button>}
             <button type="button" className="proposal-secondary" disabled={index === 0} onClick={() => move(index, -1)} aria-label="Move shot up">↑</button>

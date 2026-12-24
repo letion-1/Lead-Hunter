@@ -363,6 +363,23 @@ describe("Video studio", () => {
     assert.ok(store.projectHasFile(project, project.settings.song) && store.projectHasFile(project, project.settings.faces[0]));
   });
 
+  test("your own picture for a shot replaces the generated one, only in that shot", async () => {
+    const made = await store.createProject({ recipe: "music_promo" });
+    const [first, second] = made.shots;
+    assert.equal((await store.saveShotPicture(made.id, "nope", PNG)).code, 404);
+    assert.equal((await store.saveShotPicture(made.id, first.id, Buffer.from("not a picture"))).code, 400);
+    const saved = await store.saveShotPicture(made.id, second.id, PNG);
+    assert.equal(saved.code, 200);
+    assert.match(String((saved as { note?: string }).note), /shot 2/);
+    const project = (await store.readProject(made.id))!;
+    assert.equal(project.shots[0].still.state, "none");
+    assert.equal(project.shots[1].still.state, "ready");
+    assert.ok(store.projectHasFile(project, project.shots[1].still.file));
+    // It counts as the shot's picture: animating asks for no new one.
+    assert.doesNotMatch(String((await store.quote(project, "clips", [second.id])).blocker), /picture/i);
+    assert.match(String((await store.quote(project, "clips", [first.id])).blocker), /picture/i);
+  });
+
   test("up to 10 reference photos: all are sent, and a model that takes fewer says so before paying", async () => {
     const fake = fakeOpenRouter();
     const made = await store.createQuick({ kind: "image", prompt: "@image1 with the chain from @image10", image_model: "google/gemini-nano-banana-3" });

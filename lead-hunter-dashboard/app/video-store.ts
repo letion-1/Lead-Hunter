@@ -427,6 +427,24 @@ export async function saveFace(id: number, data: Buffer): Promise<Outcome> {
   return { code: 200, project: updated as Project, note: "Photo added. New pictures and clips use it." };
 }
 
+/** The user's own picture for one shot, instead of a generated one. A clip made earlier stays until the shot is animated again. */
+export async function saveShotPicture(id: number, shotId: string, data: Buffer): Promise<Outcome> {
+  const project = await readProject(id);
+  if (!project) return fail(404, "Video not found.");
+  const index = project.shots.findIndex(s => s.id === shotId);
+  if (index < 0) return fail(404, "That shot was not found. Save the video first.");
+  if (busy(project)) return fail(409, "Wait until the current step is finished before changing a picture.");
+  const kind = imageKind(data);
+  if (!kind) return fail(400, "That is not a PNG, JPG or WebP picture.");
+  const file = `video/${project.batch}/${shotId}-still-${stamp()}${randomBytes(2).toString("hex")}.${kind}`;
+  await saveMedia(file, data);
+  const updated = await change(id, p => {
+    const shot = p.shots.find(s => s.id === shotId);
+    if (shot) shot.still = { ...blankAsset(), file, state: "ready" };
+  });
+  return { code: 200, project: updated as Project, note: `Your picture is in shot ${index + 1}. Animate the shot to use it.` };
+}
+
 /** The length of a WAV file in seconds, from its header (0 when it cannot be read). */
 export function wavSeconds(data: Buffer): number {
   if (data.subarray(0, 4).toString("ascii") !== "RIFF" || data.subarray(8, 12).toString("ascii") !== "WAVE") return 0;

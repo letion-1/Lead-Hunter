@@ -216,7 +216,9 @@ Lead Hunter can hold several businesses. Each **workspace** has its own database
 
 **Backups:** `node tools/backup.mjs [folder]` from `lead-hunter-dashboard` makes a consistent copy of every workspace database, the control database and the connection tokens, even while Lead Hunter runs. Add `--media` for social images and videos. The backup holds personal data and sign-in tokens, so keep it private.
 
-Not included yet: billing, password reset by email (an owner can remove a member and invite them again), and two-factor sign-in.
+Not included yet: billing and two-factor sign-in.
+
+**Forgot password:** "Forgot password?" on the sign-in page emails a one-time link (30 minutes) to the account's own address, from the Outlook mailbox connected in one of that person's workspaces. Without a connected Outlook no link can be sent. Signed in, change the password in Settings > Your password.
 
 ## Hosting on Vercel and Supabase
 
@@ -322,7 +324,7 @@ Each phase ships as its own pull request. Nothing is ever sent or posted without
 6. Follow-ups and response tracking (done)
 7. Social media content and publishing for INTRIGUE Studios: create the content (post copy and images per platform, and short videos built with MoneyPrinterV2's Shorts pipeline: script, voice-over, stock footage, subtitles), then schedule it on YouTube, X, LinkedIn, Instagram, Facebook and TikTok through each platform's official API, with approval before every post (done; posts are published when you click Publish, no scheduler yet)
 8. Analytics and conversion learning (done)
-9. SaaS-ready (accounts, hosting, billing): done except billing, password-reset emails and two-factor sign-in
+9. SaaS-ready (accounts, hosting, billing): done except billing and two-factor sign-in
 
 Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.
 

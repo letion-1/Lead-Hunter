@@ -5,55 +5,42 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import FalconMark from "./falcon-mark";
 import { useMode } from "./use-mode";
-import { Icon, type IconName } from "./icons";
-
-type NavItem = { href: string; label: string; icon: IconName; hint: string };
-
-// Ordered the way the work happens: find, win, measure, set up.
-const navigation: { section: string; items: NavItem[] }[] = [
-  { section: "Home", items: [
-    { href: "/overview", label: "Overview", icon: "home", hint: "Your start page and next step" },
-  ] },
-  { section: "Find", items: [
-    { href: "/discovery", label: "Discover", icon: "compass", hint: "Find businesses" },
-    { href: "/discovery/import", label: "Import leads", icon: "tray", hint: "Validate and add" },
-    { href: "/opportunities", label: "Top opportunities", icon: "spark", hint: "Ranked with reasons" },
-    { href: "/websites", label: "Websites", icon: "globe", hint: "Businesses that need a new website" },
-  ] },
-  { section: "Win", items: [
-    { href: "/", label: "Prospects", icon: "people", hint: "Review and qualify" },
-    { href: "/research", label: "AI Research", icon: "flask", hint: "Gather evidence" },
-    { href: "/proposals", label: "Outreach", icon: "paperplane", hint: "Write, approve and send first emails" },
-    { href: "/replies", label: "Replies & pipeline", icon: "inbox", hint: "Replies, follow-ups, deals" },
-    { href: "/websites/clients", label: "Website clients", icon: "globe", hint: "Proposals, invoices, care plans" },
-    { href: "/social", label: "Social", icon: "megaphone", hint: "Posts, videos, publishing" },
-    { href: "/ads", label: "Ads", icon: "target", hint: "Competitor research, Meta campaigns" },
-  ] },
-  { section: "Create", items: [
-    { href: "/studio", label: "Video studio", icon: "film", hint: "AI video ads and clips, price shown before each step" },
-  ] },
-  { section: "Measure", items: [
-    { href: "/analytics", label: "Analytics", icon: "chart", hint: "What converts, who to contact next" },
-  ] },
-  { section: "Set up", items: [
-    { href: "/connections", label: "Connections", icon: "plug", hint: "Outlook, Sheets, do-not-contact" },
-    { href: "/settings", label: "Settings", icon: "gear", hint: "My business, team, keys, appearance" },
-  ] },
-];
+import { Icon } from "./icons";
+import { navigation, phoneBar, phoneMenu } from "./navigation";
 
 export default function WorkspaceSidebar() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const mode = useMode();
   useEffect(() => { setOpen(false); }, [pathname]);
+  // The page behind the phone menu stays still, and Escape closes the menu.
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", close);
+    return () => { document.body.style.overflow = ""; window.removeEventListener("keydown", close); };
+  }, [open]);
+  const inBar = phoneBar.some(item => item.href === pathname);
 
   return <>
     <div className="mobile-workspace-bar">
       <Link href="/overview" className="mobile-brand"><span className="mobile-mark"><FalconMark/></span><span>LEAD HUNTER <b>BY INTRIGUE</b></span></Link>
-      <button className="mobile-nav-toggle" type="button" aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} onClick={() => setOpen(value => !value)}><Icon name={open ? "close" : "menu"}/></button>
     </div>
-    {open && <button type="button" aria-label="Close navigation" className="nav-scrim" onClick={() => setOpen(false)}/>}
-    <aside className={`sidebar${open ? " sidebar-open" : ""}`} aria-label="Main navigation">
+    {open && <nav className="phone-menu" id="phone-menu" aria-label="All pages">
+      {phoneMenu.map(group => <div className="phone-menu-group" key={group.section}>
+        <h2>{group.section}</h2>
+        <div className="phone-menu-items">{group.items.map(item => <Link key={item.href} href={item.href} onClick={() => setOpen(false)}
+          aria-current={pathname === item.href ? "page" : undefined} className="phone-menu-link"><Icon name={item.icon} size={22}/><span>{item.label}</span></Link>)}</div>
+      </div>)}
+    </nav>}
+    <nav className="phone-bar" aria-label="Main pages">
+      {phoneBar.map(item => <Link key={item.href} href={item.href} onClick={() => setOpen(false)} aria-current={!open && pathname === item.href ? "page" : undefined}>
+        <Icon name={item.icon} size={23}/><span>{item.short}</span></Link>)}
+      <button type="button" aria-expanded={open} aria-controls="phone-menu" className={open || !inBar ? "active" : ""} onClick={() => setOpen(value => !value)}>
+        <Icon name={open ? "close" : "menu"} size={23}/><span>{open ? "Close" : "Menu"}</span></button>
+    </nav>
+    <aside className="sidebar" aria-label="Main navigation">
       <Link href="/overview" className="brand" aria-label="INTRIGUE Lead Hunter Overview">
         <span className="brand-symbol"><FalconMark/></span>
         <span className="brand-copy"><strong>LEAD HUNTER</strong><small>BY INTRIGUE</small></span>

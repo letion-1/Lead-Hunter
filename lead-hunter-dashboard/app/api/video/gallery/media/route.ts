@@ -4,6 +4,7 @@
 import { readAsset } from "../../../../video-gallery";
 import { mediaType, readMedia, signedMediaUrl } from "../../../../lib/files";
 import { isLocalRequest, localOnly } from "../../../../lib/local-request";
+import { mediaResponse } from "../../../../lib/media-response";
 
 const LINK_SECONDS = 3 * 3600;
 
@@ -22,5 +23,5 @@ export async function GET(request: Request) {
   if (!data) return new Response("Not found", { status: 404 });
   const headers: Record<string, string> = { "Content-Type": mediaType(file), "Cache-Control": "private, max-age=86400" };
   if (download) headers["Content-Disposition"] = `attachment; filename="${name}"`;
-  return new Response(new Uint8Array(data), { headers });
+  return mediaResponse(request, data, headers);
 }

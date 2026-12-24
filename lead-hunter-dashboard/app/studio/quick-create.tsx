@@ -1,9 +1,10 @@
 "use client";
-// Quick create, like Higgsfield: pick Picture or Video, write a prompt, add up to 4 photos
+// Quick create, like Higgsfield: pick Picture or Video, write a prompt, add up to 10 photos
 // (and, for a video, audio to lip-sync to), choose the model, length and format, see the
 // price, generate. Each result is a one-shot project on the server, so the spending limit,
 // prices and the worker are the same as for shot-by-shot videos.
 import { useRef, useState } from "react";
+import { MAX_PHOTOS } from "../lib/video-presets";
 
 type Asset = { file: string; state: "none" | "making" | "ready" | "failed"; error: string; cost: number };
 export type QuickProject = {
@@ -190,7 +191,7 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
     </div>
 
     <div className="quick-photos">
-      <strong>Photos</strong> <small className="muted">up to 4. Click a photo to put its @image tag in the prompt, e.g. &quot;@image1 wearing the jacket from @image2&quot;</small>
+      <strong>Photos</strong> <small className="muted">up to {MAX_PHOTOS}. Click a photo to put its @image tag in the prompt, e.g. &quot;@image1 wearing the jacket from @image2&quot;</small>
       <div className="quick-thumbs">
         {photos.map((p, n) => <span key={`${p.name}${n}`} className="quick-thumb">
           <button type="button" className="quick-thumb-pick" title={`Insert @image${n + 1}`} disabled={Boolean(pending)} onClick={() => mention(n + 1)}>
@@ -200,8 +201,13 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
           </button>
           <button type="button" className="quick-thumb-remove" aria-label="Remove photo" disabled={Boolean(pending)} onClick={() => setPhotos(photos.filter((_, i) => i !== n))}>×</button>
         </span>)}
-        {photos.length < 4 && <label className="quick-add">+ Add<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={Boolean(pending)}
-          onChange={e => { setPhotos([...photos, ...Array.from(e.target.files || [])].slice(0, 4)); e.target.value = ""; }}/></label>}
+        {photos.length < MAX_PHOTOS && <label className="quick-add">+ Add<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={Boolean(pending)}
+          onChange={e => {
+            const all = [...photos, ...Array.from(e.target.files || [])];
+            setPhotos(all.slice(0, MAX_PHOTOS));
+            setError(all.length > MAX_PHOTOS ? `${all.length - MAX_PHOTOS} left out: the limit is ${MAX_PHOTOS} photos.` : "");
+            e.target.value = "";
+          }}/></label>}
       </div>
       {kind === "video" && photos.length > 0 && <label className="studio-check"><input type="checkbox" checked={firstFrame} disabled={Boolean(pending)}
         onChange={e => setFirstFrame(e.target.checked)}/> Start the video from the first photo</label>}

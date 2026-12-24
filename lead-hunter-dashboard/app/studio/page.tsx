@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MAX_CAPTION, quotedLyrics, shotCaption } from "../lib/video-captions";
 import WorkspaceSidebar from "../components/workspace-sidebar";
+import { MAX_PHOTOS } from "../lib/video-presets";
 import QuickCreate, { shrink, type QuickData, type QuickProject } from "./quick-create";
 
 type AssetState = "none" | "making" | "ready" | "failed";
@@ -113,14 +114,14 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
     await act({ action: "run", step: quote.action, shots: quote.shots, quote_hash: quote.hash, confirm: true });
     setQuote(null);
   }
-  async function upload(file: File | undefined, to: "music" | "song" | "vocals" | "face" = "music") {
+  async function upload(file: File | undefined, to: "music" | "song" | "vocals" = "music") {
     if (!file) return;
     setBusy(true); setError(""); setNote(to === "song" ? "Uploading the song…" : to === "vocals" ? "Uploading the vocals…" : "");
     try {
       await save();
       const form = new FormData();
       form.set("id", String(project.id));
-      if (to === "face") form.set("file", await shrink(file), "photo.jpg"); else form.set("file", file);
+      form.set("file", file);
       if (to === "vocals") form.set("part", "vocals");
       const response = await fetch(`/api/video/${to === "vocals" ? "song" : to}`, { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
       const json = await response.json().catch(() => ({ error: response.status === 413 ? "The file is too large." : "Upload failed" }));
@@ -128,6 +129,28 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
       setNote(json.note || "Added.");
       await onChange();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  async function uploadPhotos(files: File[]) {
+    const room = MAX_PHOTOS - project.settings.faces.length;
+    if (!files.length) return;
+    setBusy(true); setError(""); setNote("");
+    let added = 0;
+    try {
+      await save();
+      for (const file of files.slice(0, room)) {
+        setNote(`Uploading photo ${added + 1} of ${Math.min(files.length, room)}…`);
+        const form = new FormData();
+        form.set("id", String(project.id));
+        form.set("file", await shrink(file), "photo.jpg");
+        const response = await fetch("/api/video/face", { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
+        const json = await response.json().catch(() => ({ error: response.status === 413 ? "The photo is too large." : "Upload failed" }));
+        if (!response.ok) throw new Error(json.error || "Upload failed");
+        added++;
+      }
+      // Shown at the top of the page: this card is drawn afresh once its photos change.
+      if (files.length > room) setError(`${added} photo${added === 1 ? "" : "s"} added, ${files.length - room} left out: the limit is ${MAX_PHOTOS}.`);
+    } catch (e) { setError(`${(e as Error).message}${added ? ` (${added} photo${added === 1 ? "" : "s"} added before that.)` : ""}`); }
+    finally { await onChange().catch(() => undefined); setBusy(false); }
   }
   const music = Boolean(project.settings.song);
   const withoutCaption = edits.shots.flatMap((s, n) => shotCaption(s, music) ? [] : [n + 1]);
@@ -202,16 +225,16 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
                 onClick={e => { e.preventDefault(); void act({ action: "save", project: { ...edits, settings: { ...edits.settings, vocals: "" } } }, "Vocals removed."); }}>Remove</button></small>}</label>}
         </>}
         <div className="span-all">
-          <strong>Face photos</strong> <small className="muted">({project.settings.faces.length}/4) 2 or 3 clear photos: front-on and slightly turned, good light, no sunglasses.</small>
+          <strong>Face and reference photos</strong> <small className="muted">({project.settings.faces.length}/{MAX_PHOTOS}) Start with 2 or 3 clear photos of the face: front-on and slightly turned, good light, no sunglasses. Then clothes, shoes, chains, logos or a car. Every picture and clip gets all of them.</small>
           <div className="proposal-actions">
             {project.settings.faces.map(f => <span key={f} style={{ display: "inline-flex", flexDirection: "column", gap: 4 }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={media(project, f)} alt="Face photo" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8 }}/>
+              <img src={media(project, f)} alt="Reference photo" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8 }}/>
               <button type="button" className="proposal-secondary" disabled={busy || project.busy}
                 onClick={() => void act({ action: "save", project: { ...edits, settings: { ...edits.settings, faces: project.settings.faces.filter(x => x !== f) } } }, "Photo removed.")}>Remove</button>
             </span>)}
-            {project.settings.faces.length < 4 && <label className="proposal-secondary">Add photo<input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy}
-              onChange={e => void upload(e.target.files?.[0], "face")}/></label>}
+            {project.settings.faces.length < MAX_PHOTOS && <label className="proposal-secondary">Add photos<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={busy}
+              onChange={e => { void uploadPhotos(Array.from(e.target.files || [])); e.target.value = ""; }}/></label>}
           </div>
         </div>
       </div>

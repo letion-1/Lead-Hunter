@@ -21,7 +21,7 @@ import { signedMediaUrl } from "./files";
 import { setting, loadSettings } from "./settings";
 import { beginRequest, enterTenant, hostedMode, leaveTenant } from "./tenant";
 import { imageModels, maxSpend, stillModelId, videoModelId, videoModels } from "./video-ai";
-import { ASPECTS, RECIPES, STYLES } from "./video-presets";
+import { ASPECTS, MAX_PHOTOS, RECIPES, STYLES } from "./video-presets";
 
 const PROTOCOL = "2025-06-18";
 const MAX_FETCH = 60 * 1024 * 1024;
@@ -111,18 +111,18 @@ const problem = (message: string) => ({ content: [{ type: "text", text: message 
 // ------------------------------------------------------------------ tools
 const PRICE_RULE = "Nothing is generated and nothing is spent. Show the person the price and ask before calling generate.";
 const SPEND_RULE = "This spends money from the person's OpenRouter credit. Call it ONLY after the person has seen this exact price and said yes in this conversation.";
-const photosSchema = { type: "array", maxItems: 4, description: "Up to 4 photos, in order: @image1 is the first. Each an https address or base64 (data URL allowed).",
+const photosSchema = { type: "array", maxItems: MAX_PHOTOS, description: "Up to 10 photos, in order: @image1 is the first. Each an https address or base64 (data URL allowed).",
   items: { anyOf: [{ type: "string" }, { type: "object", properties: { url: { type: "string" }, base64: { type: "string" } } }] } };
 
 export const TOOLS = [
   { name: "studio_info", description: "Video models (with lengths and qualities), picture models, formats, styles and suggestion presets, and the per-click spending limit. Call first.",
     inputSchema: { type: "object", properties: {} } },
-  { name: "create_picture", description: `Prepare one picture from a prompt and optional photos, and return its price and quote_hash. In the prompt, @image1..@image4 point at the photos. ${PRICE_RULE}`,
+  { name: "create_picture", description: `Prepare one picture from a prompt and optional photos, and return its price and quote_hash. In the prompt, @image1..@image10 point at the photos. ${PRICE_RULE}`,
     inputSchema: { type: "object", required: ["prompt"], properties: {
       prompt: { type: "string" }, photos: photosSchema,
       aspect: { type: "string", enum: ASPECTS.map(a => a.id), default: "9:16" },
       model: { type: "string", description: "Picture model id from studio_info (default Nano Banana)." } } } },
-  { name: "create_video", description: `Prepare one video clip from a prompt, optional photos and optional audio to lip-sync to, and return its price and quote_hash. @image1..@image4 in the prompt point at the photos. ${PRICE_RULE}`,
+  { name: "create_video", description: `Prepare one video clip from a prompt, optional photos and optional audio to lip-sync to, and return its price and quote_hash. @image1..@image10 in the prompt point at the photos. ${PRICE_RULE}`,
     inputSchema: { type: "object", required: ["prompt"], properties: {
       prompt: { type: "string" }, photos: photosSchema,
       start_from_first_photo: { type: "boolean", description: "Use the first photo as the opening frame." },
@@ -159,7 +159,7 @@ function priceText(id: number, q: Awaited<ReturnType<typeof quote>>) {
 }
 
 async function createQuickItem(kind: "image" | "video", args: Json) {
-  const photos = list(args.photos).slice(0, 4);
+  const photos = list(args.photos).slice(0, MAX_PHOTOS);
   const project = await createQuick({ kind, prompt: args.prompt, aspect: args.aspect, model: args.model, image_model: kind === "image" ? args.model : "",
     seconds: args.seconds, resolution: args.resolution, audio: args.sound !== false, first_frame: args.start_from_first_photo === true && photos.length > 0 });
   try {
@@ -202,7 +202,7 @@ export async function callTool(name: string, args: Json) {
         aspects: ASPECTS, max_spend_per_click_usd: maxSpend(),
         styles: STYLES.map(s => ({ id: s.id, name: s.label, prompt: s.prompt })),
         presets: RECIPES.map(r => ({ id: r.id, name: r.label, aspect: r.aspect, shots: r.shots.map(s => `${s.seconds}s: ${s.beat}`) })),
-        tips: "Put a style prompt or a preset shot into your prompt. @image1..@image4 point at the photos in order.",
+        tips: "Put a style prompt or a preset shot into your prompt. @image1..@image10 point at the photos in order.",
       });
     }
     case "create_picture": return createQuickItem("image", args);

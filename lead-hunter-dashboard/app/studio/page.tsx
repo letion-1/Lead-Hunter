@@ -17,7 +17,9 @@ type Settings = { aspect: string; resolution: string; model: string; audio: bool
   song: string; song_name: string; song_seconds: number; song_start: number; song_length: number; vocals: string; vocals_name: string; faces: string[]; lipsync: boolean };
 type Project = {
   id: number; batch: string; title: string; brief: string; source: string; settings: Settings; shots: Shot[]; spent_usd: number; created_at: string; busy: boolean;
-  finish: { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean };
+  finish: { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean;
+    up?: { state: AssetState; error: string; file: string; note: string; seconds: number; width: number; height: number; from: "final" | "own";
+      own: { file: string; name: string; seconds: number; width: number; height: number } | null } };
   events: { id: number; action: string; actor: string; detail: string; cost_usd: number; created_at: string }[];
 };
 type Preset = { id: string; label: string; hint: string };
@@ -28,7 +30,7 @@ type Payload = {
   presets: { camera: Preset[]; styles: Preset[]; recipes: Recipe[]; aspects: { id: string; label: string }[] };
   setup: { enabled: boolean; ai: boolean; live_prices: boolean; video_model: string; still_model: string; still_cost: number; max_spend: number; admin: boolean; worker_jobs: number };
 };
-type Step = "stills" | "clips" | "finish";
+type Step = "stills" | "clips" | "finish" | "upscale";
 type Quote = { action: Step; shots: string[]; lines: { label: string; usd: number }[]; total_usd: number; hash: string; blocker: string | null; note: string };
 
 const headers = { "Content-Type": "application/json", "x-intrigue-local": "1" };
@@ -40,7 +42,7 @@ async function call(body: object) {
 }
 const usd = (n: number) => `$${n.toFixed(2)}`;
 const media = (project: Project, file: string) => `/api/video/media?id=${project.id}&file=${encodeURIComponent(file)}`;
-const STEP_LABEL: Record<Step, string> = { stills: "Make pictures", clips: "Animate", finish: "Finish video" };
+const STEP_LABEL: Record<Step, string> = { stills: "Make pictures", clips: "Animate", finish: "Finish video", upscale: "Upscale" };
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
 function editable(p: Project) {
@@ -168,6 +170,35 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
       await onChange();
     } catch (e) { setNote(""); setError((e as Error).message); } finally { setBusy(false); }
   }
+  /** Your own finished video, to upscale. Large files go straight to storage; the dashboard then checks what arrived. */
+  async function uploadOwn(file: File | undefined) {
+    if (!file) return;
+    setBusy(true); setError(""); setQuote(null); setNote("Uploading your video. Keep this page open…");
+    try {
+      const post = async (init: RequestInit) => {
+        const response = await fetch("/api/video/upscale", { method: "POST", ...init });
+        const json = await response.json().catch(() => ({ error: response.status === 413 ? "The video is too large." : "Upload failed" }));
+        if (!response.ok) throw new Error(json.error || "Upload failed");
+        return json;
+      };
+      const target = await post({ headers, body: JSON.stringify({ id: project.id, size: file.size }) });
+      if (target.url) {
+        const sent = await fetch(target.url, { method: "PUT", headers: { "Content-Type": "video/mp4" }, body: file });
+        if (!sent.ok) throw new Error(`The video could not be uploaded (${sent.status}). Try again.`);
+        await post({ headers, body: JSON.stringify({ id: project.id, file: target.file, name: file.name }) });
+      } else {
+        const form = new FormData();
+        form.set("id", String(project.id));
+        form.set("file", file);
+        await post({ headers: { "x-intrigue-local": "1" }, body: form });
+      }
+      // Straight on to the price: adding the video is only the first half of the click.
+      const json = await call({ id: project.id, action: "quote", step: "upscale", shots: ["own"] });
+      setNote(""); setQuote(json.quote);
+    } catch (e) { setNote(""); setError((e as Error).message); }
+    finally { await onChange().catch(() => undefined); setBusy(false); }
+  }
+  const up = project.finish.up;
   const music = Boolean(project.settings.song);
   const withoutCaption = edits.shots.flatMap((s, n) => shotCaption(s, music) ? [] : [n + 1]);
   const songStart = Number(edits.settings.song_start) || 0;
@@ -333,13 +364,36 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
       {project.finish.state === "failed" && <p role="alert" className="error">{project.finish.error}</p>}
     </div>
 
+    <div className="approval-panel">
+      <h3>Upscale a finished video</h3>
+      <p className="muted">Makes a video twice as sharp, e.g. 720p to 1440p. Use the one finished here, or your own (MP4 or MOV, up to 60 s and 50 MB). You see the price first.</p>
+      <div className="proposal-actions">
+        <button type="button" className="proposal-secondary" disabled={busy || project.busy || project.finish.state !== "ready" || project.finish.upscaled}
+          onClick={() => void price("upscale", ["final"])}>Upscale</button>
+        {busy || project.busy ? <button type="button" className="proposal-secondary" disabled>Use my own</button>
+          : <label className="proposal-secondary">Use my own<input type="file" accept="video/mp4,video/quicktime,.mp4,.mov" hidden
+            onChange={e => { void uploadOwn(e.target.files?.[0]); e.target.value = ""; }}/></label>}
+        {up?.own && <button type="button" className="proposal-secondary" disabled={busy || project.busy}
+          onClick={() => void price("upscale", ["own"])}>Upscale “{up.own.name}”</button>}
+      </div>
+      {project.finish.state !== "ready" && <small className="muted">“Upscale” works once this video is finished. “Use my own” works any time.</small>}
+      {quote?.action === "upscale" && <PriceCheck quote={quote} busy={busy} admin={data.setup.admin} onConfirm={() => void confirm()} onCancel={() => setQuote(null)}/>}
+      {up?.state === "making" && <p className="approval-state">Upscaling. This takes a few minutes…</p>}
+      {up?.state === "failed" && <p role="alert" className="error">{up.error}</p>}
+      {up?.file && <div className="studio-final">
+        <video src={media(project, up.file)} controls playsInline preload="metadata" style={{ aspectRatio: `${up.width}/${up.height}` }}/>
+        <p><a className="proposal-secondary" href={`${media(project, up.file)}&download=1`}>Download upscaled MP4</a>{" "}
+          <span className="muted">{up.width}x{up.height}, {up.seconds} s. {up.note}</span></p>
+      </div>}
+    </div>
+
     <div className="proposal-actions studio-steps">
       <button type="button" className="proposal-secondary" disabled={busy || !dirty} onClick={() => void act({ action: "save", project: edits }, "Saved.")}>Save changes</button>
       <button type="button" className="proposal-secondary" disabled={busy || project.busy} onClick={() => void price("stills")}>1 · Make pictures</button>
       <button type="button" className="proposal-secondary" disabled={busy || project.busy || shotsWithStill === 0} onClick={() => void price("clips")}>2 · Animate</button>
       <button type="button" className="proposal-primary" disabled={busy || project.busy || shotsWithClip < project.shots.length} onClick={() => void price("finish")}>3 · Finish video</button>
     </div>
-    {quote && <PriceCheck quote={quote} busy={busy} admin={data.setup.admin} onConfirm={() => void confirm()} onCancel={() => setQuote(null)}/>}
+    {quote && quote.action !== "upscale" && <PriceCheck quote={quote} busy={busy} admin={data.setup.admin} onConfirm={() => void confirm()} onCancel={() => setQuote(null)}/>}
     {note && <p className="approval-state approval-ok">{note}</p>}
     <div><button type="button" className="proposal-secondary" disabled={busy || project.busy}
       onClick={() => { if (window.confirm("Delete this video with its pictures and clips?")) void act({ action: "delete" }); }}>Delete video</button></div>

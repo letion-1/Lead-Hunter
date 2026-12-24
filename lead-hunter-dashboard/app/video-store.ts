@@ -24,7 +24,7 @@ import path from "node:path";
 import { readCampaign } from "./ads-store";
 import { askJson, imageKind } from "./lib/ads-ai";
 import { database, now, reviewerName } from "./lib/db";
-import { diskPath, mediaToDisk, mediaType, readMedia, removeMedia, signedMediaUrl, uploadMedia } from "./lib/files";
+import { diskPath, mediaExists, mediaToDisk, mediaType, readMedia, removeMedia, signedMediaUrl, uploadMedia } from "./lib/files";
 import { openJobs, startJob, stopJob, usesWorker } from "./lib/jobs";
 import { patiently } from "./lib/retry";
 import { setting } from "./lib/settings";
@@ -35,6 +35,7 @@ import {
 import { cleanCaption, shotCaption, timedCaptions } from "./lib/video-captions";
 import { cutSong, finish as finishEdit, probe, stitch, type Sound } from "./lib/video-edit";
 import { CAMERA, camera, isAspect, LIP_SYNC, MAX_PHOTOS, motionPrompt, openingFromReference, photoLimit, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
+import { assetsOf, filesOf, forgetAssets, keepGenerations, readAsset, recordGeneration, releaseFiles } from "./video-gallery";
 
 type Fetch = typeof fetch;
 export type AssetState = "none" | "making" | "ready" | "failed";
@@ -110,6 +111,16 @@ export async function readProject(id: number): Promise<Project | null> {
 }
 export async function listProjects(limit = 30): Promise<Project[]> {
   return (await database().all("SELECT * FROM video_projects ORDER BY id DESC LIMIT ?", [limit])).map(asProject);
+}
+/** For the studio page: the newest videos and, separately, the newest quick items, so many quick ones never push a video off the page. */
+export async function studioProjects(limit = 30): Promise<Project[]> {
+  const rows = await Promise.all(["NOT LIKE", "LIKE"].map(like =>
+    database().all(`SELECT * FROM video_projects WHERE source ${like} 'quick:%' ORDER BY id DESC LIMIT ?`, [limit])));
+  return rows.flat().map(asProject).sort((a, b) => b.id - a.id);
+}
+/** Every project, for filling the gallery. */
+export async function allProjects(): Promise<Project[]> {
+  return (await database().all("SELECT * FROM video_projects ORDER BY id")).map(asProject);
 }
 export async function events(id: number): Promise<VideoEvent[]> {
   return (await database().all("SELECT * FROM video_events WHERE project_id = ? ORDER BY id DESC LIMIT 20", [id]))
@@ -247,11 +258,12 @@ export async function storyboard(id: number, http: Fetch = fetch): Promise<Proje
     .map((s, n) => newShot(n + 1, text(s.beat, 600), String(s.camera || ""), Number(s.seconds) || 5, music ? "" : text(s.caption, 120))).filter(s => s.beat);
   if (!planned.length) throw new Error("The AI did not plan usable shots. Try again or write them yourself.");
   if (music) fitToSong(planned, length);
+  await keepGenerations([project]);
   const updated = await change(id, p => {
-    for (const shot of p.shots) for (const file of [shot.still.file, shot.clip.file]) if (validVideoFile(file)) void removeMedia(file);
     p.shots = planned;
     if (typeof raw.title === "string" && raw.title.trim() && (!p.title || p.title === "New video")) p.title = text(raw.title, 100);
   });
+  await releaseFiles(project.shots.flatMap(s => [s.still.file, s.clip.file]));
   return updated as Project;
 }
 
@@ -338,15 +350,16 @@ export async function saveProject(id: number, edits: Record<string, unknown>): P
   if (busy(project) && Array.isArray(edits.shots) && (edits.shots as unknown[]).length !== project.shots.length) return fail(409, "Wait until the current step is finished before adding or removing shots.");
   const next = applyEdits(project, edits);
   const removed = project.shots.filter(s => !next.shots.some(n => n.id === s.id));
+  if (removed.length) await keepGenerations([project]);
   const updated = await change(id, p => {
     const fresh = applyEdits(p, edits);
     // Keep what a running job wrote meanwhile: its pictures and clips win over the old copy.
     p.title = fresh.title; p.brief = fresh.brief; p.settings = fresh.settings;
     p.shots = fresh.shots.map(s => ({ ...s, still: p.shots.find(x => x.id === s.id)?.still || s.still, clip: p.shots.find(x => x.id === s.id)?.clip || s.clip }));
   });
-  for (const shot of removed) for (const file of [shot.still.file, shot.clip.file]) if (validVideoFile(file)) await removeMedia(file);
+  await releaseFiles(removed.flatMap(s => [s.still.file, s.clip.file]));
   const vocals = project.settings.vocals;
-  if (validVideoFile(vocals) && updated && !updated.settings.vocals) await removeMedia(vocals);
+  if (updated && !updated.settings.vocals) await releaseFiles([vocals]);
   return { code: 200, project: updated as Project, note: "Saved." };
 }
 
@@ -359,7 +372,7 @@ export async function saveMusic(id: number, name: string, data: Buffer): Promise
   await saveMedia(file, data);
   const old = project.settings.music;
   const updated = await change(id, p => { p.settings.music = file; if (p.settings.sound === "clip" || p.settings.sound === "none") p.settings.sound = "both"; });
-  if (validVideoFile(old)) await removeMedia(old);
+  await releaseFiles([old]);
   return { code: 200, project: updated as Project, note: `Music added (${text(name, 60)}). It plays under the clips' own sound; change that under Sound.` };
 }
 
@@ -380,8 +393,7 @@ export async function saveSong(id: number, name: string, data: Buffer, seconds: 
     if (p.settings.quick) Object.assign(p.settings, { song_cut: true, song_start: 0 });
     if (p.settings.song_start >= length && length > 0) p.settings.song_start = 0;
   });
-  if (validVideoFile(old) && old !== file) await removeMedia(old);
-  if (validVideoFile(vocals)) await removeMedia(vocals);
+  await releaseFiles([old, vocals]);
   const at = length ? ` (${Math.floor(length / 60)}:${String(Math.round(length % 60)).padStart(2, "0")})` : "";
   return { code: 200, project: updated as Project, note: `Song added${at}. Every shot is lip-synced to its part of it, and the finished video plays it.` };
 }
@@ -401,7 +413,7 @@ export async function saveVocals(id: number, name: string, data: Buffer, seconds
   await saveMedia(file, data);
   const old = project.settings.vocals;
   const updated = await change(id, p => { Object.assign(p.settings, { vocals: file, vocals_name: text(name.replace(/\.[a-z0-9]+$/i, ""), 80) }); });
-  if (validVideoFile(old) && old !== file) await removeMedia(old);
+  await releaseFiles([old]);
   return { code: 200, project: updated as Project, note: "Vocals added. New clips follow them, and the finished video still plays the full song." };
 }
 /** The vocals must line up with the song from the first second, so both last equally long (MP3s differ a little). */
@@ -438,6 +450,7 @@ export async function saveShotPicture(id: number, shotId: string, data: Buffer):
   if (!kind) return fail(400, "That is not a PNG, JPG or WebP picture.");
   const file = `video/${project.batch}/${shotId}-still-${stamp()}${randomBytes(2).toString("hex")}.${kind}`;
   await saveMedia(file, data);
+  await keepGenerations([project]);
   const updated = await change(id, p => {
     const shot = p.shots.find(s => s.id === shotId);
     if (shot) shot.still = { ...blankAsset(), file, state: "ready" };
@@ -500,14 +513,76 @@ export function musicKind(data: Buffer): "mp3" | "m4a" | "wav" | "" {
   return "";
 }
 
-export async function removeProject(id: number): Promise<Outcome> {
+/** Delete a project. `keep`: what it made stays in the gallery (with the photos and song needed to make it again). */
+export async function removeProject(id: number, keep = false): Promise<Outcome> {
   const project = await readProject(id);
   if (!project) return fail(404, "Video not found.");
   if (busy(project)) return fail(409, "Wait until the current step is finished.");
-  const files = [...project.shots.flatMap(s => [s.still.file, s.clip.file]), project.finish.file, project.settings.music, project.settings.song, project.settings.vocals, ...project.settings.faces];
-  for (const file of files) if (validVideoFile(file)) await removeMedia(file);
+  const files = filesOf(project);
+  if (keep) await keepGenerations([project]);
+  else {
+    const made = await assetsOf(id);
+    files.push(...made.flatMap(a => [a.file, ...a.details.photos, a.details.sound]));
+    // Something from here that another video uses now stays in the gallery.
+    const others = (await allProjects()).filter(p => p.id !== id).flatMap(filesOf);
+    await forgetAssets(made.filter(a => !others.includes(a.file)).map(a => a.id));
+  }
   await database().run("DELETE FROM video_projects WHERE id = ?", [id]);
+  await releaseFiles(files);
   return { code: 200, project };
+}
+
+// ------------------------------------------------------------------ gallery
+/** Put a picture or clip from the gallery into a shot, free. What was in the shot stays in the gallery. */
+export async function putInShot(assetId: number, id: number, shotId: string): Promise<Outcome> {
+  const [asset, project] = await Promise.all([readAsset(assetId), readProject(id)]);
+  if (!asset) return fail(404, "This is no longer in the gallery.");
+  if (!project || project.settings.quick) return fail(404, "Video not found.");
+  if (asset.kind === "video") return fail(409, "A finished video cannot go into a shot.");
+  const index = project.shots.findIndex(s => s.id === shotId);
+  if (index < 0) return fail(404, "That shot was not found.");
+  if (busy(project)) return fail(409, "Wait until the current step is finished before changing a shot.");
+  const shot = project.shots[index];
+  const { seconds } = asset.details;
+  if (asset.kind === "clip" && seconds !== shot.seconds) return fail(409, `This clip lasts ${seconds} s and shot ${index + 1} lasts ${shot.seconds} s. Set the shot to ${seconds} s first.`);
+  if (!(await mediaExists(asset.file))) return fail(410, "This file was not kept, so it cannot be used.");
+  await keepGenerations([project]);
+  const old = asset.kind === "picture" ? shot.still.file : shot.clip.file;
+  const updated = await change(id, p => {
+    const target = p.shots.find(s => s.id === shotId);
+    if (!target) return;
+    const fresh: Asset = { ...blankAsset(), file: asset.file, state: "ready", prompt: asset.prompt };
+    if (asset.kind === "clip") target.clip = { ...fresh, song_at: asset.details.song_at };
+    else {
+      target.still = fresh;
+      if (target.clip.state === "ready" && old !== asset.file) target.clip = { ...target.clip, error: "Made from an older picture. Animate again to match." };
+    }
+  });
+  await releaseFiles([old]);
+  return { code: 200, project: updated as Project, note: `The ${asset.kind} is in shot ${index + 1} of "${project.title}".` };
+}
+
+/** Delete something from the gallery for good. */
+export async function deleteGeneration(assetId: number): Promise<{ code: number; error?: string }> {
+  const asset = await readAsset(assetId);
+  if (!asset) return { code: 200 };
+  // Shot-by-shot videos first: a quick item another video uses is not deleted.
+  const projects = (await allProjects()).sort((a, b) => Number(Boolean(a.settings.quick)) - Number(Boolean(b.settings.quick)));
+  for (const project of projects) {
+    const shot = project.shots.findIndex(s => s.still.file === asset.file || s.clip.file === asset.file);
+    const finished = project.finish.file === asset.file;
+    if (shot < 0 && !finished) continue;
+    if (project.settings.quick) {
+      const gone = await removeProject(project.id);
+      return "error" in gone ? gone : { code: 200 };
+    }
+    if (shot >= 0) return { code: 409, error: `This is in use: shot ${shot + 1} of "${project.title}". Put something else in that shot first, or delete that video.` };
+    if (project.finish.state === "making") return { code: 409, error: "Wait until the current step is finished." };
+    await change(project.id, p => { if (p.finish.file === asset.file) p.finish = { ...p.finish, state: "none", file: "", error: "", seconds: 0, upscaled: false }; });
+  }
+  await forgetAssets([asset.id]);
+  await releaseFiles([asset.file, ...asset.details.photos, asset.details.sound]);
+  return { code: 200 };
 }
 
 // ------------------------------------------------------------------ prices
@@ -663,6 +738,7 @@ export async function startRun(id: number, action: Action, wanted: string[], exp
   if (q.blocker) return fail(409, q.blocker);
   if (q.hash !== expected) return fail(409, "The price or the shots changed since you looked. Check the new price and confirm again.");
   const started = now();
+  await keepGenerations([project]); // What this step replaces stays in the gallery.
   await change(id, p => {
     if (action === "finish") { p.finish = { ...p.finish, state: "making", error: "", started }; return; }
     for (const shot of p.shots) {
@@ -697,15 +773,17 @@ export async function runVideoJob(input: Record<string, unknown>, deps: { http?:
 }
 
 /** Save a shot's result; keeps trying for a few minutes when the connection is gone. */
-const record = (id: number, shotId: string, kind: "still" | "clip", result: Partial<Asset>, cost: number, label: string) => patiently(async () => {
+const record = (project: Project, shotId: string, kind: "still" | "clip", result: Partial<Asset>, cost: number, label: string) => patiently(async () => {
+  const id = project.id;
+  // In the gallery first, with the settings it was made with.
+  const made = project.shots.find(s => s.id === shotId);
+  if (made && result.state === "ready") await recordGeneration(project, made, kind, { ...made[kind], ...result });
   // Saved by an earlier try whose answer got lost: do not count its cost twice.
   if (result.file && (await readProject(id))?.shots.find(s => s.id === shotId)?.[kind].file === result.file) return;
   await change(id, p => {
     const shot = p.shots.find(s => s.id === shotId);
     if (!shot) return;
-    const old = shot[kind].file;
     shot[kind] = { ...shot[kind], ...result };
-    if (result.state === "ready" && old && old !== result.file && validVideoFile(old)) void removeMedia(old);
     // A new picture makes the old clip out of date: it no longer starts from this picture.
     if (kind === "still" && result.state === "ready" && shot.clip.state === "ready") shot.clip = { ...shot.clip, error: "Made from an older picture. Animate again to match." };
   }, cost);
@@ -726,12 +804,13 @@ async function faceImages(project: Project): Promise<string[]> {
 async function makeShotStill(project: Project, shot: Shot, http: Fetch): Promise<void> {
   const n = project.shots.indexOf(shot) + 1;
   try {
-    const data = await makeStill(shot.still.prompt || shotStill(project, shot), project.settings.aspect, http, await faceImages(project), project.settings.image_model);
+    const prompt = shot.still.prompt || shotStill(project, shot);
+    const data = await makeStill(prompt, project.settings.aspect, http, await faceImages(project), project.settings.image_model);
     const file = `video/${project.batch}/${shot.id}-still-${stamp()}.${imageKind(data) || "png"}`;
     await patiently(() => saveMedia(file, data));
-    await record(project.id, shot.id, "still", { file, state: "ready", error: "", cost: stillCost() }, stillCost(), `Picture for shot ${n}`);
+    await record(project, shot.id, "still", { file, state: "ready", error: "", prompt, cost: stillCost() }, stillCost(), `Picture for shot ${n}`);
   } catch (error) {
-    await record(project.id, shot.id, "still", { state: "failed", error: message(error, "The picture could not be made.") }, 0, `Picture for shot ${n}`);
+    await record(project, shot.id, "still", { state: "failed", error: message(error, "The picture could not be made.") }, 0, `Picture for shot ${n}`);
   }
 }
 
@@ -820,12 +899,12 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
     const file = `video/${project.batch}/${shot.id}-clip-${stamp()}.mp4`;
     await patiently(() => saveMedia(file, data));
     const charged = cost ?? (model ? clipCost(model, { seconds: shot.seconds, resolution: set.resolution, aspect: set.aspect, audio: set.audio }) ?? 0 : 0);
-    await record(project.id, shot.id, "clip", { file, state: "ready", error: "", cost: charged, song_at: songAt, job: undefined }, charged, `Clip for shot ${n}`);
+    await record(project, shot.id, "clip", { file, state: "ready", error: "", prompt, cost: charged, song_at: songAt, job: undefined }, charged, `Clip for shot ${n}`);
   } catch (error) {
     const reason = message(error, "The clip could not be made.");
     // A finished clip the service no longer hands out cannot be picked up again.
     const gone = /could not be downloaded \((404|410)\)|did not return an MP4/.test(reason) ? { job: undefined } : {};
-    await record(project.id, shot.id, "clip", { state: "failed", error: reason, ...gone }, 0, `Clip for shot ${n}`);
+    await record(project, shot.id, "clip", { state: "failed", error: reason, ...gone }, 0, `Clip for shot ${n}`);
   } finally {
     if (temporary) await removeMedia(temporary);
   }
@@ -868,9 +947,9 @@ async function finishProject(project: Project, http: Fetch, every?: number): Pro
     await uploadMedia(file);
     await removeMedia(source);
     const seconds = Math.round((spans.at(-1)?.end || 0) * 10) / 10;
-    const old = project.finish.file;
-    await change(project.id, p => { p.finish = { state: "ready", error: "", file, cost: spent, seconds, upscaled: set.upscale, started: "" }; }, spent);
-    if (validVideoFile(old) && old !== file) await removeMedia(old);
+    const finished: Finish = { state: "ready", error: "", file, cost: spent, seconds, upscaled: set.upscale, started: "" };
+    await recordGeneration(project, null, "finish", finished);
+    await change(project.id, p => { p.finish = finished; }, spent);
     await event(project.id, "DONE", `Finished video, ${seconds} s${set.upscale ? ", upscaled" : ""}`, spent);
   } catch (error) {
     await change(project.id, p => { p.finish = { ...p.finish, state: "failed", error: message(error, "The video could not be put together.") }; }, spent);

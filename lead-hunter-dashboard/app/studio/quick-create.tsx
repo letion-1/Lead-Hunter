@@ -82,24 +82,28 @@ async function cutAudio(file: File, start: number, seconds: number): Promise<Blo
   }
 }
 
-export default function QuickCreate({ data, projects, onChange }: { data: QuickData; projects: QuickProject[]; onChange: () => Promise<void> }) {
-  const [kind, setKind] = useState<"image" | "video">("video");
-  const [prompt, setPrompt] = useState("");
-  const [photos, setPhotos] = useState<File[]>([]);
-  const [firstFrame, setFirstFrame] = useState(false);
-  const [audio, setAudio] = useState<File | null>(null);
-  const [audioStart, setAudioStart] = useState(0);
-  const [model, setModel] = useState(data.setup.video_model);
-  const [imageModel, setImageModel] = useState(data.image_models[0]?.id || data.setup.still_model);
+/** Something from the gallery to make again: fills the box. A new `key` starts it afresh. */
+export type QuickSeed = { key: number; kind: "image" | "video"; prompt: string; photos: File[]; firstFrame: boolean; audio: File | null; audioStart: number;
+  model: string; seconds: number; resolution: string; aspect: string; sound: boolean; note: string };
+
+export default function QuickCreate({ data, projects, onChange, seed }: { data: QuickData; projects: QuickProject[]; onChange: () => Promise<void>; seed?: QuickSeed | null }) {
+  const [kind, setKind] = useState<"image" | "video">(seed?.kind || "video");
+  const [prompt, setPrompt] = useState(seed?.prompt || "");
+  const [photos, setPhotos] = useState<File[]>(seed?.photos || []);
+  const [firstFrame, setFirstFrame] = useState(seed?.firstFrame || false);
+  const [audio, setAudio] = useState<File | null>(seed?.audio || null);
+  const [audioStart, setAudioStart] = useState(seed?.audioStart || 0);
+  const [model, setModel] = useState(seed?.kind === "video" && seed.model || data.setup.video_model);
+  const [imageModel, setImageModel] = useState(seed?.kind === "image" && seed.model || data.image_models[0]?.id || data.setup.still_model);
   const chosen = data.models.find(m => m.id === model) || data.models[0];
-  const [seconds, setSeconds] = useState(5);
-  const [resolution, setResolution] = useState("720p");
-  const [aspect, setAspect] = useState("9:16");
-  const [sound, setSound] = useState(true);
+  const [seconds, setSeconds] = useState(seed?.seconds || 5);
+  const [resolution, setResolution] = useState(seed?.resolution || "720p");
+  const [aspect, setAspect] = useState(seed?.aspect || "9:16");
+  const [sound, setSound] = useState(seed?.kind === "video" ? seed.sound : true);
   const [pending, setPending] = useState<{ id: number; quote: Quote } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(seed?.note || "");
   const promptBox = useRef<HTMLTextAreaElement>(null);
 
   /** Put "@imageN" into the prompt where the cursor is. */
@@ -216,7 +220,8 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
     {kind === "video" && <div className="quick-audio">
       <strong>Audio to lip-sync</strong> <small className="muted">optional: your song; only the part the video lasts is sent</small>
       <div className="discovery-form">
-        <label>Song<input type="file" accept="audio/*,.wav,.mp3,.m4a" disabled={Boolean(pending)} onChange={e => setAudio(e.target.files?.[0] || null)}/></label>
+        <label>Song<input type="file" accept="audio/*,.wav,.mp3,.m4a" disabled={Boolean(pending)} onChange={e => setAudio(e.target.files?.[0] || null)}/>
+          {audio && <small className="muted">{audio.name} <button type="button" className="quick-chip" disabled={Boolean(pending)} onClick={() => setAudio(null)}>Remove</button></small>}</label>
         {audio && <label>Start at (seconds)<input type="number" min={0} step={0.5} value={audioStart} disabled={Boolean(pending)}
           onChange={e => setAudioStart(Math.max(0, Number(e.target.value) || 0))}/>
           <small className="muted">Uses {audioStart}s to {audioStart + length}s of {audio.name}</small></label>}
@@ -273,7 +278,7 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
             <span className="proposal-actions">
               {asset?.state === "ready" && <a className="proposal-secondary" href={media(p.id, asset.file)} download>Download</a>}
               <button type="button" className="proposal-secondary" disabled={p.busy}
-                onClick={() => void discard(p.id).then(onChange)}>Delete</button>
+                onClick={() => { if (window.confirm("Delete this for good? It also leaves the gallery.")) void discard(p.id).then(onChange); }}>Delete</button>
             </span>
           </figcaption>
         </figure>;

@@ -2,9 +2,10 @@
 // Steps that cost money need the exact price the person saw (quote hash), a confirmation
 // and an owner or admin; see video-store.ts.
 import {
-  busy, createProject, createQuick, events, fromAd, listProjects, quote, readProject, releaseStopped, removeProject, saveProject, startRun, storyboard, studioEnabled,
+  busy, createProject, createQuick, events, fromAd, quote, readProject, releaseStopped, removeProject, saveProject, startRun, storyboard, studioEnabled, studioProjects,
   type Action, type Project,
 } from "../../video-store";
+import { keepGenerations } from "../../video-gallery";
 import { adminOnly, isAdmin, isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
 import { openJobs } from "../../lib/jobs";
 import { setting } from "../../lib/settings";
@@ -24,8 +25,10 @@ export async function GET(request: Request) {
   const key = Boolean(setting("OPENROUTER_API_KEY"));
   const [{ models, live }, images] = await Promise.all([key ? videoModels() : { models: FALLBACK_MODELS, live: false },
     key ? imageModels() : [{ id: stillModelId(), label: stillModelId() }]]);
+  const projects = await studioProjects();
+  await keepGenerations(projects);
   return Response.json({
-    projects: await Promise.all((await listProjects()).map(async project => view(await releaseStopped(project)))),
+    projects: await Promise.all(projects.map(async project => view(await releaseStopped(project)))),
     presets: { camera: CAMERA, styles: STYLES, recipes: RECIPES, aspects: ASPECTS },
     image_models: images,
     models: models.map(m => ({ id: m.id, label: m.label, resolutions: m.resolutions, min: m.min, max: m.max, audio: m.audio })),
@@ -75,7 +78,7 @@ export async function POST(request: Request) {
         outcome = await startRun(id, step, shots, body.quote_hash);
         break;
       }
-      case "delete": outcome = await removeProject(id); break;
+      case "delete": outcome = await removeProject(id, body.keep === true); break;
       default: return Response.json({ error: "Unknown action" }, { status: 400 });
     }
     const current = await readProject(id);

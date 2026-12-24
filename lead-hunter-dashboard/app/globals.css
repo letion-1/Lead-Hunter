@@ -993,6 +993,37 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .gallery-use select{font:inherit;padding:9px;border-radius:var(--r-sm);border:1px solid var(--hairline);background:var(--glass-sunken);color:var(--text);max-width:100%}
 @media (max-width:760px){.gallery-detail{grid-template-columns:minmax(0,1fr);padding:14px}.gallery-media img,.gallery-media video{max-height:50dvh}.gallery-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
+/* Video studio: Editing studio */
+.edit-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.edit-head h2{margin:0 0 4px;overflow-wrap:anywhere}
+.edit-grid{display:grid;grid-template-columns:minmax(0,420px) minmax(0,1fr);gap:22px;align-items:start}
+.edit-stage,.edit-tools,.edit-start{display:flex;flex-direction:column;gap:12px;min-width:0}
+.edit-stage video{display:block;width:100%;max-height:64dvh;object-fit:contain;border-radius:var(--r-sm);background:#000}
+.edit-screen{position:relative}
+.edit-screen canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:var(--r-sm);background:#000;pointer-events:none}
+.edit-moods{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.edit-moods button{display:flex;flex-direction:column;gap:3px;padding:11px 12px;text-align:left;font:inherit;color:var(--text);border-radius:var(--r-sm);border:1px solid var(--hairline);background:var(--glass-strong);cursor:pointer}
+.edit-moods button[aria-pressed=true]{border-color:var(--gold);box-shadow:0 0 0 3px var(--accent-soft)}
+.edit-moods small{color:var(--text-2);font-size:12.5px;line-height:1.35}
+.edit-wish,.edit-apply label:not(.studio-check){display:flex;flex-direction:column;gap:6px}
+.edit-wish input{font:inherit;padding:10px 12px;border-radius:var(--r-sm);border:1px solid var(--hairline);background:var(--glass-strong);color:var(--text)}
+.edit-apply{display:flex;flex-direction:column;gap:12px;padding-top:12px;border-top:1px solid var(--hairline)}
+.edit-apply input[type=range]{width:100%;accent-color:var(--gold)}
+.edit-line{position:relative;padding:4px 0}
+.edit-line span{position:absolute;top:6px;bottom:6px;left:var(--from);width:calc(var(--to) - var(--from));min-width:3px;border-radius:6px;background:var(--gold);opacity:.55;pointer-events:none}
+.edit-line input{position:relative;display:block;width:100%;min-height:36px;margin:0;accent-color:var(--gold);background:none}
+.edit-card .studio-quote{display:flex;flex-direction:column;gap:10px}
+.edit-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.edit-card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:var(--r-sm);border:1px solid var(--hairline);background:var(--glass-sunken)}
+.edit-card h3,.edit-card p,.edit-start h3{margin:0}
+.edit-start h3{margin-bottom:10px}
+.edit-time{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.edit-time>span{width:42px;color:var(--text-2)}
+.edit-time strong{min-width:58px;text-align:center;font-variant-numeric:tabular-nums}
+.edit-voice{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding-top:12px;border-top:1px solid var(--hairline)}
+.edit-remove{align-self:flex-start;padding:8px 0;border:0;background:none;color:var(--text-2);font:inherit;font-size:13px;text-decoration:underline;cursor:pointer}
+/* On a phone the video stays in sight while the choices below it are tried */
+@media (max-width:860px){.edit-grid{grid-template-columns:minmax(0,1fr);gap:12px}.edit-stage{display:contents}.edit-screen{position:sticky;top:0;z-index:3}.edit-stage video{max-height:38dvh}}
 .studio-advanced{margin-top:8px}
 .studio-advanced>summary{cursor:pointer;font-weight:600;padding:14px 4px}
 

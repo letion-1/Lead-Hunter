@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAX_CAPTION, quotedLyrics, shotCaption } from "../lib/video-captions";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { MAX_PHOTOS } from "../lib/video-presets";
+import Editor, { type EditProject } from "./editor";
 import Gallery from "./gallery";
 import QuickCreate, { shrink, type QuickData, type QuickProject, type QuickSeed } from "./quick-create";
 
@@ -29,7 +30,7 @@ type Model = { id: string; label: string; resolutions: string[]; min: number; ma
 type Payload = {
   projects: Project[]; models: Model[]; image_models: { id: string; label: string }[];
   presets: { camera: Preset[]; styles: Preset[]; recipes: Recipe[]; aspects: { id: string; label: string }[] };
-  setup: { enabled: boolean; ai: boolean; live_prices: boolean; video_model: string; still_model: string; still_cost: number; max_spend: number; admin: boolean; worker_jobs: number };
+  setup: { enabled: boolean; ai: boolean; live_prices: boolean; video_model: string; still_model: string; still_cost: number; max_spend: number; admin: boolean; lips: boolean; worker_jobs: number };
 };
 type Step = "stills" | "clips" | "finish" | "upscale";
 type Quote = { action: Step; shots: string[]; lines: { label: string; usd: number }[]; total_usd: number; hash: string; blocker: string | null; note: string };
@@ -73,7 +74,7 @@ function stateText(asset: Asset, what: string) {
   return "";
 }
 
-function ProjectCard({ project, data, onChange, setError }: { project: Project; data: Payload; onChange: () => Promise<void>; setError: (e: string) => void }) {
+function ProjectCard({ project, data, onChange, onEdit, setError }: { project: Project; data: Payload; onChange: () => Promise<void>; onEdit: () => void; setError: (e: string) => void }) {
   const original = useMemo(() => editable(project), [project]);
   const [edits, setEdits] = useState<Edits>(original);
   const [busy, setBusy] = useState(false);
@@ -359,6 +360,7 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
       {project.finish.state === "ready" && <div className="studio-final">
         <video src={media(project, project.finish.file)} controls playsInline preload="metadata" style={{ aspectRatio: project.settings.aspect.replace(":", "/") }}/>
         <p><a className="proposal-secondary" href={`${media(project, project.finish.file)}&download=1`}>Download MP4</a>{" "}
+          <button type="button" className="proposal-secondary" disabled={project.busy} onClick={onEdit}>Edit or fix lips</button>{" "}
           <span className="muted">{project.finish.seconds} s{project.finish.upscaled ? ", upscaled" : ""}. Ready for ads and, soon, for social posting.</span></p>
       </div>}
       {project.finish.state === "making" && <p className="approval-state">Putting the video together on your PC worker…</p>}
@@ -412,7 +414,8 @@ export default function StudioPage() {
   const [title, setTitle] = useState("");
   const [brief, setBrief] = useState("");
   const [style, setStyle] = useState("cinematic");
-  const [view, setView] = useState<"create" | "gallery">("create");
+  const [view, setView] = useState<"create" | "edit" | "gallery">("create");
+  const [editing, setEditing] = useState(0);
   const [seed, setSeed] = useState<QuickSeed | null>(null);
   const advanced = useRef<HTMLDetailsElement>(null);
 
@@ -424,6 +427,8 @@ export default function StudioPage() {
   useEffect(() => { void load().catch(e => setError(String(e))); }, [load]);
   const working = data?.projects.some(p => p.busy);
   const isQuick = (p: Project) => p.source.startsWith("quick:");
+  const isEdit = (p: Project) => p.source.startsWith("edit:");
+  const isShots = (p: Project) => !isQuick(p) && !isEdit(p);
   useEffect(() => {
     if (!working) return;
     const timer = window.setTimeout(() => void load(), 6000);
@@ -446,6 +451,15 @@ export default function StudioPage() {
     setSeed(old => ({ ...from, key: (old?.key || 0) + 1 }));
     setView("create");
     window.scrollTo({ top: 0 });
+  }
+  /** Open a gallery item or a project's finished video in the Editing studio. */
+  async function openEditor(from: { asset?: number; project?: number }) {
+    setError(""); setNote("Opening the Editing studio…");
+    try {
+      const { project } = await call({ action: "edit", ...from });
+      await load();
+      setEditing(project.id); setView("edit"); window.scrollTo({ top: 0 });
+    } catch (e) { setError((e as Error).message); window.scrollTo({ top: 0 }); } finally { setNote(""); }
   }
   function openProject(id: number) {
     setView("create");
@@ -472,11 +486,12 @@ export default function StudioPage() {
       </section>}
 
       <div className="quick-tabs studio-views" role="tablist" aria-label="Video studio">
-        {(["create", "gallery"] as const).map(v => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? "button-gold" : "proposal-secondary"}
-          onClick={() => setView(v)}>{v === "create" ? "Create" : "Gallery"}</button>)}
+        {(["create", "edit", "gallery"] as const).map(v => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? "button-gold" : "proposal-secondary"}
+          onClick={() => setView(v)}>{v === "create" ? "Create" : v === "edit" ? "Edit" : "Gallery"}</button>)}
       </div>
-      {view === "gallery" && data && <Gallery targets={data.projects.filter(p => !isQuick(p))} models={data.models} imageModels={data.image_models}
-        onReuse={reuse} onOpenProject={openProject} onChange={load}/>}
+      {view === "gallery" && data && <Gallery targets={data.projects.filter(isShots)} models={data.models} imageModels={data.image_models}
+        onReuse={reuse} onOpenProject={openProject} onEdit={asset => void openEditor({ asset })} onChange={load}/>}
+      {view === "edit" && data && setup && <Editor projects={data.projects.filter(isEdit) as unknown as EditProject[]} openId={editing} setup={setup} onOpen={setEditing} onChange={load}/>}
 
       {/* Hidden, not removed, while the gallery is open: edits that are not saved yet stay. */}
       <div hidden={view !== "create"}>
@@ -510,7 +525,7 @@ export default function StudioPage() {
           <small className="muted">Creating is free. Prices appear before anything is made.</small></div>
       </section>}
 
-      {(data?.projects || []).filter(p => !isQuick(p)).map(p => <ProjectCard key={`${p.id}:${JSON.stringify(editable(p))}`} project={p} data={data!} onChange={load} setError={setError}/>)}
+      {(data?.projects || []).filter(isShots).map(p => <ProjectCard key={`${p.id}:${JSON.stringify(editable(p))}`} project={p} data={data!} onChange={load} onEdit={() => void openEditor({ project: p.id })} setError={setError}/>)}
       </details>
       </div>
     </main>

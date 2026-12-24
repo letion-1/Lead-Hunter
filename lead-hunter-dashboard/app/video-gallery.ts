@@ -13,6 +13,7 @@ import { removeMedia } from "./lib/files";
 import { stillModelId, videoModelId } from "./lib/video-ai";
 import { LIP_SYNC, openingFromReference } from "./lib/video-presets";
 import { validVideoFile, type Asset, type Finish, type Project, type Shot } from "./video-store";
+import { editFiles } from "./video-editor";
 import { upscaleFiles } from "./video-upscale";
 
 export type AssetKind = "picture" | "clip" | "video";
@@ -135,7 +136,7 @@ export async function listAssets(filter: { kind?: string; search?: string; offse
 
 /** Every file a project points at. */
 export const filesOf = (project: Project) => [...project.shots.flatMap(s => [s.still.file, s.clip.file]), project.finish.file,
-  ...upscaleFiles(project), project.settings.music, project.settings.song, project.settings.vocals, ...project.settings.faces];
+  ...upscaleFiles(project), ...editFiles(project), project.settings.music, project.settings.song, project.settings.vocals, ...project.settings.faces];
 
 /** Delete files nothing points at any more. Call it after the change that let go of them. */
 export async function releaseFiles(files: string[]): Promise<void> {

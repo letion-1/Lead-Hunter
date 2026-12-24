@@ -49,9 +49,9 @@ function Preview({ item, large = false }: { item: GalleryItem; large?: boolean }
   return <video src={`${src(item)}#t=0.1`} controls={large} autoPlay={large} muted={!large} playsInline preload="metadata" onError={() => setGone(true)}/>;
 }
 
-export default function Gallery({ targets, models, imageModels, onReuse, onOpenProject, onChange }: {
+export default function Gallery({ targets, models, imageModels, onReuse, onOpenProject, onEdit, onChange }: {
   targets: GalleryTarget[]; models: { id: string; label: string }[]; imageModels: { id: string; label: string }[];
-  onReuse: (seed: Omit<QuickSeed, "key">) => void; onOpenProject: (id: number) => void; onChange: () => Promise<void>;
+  onReuse: (seed: Omit<QuickSeed, "key">) => void; onOpenProject: (id: number) => void; onEdit: (asset: number) => void; onChange: () => Promise<void>;
 }) {
   const [kind, setKind] = useState<"" | Kind>("");
   const [typed, setTyped] = useState("");
@@ -179,6 +179,7 @@ export default function Gallery({ targets, models, imageModels, onReuse, onOpenP
           {(busy || note) && <div role="status" className="proposal-success">{busy || note}</div>}
           <div className="proposal-actions">
             {open.kind !== "video" && <button type="button" className="button-gold" disabled={Boolean(busy)} onClick={() => void again(open)}>Make again</button>}
+            {open.kind !== "picture" && <button type="button" className={open.kind === "video" ? "button-gold" : "proposal-secondary"} disabled={Boolean(busy)} onClick={() => { const { id } = open; close(); onEdit(id); }}>Edit</button>}
             {project && <button type="button" className="proposal-secondary" onClick={() => { close(); onOpenProject(project.id); }}>Open its video</button>}
             <a className="proposal-secondary" href={src(open, "", "&download=1")} download>Download</a>
             <button type="button" className="proposal-secondary" disabled={Boolean(busy)} onClick={() => void remove(open)}>Delete</button>

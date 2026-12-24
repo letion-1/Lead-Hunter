@@ -25,10 +25,11 @@ import { readCampaign } from "./ads-store";
 import { askJson, imageKind } from "./lib/ads-ai";
 import { database, now, reviewerName } from "./lib/db";
 import { diskPath, mediaToDisk, mediaType, readMedia, removeMedia, signedMediaUrl, uploadMedia } from "./lib/files";
-import { startJob } from "./lib/jobs";
+import { openJobs, startJob, stopJob, usesWorker } from "./lib/jobs";
+import { patiently } from "./lib/retry";
 import { setting } from "./lib/settings";
 import {
-  clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, submitVideo, takesAudioReference, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
+  checkVideo, clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, submitVideo, takesAudioReference, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
   videoModels, waitForVideo, type Resolution, type VideoModel,
 } from "./lib/video-ai";
 import { cleanCaption, shotCaption, timedCaptions } from "./lib/video-captions";
@@ -39,7 +40,9 @@ type Fetch = typeof fetch;
 export type AssetState = "none" | "making" | "ready" | "failed";
 export type Asset = { file: string; state: AssetState; error: string; cost: number; prompt: string; started: string;
   /** Music videos: where in the song this clip was lip-synced (seconds), or -1. */
-  song_at?: number };
+  song_at?: number;
+  /** A clip the video service was asked (and paid) for but that is not saved here yet, so trying again picks it up. */
+  job?: { id: string; key: string; at: string } };
 export type Shot = { id: string; beat: string; camera: string; seconds: number; caption: string; still_prompt: string; still: Asset; clip: Asset };
 export type VideoSettings = {
   aspect: Aspect; resolution: Resolution; model: string; audio: boolean; style: string;
@@ -69,6 +72,8 @@ export type Quote = { action: Action; shots: string[]; lines: { label: string; u
 export const MAX_SHOTS = 30;
 export const MAX_FACES = 4;
 const STUCK_MINUTES = 45;
+/** A worker tells the queue it is alive every few minutes; after this long without a word it is gone. */
+const WORKER_LOST_MINUTES = 12;
 const FILE = /^video\/[a-z0-9]{12}\/[a-z0-9-]{1,48}\.(png|jpg|webp|mp4|mp3|m4a|wav)$/;
 export const validVideoFile = (file: string) => FILE.test(file);
 /** On unless switched off with VIDEO_STUDIO_ENABLED = 0. Every paid step still needs a confirmed price. */
@@ -253,6 +258,35 @@ export async function storyboard(id: number, http: Fetch = fetch): Promise<Proje
 
 // ------------------------------------------------------------------ editing
 export const busy = (project: Project) => project.finish.state === "making" || project.shots.some(s => s.still.state === "making" || s.clip.state === "making");
+
+const STOPPED = "The connection or the worker stopped before this was finished. Try again.";
+const STOPPED_CLIP = `${STOPPED} If you change nothing in the shot or the photos, a clip that was already paid for is picked up, not charged again.`;
+/**
+ * Hosted mode: free a project whose step is no longer being worked on. A step counts as
+ * running while its queue job is waiting or its worker is alive. When the job ended without
+ * saving its result (connection lost) or the worker went quiet, the step is marked failed
+ * at once instead of blocking every button until STUCK_MINUTES have passed.
+ */
+export async function releaseStopped(project: Project): Promise<Project> {
+  if (!usesWorker() || !busy(project)) return project;
+  const at = Date.now();
+  const assets = [project.finish, ...project.shots.flatMap(s => [s.still, s.clip])].filter(a => a.state === "making");
+  // The queue job is added just after the shots are marked, so a step that only just started is left alone.
+  if (assets.some(a => at - new Date(a.started || 0).getTime() < 60_000)) return project;
+  const jobs = (await openJobs("video_studio")).filter(job => Number(parse<{ id?: unknown }>(job.payload, {}).id) === project.id);
+  const lost = jobs.filter(job => job.status === "running" && at - new Date(job.started_at || 0).getTime() > WORKER_LOST_MINUTES * 60_000);
+  if (lost.length < jobs.length) return project;
+  for (const job of lost) await stopJob(Number(job.id), "The worker stopped before finishing.");
+  const seen = new Set(assets.map(a => a.started));
+  const stopped = (a: { state: AssetState; started: string }) => a.state === "making" && seen.has(a.started);
+  return (await change(project.id, p => {
+    if (stopped(p.finish)) p.finish = { ...p.finish, state: "failed", error: STOPPED };
+    for (const shot of p.shots) {
+      if (stopped(shot.still)) shot.still = { ...shot.still, state: "failed", error: STOPPED };
+      if (stopped(shot.clip)) shot.clip = { ...shot.clip, state: "failed", error: STOPPED_CLIP };
+    }
+  })) || project;
+}
 
 /** Apply a person's edits: only known fields, within limits. Made pictures and clips stay. */
 export function applyEdits(project: Project, edits: Record<string, unknown>): Project {
@@ -601,7 +635,7 @@ export async function startRun(id: number, action: Action, wanted: string[], exp
     }
   });
   await event(id, "CONFIRMED", `${action}: ${q.lines.map(l => l.label).join("; ")} = $${q.total_usd.toFixed(2)}`, 0);
-  await startJob("video_studio", { id, action, shots: q.shots, quoted: q.total_usd });
+  await startJob("video_studio", { id, action, shots: q.shots, quoted: q.total_usd, started });
   return { code: 200, project: (await readProject(id)) as Project, note: action === "finish" ? "Putting the video together. It appears here in a few minutes."
     : action === "stills" ? "Making the pictures. They appear here in a minute." : "Animating. Clips take 1 to 5 minutes each; this page updates by itself." };
 }
@@ -614,15 +648,21 @@ export async function runVideoJob(input: Record<string, unknown>, deps: { http?:
   const wanted = Array.isArray(input.shots) ? input.shots.map(String) : [];
   const project = await readProject(id);
   if (!project) throw new Error("Video not found.");
-  if (action === "stills") await Promise.all(project.shots.filter(s => wanted.includes(s.id)).map(s => makeShotStill(project, s, http)));
-  else if (action === "clips") await Promise.all(project.shots.filter(s => wanted.includes(s.id)).map(s => makeShotClip(project, s, http, deps.every, deps.link)));
+  // A step that was started again meanwhile, or that an earlier job finished after all, is not made (and paid) twice.
+  const current = (asset: { state: AssetState; started: string }) => !input.started || (asset.state === "making" && asset.started === input.started);
+  const shots = project.shots.filter(s => wanted.includes(s.id));
+  if (action === "stills") await Promise.all(shots.filter(s => current(s.still)).map(s => makeShotStill(project, s, http)));
+  else if (action === "clips") await Promise.all(shots.filter(s => current(s.clip)).map(s => makeShotClip(project, s, http, deps.every, deps.link)));
   else if (action === "finish") await finishProject(project, http, deps.every);
   else throw new Error("Unknown video step.");
   const after = await readProject(id);
   return { id, action, spent_usd: after?.spent_usd ?? 0 };
 }
 
-async function record(id: number, shotId: string, kind: "still" | "clip", result: Partial<Asset>, cost: number, label: string): Promise<void> {
+/** Save a shot's result; keeps trying for a few minutes when the connection is gone. */
+const record = (id: number, shotId: string, kind: "still" | "clip", result: Partial<Asset>, cost: number, label: string) => patiently(async () => {
+  // Saved by an earlier try whose answer got lost: do not count its cost twice.
+  if (result.file && (await readProject(id))?.shots.find(s => s.id === shotId)?.[kind].file === result.file) return;
   await change(id, p => {
     const shot = p.shots.find(s => s.id === shotId);
     if (!shot) return;
@@ -633,7 +673,7 @@ async function record(id: number, shotId: string, kind: "still" | "clip", result
     if (kind === "still" && result.state === "ready" && shot.clip.state === "ready") shot.clip = { ...shot.clip, error: "Made from an older picture. Animate again to match." };
   }, cost);
   await event(id, result.state === "ready" ? "DONE" : "FAILED", `${label}${result.error ? `: ${result.error}` : ""}`, cost);
-}
+});
 
 /** The project's face photos as data URLs (none for ordinary videos). */
 async function faceImages(project: Project): Promise<string[]> {
@@ -651,7 +691,7 @@ async function makeShotStill(project: Project, shot: Shot, http: Fetch): Promise
   try {
     const data = await makeStill(shot.still.prompt || shotStill(project, shot), project.settings.aspect, http, await faceImages(project), project.settings.image_model);
     const file = `video/${project.batch}/${shot.id}-still-${stamp()}.${imageKind(data) || "png"}`;
-    await saveMedia(file, data);
+    await patiently(() => saveMedia(file, data));
     await record(project.id, shot.id, "still", { file, state: "ready", error: "", cost: stillCost() }, stillCost(), `Picture for shot ${n}`);
   } catch (error) {
     await record(project.id, shot.id, "still", { state: "failed", error: message(error, "The picture could not be made.") }, 0, `Picture for shot ${n}`);
@@ -678,6 +718,22 @@ async function songLink(project: Project, shot: Shot, songAt: number, link: Medi
   throw new Error("The song could not be shared with the video service. Lip sync needs the online workspace (Supabase storage). Nothing was charged.");
 }
 
+/**
+ * A clip of this exact shot that was paid for earlier but never saved here (the worker or
+ * the connection stopped): its id at the video service, or "" when a new one is needed.
+ */
+async function paidClip(shot: Shot, key: string, http: Fetch): Promise<string> {
+  const job = shot.clip.job;
+  if (!job || job.key !== key || Date.now() - new Date(job.at).getTime() > 24 * 3600_000) return "";
+  try {
+    const { status } = await checkVideo(job.id, http);
+    return ["failed", "cancelled", "expired"].includes(status) ? "" : job.id;
+  } catch (error) {
+    if (/answered (404|410)/.test(message(error, ""))) return "";
+    throw new Error("The video service could not be reached to pick up the clip that was already paid for. Nothing new was charged. Try again in a minute.");
+  }
+}
+
 async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: number, link: MediaLink = signedMediaUrl): Promise<void> {
   const n = project.shots.indexOf(shot) + 1;
   const set = project.settings;
@@ -697,9 +753,14 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
     }
     const { models } = await videoModels(http);
     const model = modelFor(models, set.model || videoModelId());
+    const prompt = shot.clip.prompt || shotMotion(project, shot);
+    const audio = set.audio && (model?.audio ?? true);
     let song: string | undefined;
-    let songAt = -1;
-    if (lipSync(project)) {
+    const songAt = lipSync(project) ? songSpans(project)[project.shots.indexOf(shot)].start : -1;
+    const key = createHash("sha256").update(JSON.stringify([set.model || videoModelId(), prompt, shot.seconds, set.resolution, set.aspect, audio,
+      shot.still.file, set.faces, set.first_frame, songAt, songAt < 0 ? "" : [set.song, set.vocals]])).digest("hex");
+    let job = await paidClip(shot, key, http);
+    if (!job && lipSync(project)) {
       if (!validVideoFile(set.song) || !(await mediaToDisk(set.song))) throw new Error("The song is missing. Add it again.");
       if (set.vocals) {
         if (!validVideoFile(set.vocals) || !(await mediaToDisk(set.vocals))) throw new Error("The vocals file is missing. Add it again, or remove it.");
@@ -707,18 +768,27 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
         const [voice, whole] = await Promise.all([probe(diskPath(set.vocals)), probe(diskPath(set.song))]);
         if (Math.abs(voice.duration - whole.duration) > VOCALS_SLACK) throw new Error(`${vocalsMismatch(voice.duration, whole.duration)} Nothing was charged.`);
       }
-      songAt = songSpans(project)[project.shots.indexOf(shot)].start;
       ({ url: song, temporary } = await songLink(project, shot, songAt, link));
     }
-    const job = await submitVideo({ model: set.model || videoModelId(), prompt: shot.clip.prompt || shotMotion(project, shot), seconds: shot.seconds,
-      resolution: set.resolution, aspect: set.aspect, audio: set.audio && (model?.audio ?? true), firstFrame, images, song }, http);
+    if (!job) {
+      const id = job = await submitVideo({ model: set.model || videoModelId(), prompt, seconds: shot.seconds,
+        resolution: set.resolution, aspect: set.aspect, audio, firstFrame, images, song }, http);
+      // Remember it at once: from here on the clip is paid for, whatever happens to this worker.
+      await patiently(() => change(project.id, p => {
+        const own = p.shots.find(s => s.id === shot.id);
+        if (own) own.clip = { ...own.clip, job: { id, key, at: now() } };
+      })).catch(() => undefined);
+    }
     const { data, cost } = await waitForVideo(job, http, { every });
     const file = `video/${project.batch}/${shot.id}-clip-${stamp()}.mp4`;
-    await saveMedia(file, data);
+    await patiently(() => saveMedia(file, data));
     const charged = cost ?? (model ? clipCost(model, { seconds: shot.seconds, resolution: set.resolution, aspect: set.aspect, audio: set.audio }) ?? 0 : 0);
-    await record(project.id, shot.id, "clip", { file, state: "ready", error: "", cost: charged, song_at: songAt }, charged, `Clip for shot ${n}`);
+    await record(project.id, shot.id, "clip", { file, state: "ready", error: "", cost: charged, song_at: songAt, job: undefined }, charged, `Clip for shot ${n}`);
   } catch (error) {
-    await record(project.id, shot.id, "clip", { state: "failed", error: message(error, "The clip could not be made.") }, 0, `Clip for shot ${n}`);
+    const reason = message(error, "The clip could not be made.");
+    // A finished clip the service no longer hands out cannot be picked up again.
+    const gone = /could not be downloaded \((404|410)\)|did not return an MP4/.test(reason) ? { job: undefined } : {};
+    await record(project.id, shot.id, "clip", { state: "failed", error: reason, ...gone }, 0, `Clip for shot ${n}`);
   } finally {
     if (temporary) await removeMedia(temporary);
   }

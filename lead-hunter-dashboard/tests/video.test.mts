@@ -236,6 +236,40 @@ describe("Video studio", () => {
     assert.equal(after.spent_usd, 0.04);
   });
 
+  test("a clip that was paid for before the worker stopped is picked up, not bought again", async () => {
+    const fake = fakeOpenRouter();
+    const project = await store.createProject({});
+    const shot = project.shots[0].id;
+    const submits = () => fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).length;
+    await store.runVideoJob({ id: project.id, action: "stills", shots: [shot] }, { http: fake.fn });
+    // The clip is made at the service, but the first download is refused by a server error.
+    const broken = (async (url: string, init?: RequestInit) => /\/content/.test(String(url)) ? new Response("", { status: 503 }) : fake.fn(url, init)) as unknown as typeof fetch;
+    await store.runVideoJob({ id: project.id, action: "clips", shots: [shot] }, { http: broken, every: 1 });
+    let after = (await store.readProject(project.id))!;
+    assert.equal(after.shots[0].clip.state, "failed");
+    assert.equal(after.shots[0].clip.job?.id, "job1");
+    await store.runVideoJob({ id: project.id, action: "clips", shots: [shot] }, { http: fake.fn, every: 1 });
+    after = (await store.readProject(project.id))!;
+    assert.equal(after.shots[0].clip.state, "ready");
+    assert.equal(after.shots[0].clip.job, undefined);
+    assert.equal(submits(), 1, "the paid clip was fetched, no second one was ordered");
+    assert.equal(after.spent_usd.toFixed(2), "0.97");
+    // Asking for the clip again after it is saved is a new clip, and so is a changed shot.
+    await store.runVideoJob({ id: project.id, action: "clips", shots: [shot] }, { http: broken, every: 1 });
+    assert.equal(submits(), 2);
+    await store.saveProject(project.id, { shots: [{ id: shot, seconds: 7 }] });
+    await store.runVideoJob({ id: project.id, action: "clips", shots: [shot] }, { http: fake.fn, every: 1 });
+    assert.equal(submits(), 3);
+  });
+
+  test("a job whose step was finished or started again meanwhile makes and charges nothing", async () => {
+    const fake = fakeOpenRouter();
+    const project = await store.createProject({});
+    await store.runVideoJob({ id: project.id, action: "stills", shots: [project.shots[0].id], started: "2026-01-01T00:00:00.000Z" }, { http: fake.fn });
+    assert.equal(fake.calls.length, 0);
+    assert.equal((await store.readProject(project.id))!.spent_usd, 0);
+  });
+
   test("music files are recognised by their bytes", () => {
     assert.equal(store.musicKind(Buffer.from("ID3\u0004rest")), "mp3");
     assert.equal(store.musicKind(Buffer.concat([Buffer.from([0, 0, 0, 20]), Buffer.from("ftypM4A ")])), "m4a");

@@ -49,7 +49,7 @@ function PostCard({ post, onChange, setError }: { post: Post; onChange: () => Pr
         ? post.media_kind === "image"
           // eslint-disable-next-line @next/next/no-img-element
           ? <img src={`/api/social/media?id=${post.id}&h=${post.content_hash.slice(0, 8)}`} alt="Post image" />
-          : <video src={`/api/social/media?id=${post.id}&h=${post.content_hash.slice(0, 8)}`} controls />
+          : <video src={`/api/social/media?id=${post.id}&h=${post.content_hash.slice(0, 8)}`} controls playsInline preload="metadata" />
         : <p className="approval-state">{post.media.state === "rendering" ? `Making the ${post.media_kind}… this takes a minute or two.` : `The ${post.media_kind} could not be made: ${post.media.error}`}</p>}
       {post.media_kind === "video" && post.media.state === "ready" && post.media.voice === false &&
         <small className="muted"> No voice for this language is installed in Windows, so the video has captions only. </small>}

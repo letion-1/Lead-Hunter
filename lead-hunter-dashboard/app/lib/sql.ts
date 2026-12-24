@@ -32,7 +32,7 @@ export const WORKSPACE_TABLES = [
   "prospect_scores", "legacy_imports", "do_not_contact", "send_log", "follow_ups", "replies", "deals", "social_posts", "social_events",
   "workspace_settings", "workspace_files", "removed_leads", "dismissed_replies", "send_queue", "ad_campaigns", "ad_events", "video_projects", "video_events", "video_assets", "website_checks", "demo_sites", "demo_requests", "client_docs", "care_plans",
 ];
-export const CONTROL_TABLES = ["workspaces", "users", "memberships", "sessions", "invites", "audit_log", "login_attempts", "jobs"];
+export const CONTROL_TABLES = ["workspaces", "users", "memberships", "sessions", "invites", "audit_log", "password_resets", "login_attempts", "jobs"];
 export const CONTROL_SCHEMA = "lh_control";
 export const schemaFor = (slug: string) => `ws_${slug.replace(/[^a-z0-9]/g, "_")}`;
 

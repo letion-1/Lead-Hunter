@@ -182,7 +182,8 @@ export async function accessToken(post: Fetch = fetch): Promise<Token | null> {
 }
 
 /** Send one plain-text email from the signed-in mailbox (it is kept in Sent Items). */
-export async function sendMail(to: string, subject: string, body: string, post: Fetch = fetch): Promise<void> {
+/** keepCopy false: not stored in Sent, for emails others with access to the mailbox must not read (password links). */
+export async function sendMail(to: string, subject: string, body: string, post: Fetch = fetch, keepCopy = true): Promise<void> {
   const token = await accessToken(post);
   if (!token) throw new Error("Outlook is not connected, or the sign-in expired. Connect it again on the Connections page.");
   const response = await post(`${GRAPH}/me/sendMail`, {
@@ -190,7 +191,7 @@ export async function sendMail(to: string, subject: string, body: string, post: 
     headers: { Authorization: `Bearer ${token.access_token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       message: { subject, body: { contentType: "Text", content: body }, toRecipients: [{ emailAddress: { address: to } }] },
-      saveToSentItems: true,
+      saveToSentItems: keepCopy,
     }),
   });
   if (response.status !== 202) {

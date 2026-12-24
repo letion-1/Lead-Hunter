@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import PhoneFold from "../components/phone-fold";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { statusLabel } from "../components/status-labels";
 
@@ -198,8 +199,10 @@ export default function OpportunitiesPage() {
               </> : <p className="muted">No clear opportunity found on the website.</p>}
               <div className="opp-actions">
                 <button type="button" className="button-quiet" onClick={() => setOpen(expanded ? "" : row.lead_number)}>{expanded ? "Hide details" : "Why this score"}</button>
+                <PhoneFold label="More" small>
                 <Link className="button-secondary" href={`/research?lead=${encodeURIComponent(row.lead_number)}`}>Research</Link>
                 <Link className="button-secondary" href={`/?lead=${encodeURIComponent(row.lead_number)}`}>Review</Link>
+                </PhoneFold>
                 <Link className="button-secondary" href={`/proposals?lead=${encodeURIComponent(row.lead_number)}`}>{row.has_proposal ? "Open proposal" : "Proposal"}</Link>
                 <span className="muted opp-decision">{statusLabel(row.human_decision)}</span>
               </div>

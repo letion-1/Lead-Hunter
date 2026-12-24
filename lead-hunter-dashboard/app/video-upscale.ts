@@ -13,6 +13,7 @@ import { patiently } from "./lib/retry";
 import { setting } from "./lib/settings";
 import { checkVideo, dataUrl, maxSpend, submitVideo, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModels, waitForVideo } from "./lib/video-ai";
 import { shrinkTo, withSoundOf } from "./lib/video-edit";
+import { recordGeneration, releaseFiles } from "./video-gallery";
 import { busy, change, event, readProject, studioEnabled, validVideoFile, type AssetState, type Project, type Quote } from "./video-store";
 
 type Fetch = typeof fetch;
@@ -84,7 +85,7 @@ export async function saveOwnVideo(id: number, name: string, uploaded: string, d
   const old = upscaleOf(project).own?.file || "";
   const own: OwnVideo = { file, name: name.replace(/\s+/g, " ").trim().slice(0, 100) || "My video", ...info, seconds: Math.round(info.seconds * 100) / 100 };
   await change(id, p => { p.finish.up = { ...upscaleOf(p), own }; });
-  if (validVideoFile(old) && old !== file) await removeMedia(old);
+  await releaseFiles([old]);
   return { code: 200, note: `"${own.name}" is ready to upscale.` };
 }
 
@@ -170,6 +171,8 @@ export async function upscaleVideo(project: Project, source: Source, http: Fetch
     await removeMedia(file.replace(/\.mp4$/, "-raw.mp4"));
     const note = await publish(file, info.seconds, await readFile(diskPath(file)));
     const spent = cost ?? upscaleCost((await videoModels(http)).upscale, info.width, info.height, info.seconds) ?? 0;
+    // In the gallery too, so it outlives the project and the next upscale.
+    await patiently(() => recordGeneration(project, null, "finish", { state: "ready", error: "", file, cost: spent, seconds: Math.round(info.seconds * 10) / 10, upscaled: true, started: "" }));
     await patiently(async () => {
       // Saved by an earlier try whose answer got lost: do not count its cost twice.
       const saved = await readProject(project.id);
@@ -179,7 +182,7 @@ export async function upscaleVideo(project: Project, source: Source, http: Fetch
           width: info.width * UPSCALE_FACTOR, height: info.height * UPSCALE_FACTOR, from: source, job: undefined };
       }, spent);
     });
-    if (validVideoFile(up.file) && up.file !== file) await removeMedia(up.file);
+    await releaseFiles([up.file]);
     await event(project.id, "DONE", `Upscaled ${source === "own" ? `"${up.own?.name}"` : "the finished video"} to ${info.width * UPSCALE_FACTOR}x${info.height * UPSCALE_FACTOR}`, spent);
   } catch (error) {
     const reason = (error instanceof Error ? error.message : "The video could not be upscaled.").slice(0, 400);

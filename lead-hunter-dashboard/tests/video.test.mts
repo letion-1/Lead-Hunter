@@ -18,6 +18,7 @@ const edit = await import("../app/lib/video-edit.ts");
 const store = await import("../app/video-store.ts");
 const upscale = await import("../app/video-upscale.ts");
 const mp4 = await import("../app/lib/mp4.ts");
+const gallery = await import("../app/video-gallery.ts");
 const files = await import("../app/lib/files.ts");
 const connector = await import("../app/lib/studio-connector.ts");
 const mcpRoute = await import("../app/api/mcp/[[...key]]/route.ts");
@@ -88,7 +89,7 @@ async function waitIdle(id: number, ms = 60000) {
 
 const realFetch = globalThis.fetch;
 beforeEach(() => {
-  db.openSqlite().exec("DELETE FROM video_projects; DELETE FROM video_events;");
+  db.openSqlite().exec("DELETE FROM video_projects; DELETE FROM video_events; DELETE FROM video_assets;");
   Object.assign(process.env, { OPENROUTER_API_KEY: "k", VIDEO_STUDIO_ENABLED: "1", VIDEO_MAX_SPEND_USD: "15" });
   globalThis.fetch = realFetch;
   (globalThis as { __videoModels?: { at: number } }).__videoModels!.at = 0;
@@ -545,6 +546,13 @@ describe("Video studio", () => {
     await clips();
     assert.equal(sent.length, 1);
     assert.equal(hasSound(sent[0]), false, "the clip follows the vocals file");
+    // The gallery remembers the voice, where it starts and every photo, without the sentences quick create adds itself.
+    const kept = (await gallery.listAssets({ kind: "clip" })).assets[0];
+    const after = (await store.readProject(project.id))!;
+    assert.deepEqual([kept.details.sound, kept.details.sound_start], [after.settings.vocals, after.shots[1].clip.song_at]);
+    assert.deepEqual(kept.details.photos, [after.shots[1].still.file, ...after.settings.faces]);
+    assert.ok(!kept.prompt.includes(presets.LIP_SYNC) && !kept.prompt.startsWith("The video opens on"));
+    assert.match(kept.prompt, /@image2/);
 
     // An MP3 the online dashboard could not measure is still caught before anything is paid.
     const paid = fake.calls.filter(c => c.url.endsWith("/api/v1/videos")).length;
@@ -671,6 +679,98 @@ describe("Video studio", () => {
     assert.deepEqual(store.mentionedImages("@image1 and @image1 and @image4"), [1, 4]);
   });
 
+  test("gallery: replaced pictures and clips are kept, can go back into a shot, and outlive their project", async () => {
+    const fake = fakeOpenRouter();
+    const made = await store.createProject({ recipe: "social_hook", title: "Hook" });
+    const [first, second] = made.shots;
+    const run = async (action: string) => { await store.runVideoJob({ id: made.id, action, shots: [first.id] }, { http: fake.fn, every: 1 }); return (await store.readProject(made.id))!; };
+    const old = (await run("stills")).shots[0].still.file;
+    const oldClip = (await run("clips")).shots[0].clip.file;
+    const redone = await run("stills");
+    assert.notEqual(redone.shots[0].still.file, old);
+    assert.ok(existsSync(files.diskPath(old)), "the replaced picture is kept");
+
+    let { assets, total } = await gallery.listAssets();
+    assert.equal(total, 3);
+    assert.equal(new Set(assets.map(a => a.file)).size, 3);
+    const clip = assets.find(a => a.kind === "clip")!;
+    assert.deepEqual([clip.file, clip.exact, clip.cost_usd, clip.shot_number, clip.details.model], [oldClip, true, 0.93, 1, "bytedance/seedance-2.5"]);
+    assert.deepEqual(clip.details.photos, [old], "it remembers the picture it was made from");
+    assert.equal(clip.details.first_frame, true);
+    assert.deepEqual((await gallery.listAssets({ kind: "clip", search: "hook" })).assets.map(a => a.id), [clip.id]);
+    assert.equal((await gallery.listAssets({ search: "nothing like this" })).total, 0);
+
+    // Back into a shot, free; the picture it replaces is still in the gallery.
+    const picture = assets.find(a => a.file === old)!;
+    const calls = fake.calls.length;
+    assert.equal((await store.putInShot(picture.id, made.id, second.id)).code, 200);
+    assert.equal((await store.putInShot(picture.id, made.id, first.id)).code, 200);
+    assert.equal((await store.putInShot(clip.id, made.id, second.id)).code, 409, "shot 2 has another length");
+    let project = (await store.readProject(made.id))!;
+    assert.deepEqual(project.shots.map(s => s.still.file), [old, old]);
+    assert.ok(existsSync(files.diskPath(redone.shots[0].still.file)));
+    assert.equal(fake.calls.length, calls);
+    assert.equal(project.spent_usd, redone.spent_usd);
+
+    // In use: not deleted. Not in use: really gone, except a file something else still needs.
+    assert.equal((await store.deleteGeneration(picture.id)).code, 409);
+    const spare = assets.find(a => a.file === redone.shots[0].still.file)!;
+    assert.equal((await store.deleteGeneration(spare.id)).code, 200);
+    assert.equal(existsSync(files.diskPath(spare.file)), false);
+
+    // The AI plans new shots, then the video is deleted: what was made stays.
+    globalThis.fetch = fake.fn;
+    await store.saveProject(made.id, { brief: "An ad for an agent" });
+    await store.storyboard(made.id, fake.fn);
+    project = (await store.readProject(made.id))!;
+    assert.ok(project.shots.every(s => !s.still.file));
+    assert.equal((await store.removeProject(made.id, true)).code, 200);
+    ({ assets, total } = await gallery.listAssets());
+    assert.equal(total, 2);
+    assert.ok(assets.every(a => existsSync(files.diskPath(a.file))));
+    // The clip still needs the picture it started from; when both are gone, so are the files.
+    await store.deleteGeneration(picture.id);
+    assert.ok(existsSync(files.diskPath(old)));
+    await store.deleteGeneration(clip.id);
+    assert.ok(!existsSync(files.diskPath(old)) && !existsSync(files.diskPath(oldClip)));
+  });
+
+  test("gallery: work from before it existed is added once; uploads are not generations; quick items delete for good", async () => {
+    const fake = fakeOpenRouter();
+    const quick = await store.createQuick({ kind: "image", prompt: "@image1 on a rooftop", image_model: "google/gemini-nano-banana-3" });
+    await store.saveFace(quick.id, PNG);
+    await store.runVideoJob({ id: quick.id, action: "stills", shots: [quick.shots[0].id] }, { http: fake.fn });
+    const own = await store.createProject({ title: "Mine" });
+    await store.saveShotPicture(own.id, own.shots[0].id, PNG);
+    db.openSqlite().exec("DELETE FROM video_assets;");
+    await gallery.keepGenerations(await store.allProjects());
+    await gallery.keepGenerations(await store.allProjects());
+    const { assets } = await gallery.listAssets();
+    assert.equal(assets.length, 1);
+    assert.equal(assets[0].exact, false);
+    assert.equal(assets[0].prompt, "@image1 on a rooftop", "the prompt as it was written, with its photo tags");
+    assert.equal(assets[0].details.model, "google/gemini-nano-banana-3");
+    const face = assets[0].details.photos[0];
+    assert.ok(existsSync(files.diskPath(face)));
+
+    // Another video uses it: it stays until that video lets go of it.
+    assert.equal((await store.putInShot(assets[0].id, own.id, own.shots[0].id)).code, 200);
+    assert.equal((await store.deleteGeneration(assets[0].id)).code, 409);
+    await store.saveShotPicture(own.id, own.shots[0].id, PNG);
+    assert.equal((await store.deleteGeneration(assets[0].id)).code, 200);
+    assert.equal(await store.readProject(quick.id), null);
+    assert.ok(!existsSync(files.diskPath(face)) && !existsSync(files.diskPath(assets[0].file)));
+    assert.equal((await gallery.listAssets()).total, 0);
+  });
+
+  test("the studio page still lists older videos after many quick items", async () => {
+    const video = await store.createProject({ title: "Old video" });
+    for (let n = 0; n < 31; n++) await store.createQuick({ kind: "image", prompt: `Picture ${n}` });
+    const shown = await store.studioProjects();
+    assert.equal(shown.length, 31);
+    assert.ok(shown.some(p => p.id === video.id));
+  });
+
   test("connector (MCP): key check, tools, price first, then generate with the exact quote", async () => {
     const fake = fakeOpenRouter();
     globalThis.fetch = fake.fn;
@@ -785,8 +885,13 @@ describe("Video studio", () => {
     assert.equal(bought[0].body.upscale_factor, 2);
     assert.equal(bought[0].body.creativity, 0);
 
-    await store.removeProject(project.id);
-    assert.ok(!existsSync(files.diskPath(up.file)) && !existsSync(files.diskPath(up.own!.file)));
+    // Paid for, so it stays in the gallery when the project goes; the uploaded original does not.
+    await store.removeProject(project.id, true);
+    assert.ok(existsSync(files.diskPath(up.file)) && !existsSync(files.diskPath(up.own!.file)));
+    const kept = (await gallery.assetsOf(project.id)).find(a => a.file === up.file)!;
+    assert.ok(kept.details.upscaled && kept.kind === "video");
+    assert.equal((await store.deleteGeneration(kept.id)).code, 200);
+    assert.ok(!existsSync(files.diskPath(up.file)));
   });
 
   test("upscale: limits are checked before paying; the finished video keeps its upscaled copy", { skip: !hasFfmpeg && "ffmpeg is not installed" }, async () => {

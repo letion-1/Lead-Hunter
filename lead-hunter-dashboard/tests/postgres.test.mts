@@ -137,6 +137,22 @@ describe("postgres", () => {
     assert.equal((await jobs.openJobs()).length, 0);
   });
 
+  test("the studio gallery works on Postgres", async () => {
+    const store = await import("../app/video-store.ts");
+    const gallery = await import("../app/video-gallery.ts");
+    const project = await store.createProject({ title: "Gallery check" });
+    const file = `video/${project.batch}/s1-still-abc.png`;
+    const shots = project.shots.map(s => ({ ...s, still: { ...s.still, state: "ready", file, prompt: "A red car" } }));
+    await db.database().run("UPDATE video_projects SET shots = ? WHERE id = ?", [JSON.stringify(shots), project.id]);
+    for (let n = 0; n < 2; n++) await gallery.keepGenerations(await store.studioProjects());
+    const { assets, total } = await gallery.listAssets({ kind: "picture", search: "RED gallery" });
+    assert.equal(total, 1);
+    assert.deepEqual([assets[0].file, assets[0].exact, assets[0].project_id], [file, false, project.id]);
+    assert.match(String((await store.deleteGeneration(assets[0].id)).error), /in use/);
+    assert.equal((await store.removeProject(project.id)).code, 200);
+    assert.equal((await gallery.listAssets()).total, 0);
+  });
+
   test("a video step whose worker or connection stopped is freed instead of blocking the project", async () => {
     const store = await import("../app/video-store.ts");
     const project = await store.createProject({});

@@ -3,11 +3,12 @@
 // the shots, make a still picture per shot (cheap), animate each picture into a clip
 // (Seedance), then join, caption, add music and upscale. Every paid step shows its price
 // first and only runs after you confirm it.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAX_CAPTION, quotedLyrics, shotCaption } from "../lib/video-captions";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { MAX_PHOTOS } from "../lib/video-presets";
-import QuickCreate, { shrink, type QuickData, type QuickProject } from "./quick-create";
+import Gallery from "./gallery";
+import QuickCreate, { shrink, type QuickData, type QuickProject, type QuickSeed } from "./quick-create";
 
 type AssetState = "none" | "making" | "ready" | "failed";
 type Asset = { file: string; state: AssetState; error: string; cost: number; prompt: string };
@@ -396,7 +397,7 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
     {quote && quote.action !== "upscale" && <PriceCheck quote={quote} busy={busy} admin={data.setup.admin} onConfirm={() => void confirm()} onCancel={() => setQuote(null)}/>}
     {note && <p className="approval-state approval-ok">{note}</p>}
     <div><button type="button" className="proposal-secondary" disabled={busy || project.busy}
-      onClick={() => { if (window.confirm("Delete this video with its pictures and clips?")) void act({ action: "delete" }); }}>Delete video</button></div>
+      onClick={() => { if (window.confirm("Delete this video? Its pictures and clips stay in the Gallery, where you can delete them one by one.")) void act({ action: "delete", keep: true }); }}>Delete video</button></div>
     {project.events.length > 0 && <details><summary className="muted">History and costs</summary><ol className="approval-history">{project.events.map(e =>
       <li key={e.id}><strong>{e.action}</strong> · {new Date(e.created_at).toLocaleString()} · {e.actor} · {e.detail}{e.cost_usd ? ` · ${usd(e.cost_usd)}` : ""}</li>)}</ol></details>}
   </section>;
@@ -411,6 +412,9 @@ export default function StudioPage() {
   const [title, setTitle] = useState("");
   const [brief, setBrief] = useState("");
   const [style, setStyle] = useState("cinematic");
+  const [view, setView] = useState<"create" | "gallery">("create");
+  const [seed, setSeed] = useState<QuickSeed | null>(null);
+  const advanced = useRef<HTMLDetailsElement>(null);
 
   const load = useCallback(async () => {
     const response = await fetch("/api/video", { cache: "no-store" });
@@ -437,6 +441,18 @@ export default function StudioPage() {
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
+  /** From the gallery: fill quick create with everything a past generation was made with. */
+  function reuse(from: Omit<QuickSeed, "key">) {
+    setSeed(old => ({ ...from, key: (old?.key || 0) + 1 }));
+    setView("create");
+    window.scrollTo({ top: 0 });
+  }
+  function openProject(id: number) {
+    setView("create");
+    if (advanced.current) advanced.current.open = true;
+    requestAnimationFrame(() => document.getElementById(`video-${id}`)?.scrollIntoView({ block: "start" }));
+  }
+
   const setup = data?.setup;
   return <div className="shell">
     <WorkspaceSidebar/>
@@ -455,9 +471,18 @@ export default function StudioPage() {
           <p className="muted">To switch it on again: <a href="/settings">Settings</a> › Video studio › clear “Video studio on” or set it to 1.</p></div>
       </section>}
 
-      {data && setup && <QuickCreate data={data as unknown as QuickData} projects={data.projects.filter(isQuick) as unknown as QuickProject[]} onChange={load}/>}
+      <div className="quick-tabs studio-views" role="tablist" aria-label="Video studio">
+        {(["create", "gallery"] as const).map(v => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? "button-gold" : "proposal-secondary"}
+          onClick={() => setView(v)}>{v === "create" ? "Create" : "Gallery"}</button>)}
+      </div>
+      {view === "gallery" && data && <Gallery targets={data.projects.filter(p => !isQuick(p))} models={data.models} imageModels={data.image_models}
+        onReuse={reuse} onOpenProject={openProject} onChange={load}/>}
 
-      <details className="studio-advanced">
+      {/* Hidden, not removed, while the gallery is open: edits that are not saved yet stay. */}
+      <div hidden={view !== "create"}>
+      {data && setup && <QuickCreate key={seed?.key || 0} seed={seed} data={data as unknown as QuickData} projects={data.projects.filter(isQuick) as unknown as QuickProject[]} onChange={load}/>}
+
+      <details className="studio-advanced" ref={advanced}>
       <summary>Shot-by-shot videos (storyboard, music videos, joining clips)</summary>
       {setup && <section className="opp-run">
         <div><h2>How it works</h2></div>
@@ -487,6 +512,7 @@ export default function StudioPage() {
 
       {(data?.projects || []).filter(p => !isQuick(p)).map(p => <ProjectCard key={`${p.id}:${JSON.stringify(editable(p))}`} project={p} data={data!} onChange={load} setError={setError}/>)}
       </details>
+      </div>
     </main>
   </div>;
 }

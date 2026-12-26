@@ -218,9 +218,9 @@ export default function QuickCreate({ data, projects, onChange, seed }: { data: 
     </div>
 
     {kind === "video" && <div className="quick-audio">
-      <strong>Audio to lip-sync</strong> <small className="muted">optional: your song; only the part the video lasts is sent</small>
+      <strong>Audio to lip-sync</strong> <small className="muted">optional: your song, or a voice from the Voice tab; only the part the video lasts is sent</small>
       <div className="discovery-form">
-        <label>Song<input type="file" accept="audio/*,.wav,.mp3,.m4a" disabled={Boolean(pending)} onChange={e => setAudio(e.target.files?.[0] || null)}/>
+        <label>Song or voice<input type="file" accept="audio/*,.wav,.mp3,.m4a" disabled={Boolean(pending)} onChange={e => setAudio(e.target.files?.[0] || null)}/>
           {audio && <small className="muted">{audio.name} <button type="button" className="quick-chip" disabled={Boolean(pending)} onClick={() => setAudio(null)}>Remove</button></small>}</label>
         {audio && <label>Start at (seconds)<input type="number" min={0} step={0.5} value={audioStart} disabled={Boolean(pending)}
           onChange={e => setAudioStart(Math.max(0, Number(e.target.value) || 0))}/>

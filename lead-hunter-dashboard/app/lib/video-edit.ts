@@ -110,9 +110,10 @@ function wrap(text: string, width: number): string[] {
 /**
  * Captions (white on a soft dark box, lower third, each only while its shot plays) and the
  * sound: the clips' own sound, a music track, both (music quieter under the clip sound), or none.
+ * A voice-over is spoken on top of that, with everything else turned down under it.
  */
 export async function finish(input: string, output: string,
-  opts: { captions: Caption[]; music?: string; sound: Sound; musicVolume?: number; song?: { file: string; start: number } }): Promise<void> {
+  opts: { captions: Caption[]; music?: string; sound: Sound; musicVolume?: number; song?: { file: string; start: number }; voice?: string }): Promise<void> {
   const info = await probe(input);
   const captions = opts.captions.filter(c => c.text.trim());
   const work = await mkdtemp(path.join(tmpdir(), "lh-video-"));
@@ -153,6 +154,13 @@ export async function finish(input: string, output: string,
       graph.push(`[1:a]volume=${(volume * 0.4).toFixed(2)},afade=t=out:st=${fadeOut}:d=1.5[m]`, `[0:a][m]amix=inputs=2:duration=first:normalize=0[a]`);
       audio = "[a]";
     } else if (opts.sound === "both") audio = "0:a"; // no music file: keep the clip sound
+    if (opts.voice) {
+      const input = args.filter(a => a === "-i").length;
+      args.push("-i", path.resolve(opts.voice));
+      graph.push(`[${input}:a]aresample=48000,aformat=channel_layouts=stereo,apad[said]`);
+      if (audio) graph.push(`${audio.startsWith("[") ? audio : `[${audio}]`}aresample=48000,volume=0.3[under]`, "[under][said]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=false[heard]");
+      audio = audio ? "[heard]" : "[said]";
+    }
     args.push("-filter_complex", graph.join(";"), "-map", "[v]");
     if (audio) args.push("-map", audio); else args.push("-an");
     args.push("-t", info.duration.toFixed(3), ...ENCODE, path.resolve(output));

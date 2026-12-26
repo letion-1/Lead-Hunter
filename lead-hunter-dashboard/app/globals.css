@@ -961,6 +961,9 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .quick-result img,.quick-result video{width:100%;max-height:360px;object-fit:contain;border-radius:8px;background:#0001}
 .quick-result figcaption{display:flex;flex-direction:column;gap:6px;font-size:13px}
 .quick-wait{display:flex;align-items:center;justify-content:center;min-height:160px;border-radius:8px;background:#0000000d;color:var(--text-2);font-size:13px;text-align:center;padding:10px}
+.voice-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px}
+.voice-list audio{width:100%}
+.voice-list select{max-width:100%}
 /* Video studio: gallery of past generations */
 .studio-views{margin-bottom:14px}
 .studio-gallery{display:flex;flex-direction:column;gap:16px}

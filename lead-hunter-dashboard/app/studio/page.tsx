@@ -9,6 +9,7 @@ import WorkspaceSidebar from "../components/workspace-sidebar";
 import { MAX_PHOTOS } from "../lib/video-presets";
 import Editor, { type EditProject } from "./editor";
 import Gallery from "./gallery";
+import VoiceStudio from "./voice";
 import QuickCreate, { shrink, type QuickData, type QuickProject, type QuickSeed } from "./quick-create";
 
 type AssetState = "none" | "making" | "ready" | "failed";
@@ -16,7 +17,7 @@ type Asset = { file: string; state: AssetState; error: string; cost: number; pro
 type Shot = { id: string; beat: string; camera: string; seconds: number; caption: string; still_prompt: string; still: Asset; clip: Asset };
 type Settings = { aspect: string; resolution: string; model: string; audio: boolean; style: string; sound: "clip" | "music" | "both" | "none" | "song";
   music: string; music_volume: number; captions: boolean; upscale: boolean;
-  song: string; song_name: string; song_seconds: number; song_start: number; song_length: number; vocals: string; vocals_name: string; faces: string[]; lipsync: boolean };
+  song: string; song_name: string; song_seconds: number; song_start: number; song_length: number; vocals: string; vocals_name: string; voice: string; voice_name: string; voice_seconds: number; faces: string[]; lipsync: boolean };
 type Project = {
   id: number; batch: string; title: string; brief: string; source: string; settings: Settings; shots: Shot[]; spent_usd: number; created_at: string; busy: boolean;
   finish: { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean;
@@ -351,6 +352,11 @@ function ProjectCard({ project, data, onChange, onEdit, setError }: { project: P
           {project.settings.music && <small className="muted">Added. <audio src={media(project, project.settings.music)} controls preload="none"/></small>}</label>
         {project.settings.music && <label>Music volume<input type="range" min={0.05} max={1} step={0.05} value={edits.settings.music_volume}
           onChange={e => set({ music_volume: Number(e.target.value) })}/></label>}
+        {!music && <label>Voice-over{project.settings.voice ? <small className="muted">{project.settings.voice_name} · {project.settings.voice_seconds} s{" "}
+          <audio src={media(project, project.settings.voice)} controls preload="none"/>
+          <button type="button" className="proposal-secondary" disabled={busy || project.busy}
+            onClick={e => { e.preventDefault(); void act({ action: "save", project: { ...edits, settings: { ...edits.settings, voice: "" } } }, "Voice-over removed."); }}>Remove</button></small>
+          : <small className="muted">Make one in the Voice tab at the top, in the accent you want, and pick this video under it.</small>}</label>}
         <label className="studio-check"><input type="checkbox" checked={edits.settings.captions} onChange={e => set({ captions: e.target.checked })}/> {music ? "Show the lyrics on screen" : "Show the captions"}</label>
         {edits.settings.captions && withoutCaption.length > 0 && <p className="ads-warning span-all">{withoutCaption.length === edits.shots.length
           ? "No words will show: the caption box of every shot is empty. Fill it in under each shot above."
@@ -414,7 +420,7 @@ export default function StudioPage() {
   const [title, setTitle] = useState("");
   const [brief, setBrief] = useState("");
   const [style, setStyle] = useState("cinematic");
-  const [view, setView] = useState<"create" | "edit" | "gallery">("create");
+  const [view, setView] = useState<"create" | "voice" | "edit" | "gallery">("create");
   const [editing, setEditing] = useState(0);
   const [seed, setSeed] = useState<QuickSeed | null>(null);
   const advanced = useRef<HTMLDetailsElement>(null);
@@ -486,11 +492,13 @@ export default function StudioPage() {
       </section>}
 
       <div className="quick-tabs studio-views" role="tablist" aria-label="Video studio">
-        {(["create", "edit", "gallery"] as const).map(v => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? "button-gold" : "proposal-secondary"}
-          onClick={() => setView(v)}>{v === "create" ? "Create" : v === "edit" ? "Edit" : "Gallery"}</button>)}
+        {(["create", "voice", "edit", "gallery"] as const).map(v => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? "button-gold" : "proposal-secondary"}
+          onClick={() => setView(v)}>{v === "create" ? "Create" : v === "voice" ? "Voice" : v === "edit" ? "Edit" : "Gallery"}</button>)}
       </div>
       {view === "gallery" && data && <Gallery targets={data.projects.filter(isShots)} models={data.models} imageModels={data.image_models}
         onReuse={reuse} onOpenProject={openProject} onEdit={asset => void openEditor({ asset })} onChange={load}/>}
+      {view === "voice" && data && setup && <VoiceStudio setup={{ admin: setup.admin, max_seconds: data.models.find(m => m.id === setup.video_model)?.max || 10 }}
+        targets={data.projects.filter(p => isShots(p) && !p.settings.song)} onReuse={reuse} onChange={load}/>}
       {view === "edit" && data && setup && <Editor projects={data.projects.filter(isEdit) as unknown as EditProject[]} openId={editing} setup={setup} onOpen={setEditing} onChange={load}/>}
 
       {/* Hidden, not removed, while the gallery is open: edits that are not saved yet stay. */}

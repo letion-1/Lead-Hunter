@@ -9,55 +9,11 @@ import { database, now } from "./db";
 import { allDemos } from "./demo-site";
 import { requestedMarket } from "./hunt";
 import { setting } from "./settings";
+import { siteKind, type SiteKind } from "./site-kind";
+
+export { siteKind, type SiteKind };
 
 type Fetch = typeof fetch;
-
-// ------------------------------------------------------------------ what kind of website it is
-
-export type SiteKind = "none" | "social" | "google_site" | "free_builder" | "own";
-
-/** Pages that are not a website of the business's own (a profile on someone else's platform). */
-const SOCIAL: [string, string][] = [
-  ["facebook.com", "Facebook"], ["fb.com", "Facebook"], ["fb.me", "Facebook"], ["instagram.com", "Instagram"],
-  ["tiktok.com", "TikTok"], ["linktr.ee", "a Linktree page"], ["wa.me", "WhatsApp"], ["whatsapp.com", "WhatsApp"],
-  ["linkedin.com", "LinkedIn"], ["xing.com", "XING"], ["yelp.com", "Yelp"], ["yelp.de", "Yelp"], ["tripadvisor.com", "Tripadvisor"],
-  ["tripadvisor.de", "Tripadvisor"], ["twitter.com", "X"], ["x.com", "X"], ["youtube.com", "YouTube"], ["pinterest.com", "Pinterest"],
-  ["treatwell.de", "a Treatwell listing"], ["treatwell.co.uk", "a Treatwell listing"], ["booksy.com", "a Booksy listing"],
-  ["fresha.com", "a Fresha listing"], ["doctolib.de", "a Doctolib listing"], ["jameda.de", "a Jameda listing"],
-  ["lieferando.de", "a Lieferando listing"], ["myhammer.de", "a MyHammer listing"], ["das-oertliche.de", "a directory entry"],
-  ["gelbeseiten.de", "a directory entry"], ["google.com", "Google"], ["goo.gl", "Google"], ["g.page", "a Google profile"],
-];
-/** Google Business Profile websites: Google switched these off in 2024, so the link is dead or redirects. */
-const GOOGLE_SITES = ["business.site"];
-/** Free website builder addresses: the business never bought its own domain. */
-const FREE_BUILDERS = [
-  "wixsite.com", "jimdosite.com", "jimdofree.com", "jimdo.com", "weebly.com", "webnode.com", "webnode.page", "webnode.de",
-  "site123.me", "godaddysites.com", "wordpress.com", "blogspot.com", "carrd.co", "strikingly.com", "mystrikingly.com",
-  "squarespace.com", "my.canva.site", "canva.site", "sites.google.com", "ueniweb.com", "one.com", "beepworld.de", "npage.de",
-  "homepage-baukasten.de", "wix.com", "webflow.io", "framer.website", "netlify.app", "vercel.app", "github.io",
-];
-
-const hostOf = (raw: string): string => {
-  const value = (raw || "").trim();
-  if (!value) return "";
-  try {
-    const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
-    return url.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
-  } catch {
-    return "";
-  }
-};
-const under = (host: string, domain: string) => host === domain || host.endsWith("." + domain);
-
-export function siteKind(website: string): { kind: SiteKind; label: string; host: string } {
-  const host = hostOf(website);
-  if (!host) return { kind: "none", label: "", host: "" };
-  const social = SOCIAL.find(([domain]) => under(host, domain));
-  if (social) return { kind: "social", label: social[1], host };
-  if (GOOGLE_SITES.some(domain => under(host, domain))) return { kind: "google_site", label: "a Google business site", host };
-  if (FREE_BUILDERS.some(domain => under(host, domain))) return { kind: "free_builder", label: host, host };
-  return { kind: "own", label: host, host };
-}
 
 // ------------------------------------------------------------------ the score
 
@@ -380,7 +336,7 @@ function biggestCities(countries: string[], wanted: number): Place[] {
  * its biggest cities. Several countries: the biggest cities of each, in turns. Suggested trades are put
  * into each country's language. At most 6 searches, no email filter by default.
  */
-export function websitesPlan(input: { trades: string[]; city: string; country?: string; countries?: string[]; perSearch: number; emailOnly: boolean }) {
+export function websitesPlan(input: { trades: string[]; city: string; country?: string; countries?: string[]; perSearch: number; emailOnly: boolean; ownSiteOnly?: boolean }) {
   const trades = unique(input.trades).slice(0, 6);
   const countries = unique(input.countries?.length ? input.countries : [input.country || "Germany"]).slice(0, 4);
   const typed = countries.length === 1 ? unique(input.city.split(/[,;]/)).slice(0, 6) : [];
@@ -394,7 +350,9 @@ export function websitesPlan(input: { trades: string[]; city: string; country?: 
     summary: `Looking for ${trades.join(", ")} in ${where} and checking who has no website or a weak one.`.slice(0, 600),
     service: "web_development", perSearch: input.perSearch, source: "starter", purpose: "websites",
     // Businesses without a website rarely show an email, so they are kept unless the person asks otherwise.
-    emailOnly: input.emailOnly,
+    emailOnly: input.emailOnly || Boolean(input.ownSiteOnly),
+    // "Has a website and an email": the best ones to email, since their old site gives the reason to write.
+    ...(input.ownSiteOnly ? { ownSiteOnly: true } : {}),
     searches: pairs.map(p => ({ ...p, why: "Checking who needs a new website." })),
   };
 }

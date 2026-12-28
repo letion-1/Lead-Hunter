@@ -197,3 +197,19 @@ describe("Websites search over several countries", () => {
     assert.equal(web.tradeFor("painter", "Germany"), "Maler");
   });
 });
+
+describe("search for businesses with a website and an email", () => {
+  test("keeps the choice through the saved plan and turns the email filter on", () => {
+    const plan = hunt.cleanPlan(web.websitesPlan({ trades: ["roofer"], city: "Austin", country: "United States", perSearch: 20, emailOnly: false, ownSiteOnly: true }));
+    assert.equal(plan.ownSiteOnly, true);
+    assert.equal(plan.emailOnly, true);
+    const plain = hunt.cleanPlan(web.websitesPlan({ trades: ["roofer"], city: "Austin", country: "United States", perSearch: 20, emailOnly: true }));
+    assert.equal(plain.ownSiteOnly, undefined);
+  });
+  test("counts old builder and own sites, not social pages or nothing", () => {
+    assert.equal(hunt.hasOwnSite("https://smith-roofing.com"), true);
+    assert.equal(hunt.hasOwnSite("smithroofing.wixsite.com/home"), true);
+    assert.equal(hunt.hasOwnSite("https://www.facebook.com/smithroofing"), false);
+    assert.equal(hunt.hasOwnSite(""), false);
+  });
+});

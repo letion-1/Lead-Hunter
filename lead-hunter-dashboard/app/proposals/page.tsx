@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { showOnPhone } from "../components/show-on-phone";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { statusLabel, statusTone } from "../components/status-labels";
 import SendPanel from "../components/send-panel";
@@ -148,6 +149,7 @@ export default function ProposalPage() {
   function selectBusiness(id: string) {
     if (isDirty && !window.confirm("You have unsaved proposal changes. Switch businesses without saving?")) return;
     setSelectedId(id); setError(""); setMessage("");
+    showOnPhone(".proposal-detail");
   }
 
   useEffect(() => {
@@ -446,7 +448,7 @@ export default function ProposalPage() {
               <div><p className="eyebrow">Outreach draft</p><span className="proposal-toolbar-state">{isDirty ? "● Unsaved changes" : selected.draft ? "✓ Saved internal draft" : "Not drafted"}</span></div>
               <div className="proposal-toolbar-actions">
                 {selected.draft && <button type="button" className="proposal-secondary" onClick={() => void submit("save")} disabled={busy || selected.stale || !isDirty}>{busy ? "Saving…" : "Save changes"}</button>}
-                <button type="button" className="button-secondary" onClick={() => setFocusMode(value => !value)}>{focusMode ? "Show queue" : "Focus editor"}</button>
+                <button type="button" className="button-secondary wide-only" onClick={() => setFocusMode(value => !value)}>{focusMode ? "Show queue" : "Focus editor"}</button>
               </div>
             </div>
             <h2>{selected.company}</h2>

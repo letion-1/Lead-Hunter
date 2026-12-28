@@ -111,6 +111,20 @@ export async function uploadMedia(rel: string): Promise<void> {
   if (!response.ok) throw new Error(`Supabase Storage upload failed (${response.status}).`);
 }
 
+/**
+ * Postgres mode: a link the browser can PUT one file to, straight into storage, because the
+ * hosted dashboard takes only a few MB per request. Null in local mode.
+ */
+export async function signedUploadUrl(rel: string): Promise<string | null> {
+  if (!usePostgres()) return null;
+  if (!storageReady()) throw new Error("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY so media can be stored.");
+  await ensureBucket();
+  const response = await storage("POST", `object/upload/sign/${BUCKET()}/${objectPath(rel)}`);
+  const json = await response.json().catch(() => ({})) as { url?: string };
+  if (!response.ok || !json.url) throw new Error(`Supabase Storage could not prepare the upload (${response.status}).`);
+  return `${String(process.env.SUPABASE_URL).replace(/\/$/, "")}/storage/v1${json.url}`;
+}
+
 /** The bytes of a media file, from disk or Supabase Storage; null when missing. */
 export async function readMedia(rel: string): Promise<Buffer | null> {
   if (existsSync(diskPath(rel))) return readFile(diskPath(rel));

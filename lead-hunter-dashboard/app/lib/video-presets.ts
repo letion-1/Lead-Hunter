@@ -124,6 +124,25 @@ export function stillPrompt(beat: string, styleId: string, aspect: Aspect): stri
   return `${beat.trim()} ${style(styleId).prompt} A ${frame} ${aspect} frame, sharp, well composed, one clear subject, photorealistic. ${NO_TEXT}`;
 }
 
+/** The most reference photos one video or picture can have. */
+export const MAX_PHOTOS = 10;
+
+/**
+ * How many pictures a model takes at once, from the makers' documentation (December 2026;
+ * OpenRouter does not publish it). `most`: more than this is refused or dropped. `good`:
+ * it takes more, but follows only about this many well. Null when it is not known.
+ */
+export function photoLimit(model: string): { most?: number; good?: number } | null {
+  if (/^google\/gemini-2\.5-flash-image/.test(model)) return { good: 3 };
+  if (/^google\/gemini-(nano-banana-(2\.1|3)|3(\.\d+)?-(pro|flash|flash-lite)-image)/.test(model)) return { most: 14 };
+  if (/^bytedance-seed\/seedream-5-5/.test(model)) return { most: 10 };
+  if (/^alibaba\/happywan/.test(model)) return { most: 50 };
+  if (/^bytedance\/seedance-2\.5$/.test(model)) return { most: 30 };
+  if (/^bytedance\/seedance-2\.0/.test(model)) return { most: 9 };
+  if (/^google\/veo-3\.1/.test(model)) return { most: 3 };
+  return null;
+}
+
 /** Added to a music video shot's motion prompt: the clip follows the song piece it is given. */
 export const LIP_SYNC = "The person performs the reference audio: their lips, jaw and breathing match every word of the vocals exactly, " +
   "with natural head movement and hand gestures on the beat. The face stays exactly the face from the reference photos.";
@@ -131,10 +150,12 @@ export const LIP_SYNC = "The person performs the reference audio: their lips, ja
 /**
  * A lip-synced clip cannot take its picture as an exact first frame: the video models use
  * either a first frame or references (photos and audio), never both. So the shot's picture
- * is sent as reference image 1, the face photos after it, and the prompt says what each is.
+ * is sent as reference image 1, the photos after it (the face, and often clothes, jewellery
+ * or a car), and the prompt says what each is.
  */
-export const openingFromReference = (facePhotos: number) => "The video opens on the picture in reference image 1: the same person, clothes, place, light and framing. " +
-  (facePhotos > 0 ? `The person's face is the one in reference image${facePhotos > 1 ? `s 2 to ${facePhotos + 1}` : " 2"}. ` : "");
+export const openingFromReference = (photos: number) => "The video opens on the picture in reference image 1: the same person, clothes, place, light and framing. " +
+  (photos > 1 ? `The person's face, and any clothes, jewellery, logos and objects, are the ones in reference images 2 to ${photos + 1}. `
+    : photos ? "The person's face is the one in reference image 2. " : "");
 
 /** The prompt that animates a still: what moves, how the camera moves, and the look. */
 export function motionPrompt(beat: string, cameraId: string, styleId: string): string {

@@ -34,12 +34,13 @@ function key(): string {
   return value;
 }
 
-export async function askJson(system: string, user: unknown, http: Fetch, timeout = 90000): Promise<Record<string, unknown>> {
+export async function askJson(system: string, user: unknown, http: Fetch, timeout = 90000, pictures: string[] = []): Promise<Record<string, unknown>> {
   const response = await http("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST", signal: AbortSignal.timeout(timeout),
     headers: { Authorization: `Bearer ${key()}`, "Content-Type": "application/json" },
     body: JSON.stringify({ model: model(), temperature: 0.5, response_format: { type: "json_object" },
-      messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(user) }] }),
+      messages: [{ role: "system", content: system }, { role: "user", content: pictures.length
+        ? [{ type: "text", text: JSON.stringify(user) }, ...pictures.map(url => ({ type: "image_url", image_url: { url } }))] : JSON.stringify(user) }] }),
   });
   if (!response.ok) throw new Error(`The AI service answered ${response.status}. Check the OpenRouter key and credit.`);
   const content = (await response.json().catch(() => null))?.choices?.[0]?.message?.content;

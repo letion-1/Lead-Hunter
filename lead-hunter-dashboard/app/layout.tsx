@@ -6,10 +6,14 @@ import { DEFAULT_THEME, THEME_IDS, THEME_KEY } from "./components/themes";
 export const metadata: Metadata = {
   title: "INTRIGUE Lead Hunter",
   description: "Business acquisition intelligence dashboard",
+  // Added to an iPhone's home screen, it opens full screen under this name.
+  appleWebApp: { capable: true, title: "Lead Hunter", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {
   themeColor: "#0b1526",
+  // Lets the page know how much room the iPhone's home bar needs (env(safe-area-inset-bottom)).
+  viewportFit: "cover",
 };
 
 // Applies the palette chosen in Settings > Appearance before the first paint, so pages never flash.

@@ -57,6 +57,14 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 CREATE INDEX IF NOT EXISTS audit_log_workspace ON audit_log (workspace_id, id);
 
+-- "Forgot password": one-time links emailed to the account's own address. Only a hash is stored.
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS login_attempts (
   key        TEXT NOT NULL,            -- lower-cased email
   at         TEXT NOT NULL

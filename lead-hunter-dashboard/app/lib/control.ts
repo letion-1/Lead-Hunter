@@ -13,6 +13,8 @@ export type Member = { user_id: number; email: string; name: string; role: Role;
 
 const SESSION_DAYS = 14;
 const INVITE_DAYS = 7;
+const RESET_MINUTES = 30;
+const MAX_RESETS = 3; // links per email, per hour
 const MAX_FAILED_LOGINS = 10; // per email, per 15 minutes
 
 /** Where all workspaces live: next to the default database (lead_data/ normally). */
@@ -262,6 +264,60 @@ export async function signIn(email: string, password: string): Promise<{ user: U
   await db.run("DELETE FROM login_attempts WHERE key = ?", [address]);
   await db.run("UPDATE users SET last_login_at = ? WHERE id = ?", [now(), user.id]);
   return { user };
+}
+
+// ------------------------------------------------------------------ passwords: forgotten or changed
+/**
+ * A one-time link token for a forgotten password, or null when there is no such account or it
+ * asked too often. The caller must answer the visitor the same way in every case.
+ */
+export async function startPasswordReset(email: string): Promise<{ token: string; user: UserRow } | null> {
+  const user = await userByEmail(email);
+  if (!user?.password_hash) return null;
+  const db = await controlDb();
+  const key = `reset:${user.email}`;
+  const since = new Date(Date.now() - 60 * 60_000).toISOString();
+  const asked = await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM login_attempts WHERE key = ? AND at > ?", [key, since]);
+  if (Number(asked?.n || 0) >= MAX_RESETS) return null;
+  await db.run("INSERT INTO login_attempts (key, at) VALUES (?, ?)", [key, now()]);
+  await db.run("DELETE FROM password_resets WHERE expires_at < ?", [now()]);
+  const token = randomBytes(32).toString("base64url");
+  await db.run("INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+    [hash(token), user.id, now(), new Date(Date.now() + RESET_MINUTES * 60_000).toISOString()]);
+  return { token, user };
+}
+export async function readPasswordReset(token: string): Promise<{ user_id: number; email: string } | null> {
+  if (!token || token.length > 200) return null;
+  const row = await (await controlDb()).get<{ user_id: number; email: string; expires_at: string }>(
+    "SELECT r.user_id, r.expires_at, u.email FROM password_resets r JOIN users u ON u.id = r.user_id WHERE r.token_hash = ?", [hash(token)]);
+  return row && row.expires_at > now() ? { user_id: Number(row.user_id), email: row.email } : null;
+}
+/** Store a new password. Every device is signed out and every open reset link stops working. */
+async function setPassword(userId: number, email: string, password: string): Promise<void> {
+  const db = await controlDb();
+  await db.run("UPDATE users SET password_hash = ? WHERE id = ?", [hashPassword(password), userId]);
+  await db.run("DELETE FROM sessions WHERE user_id = ?", [userId]);
+  await db.run("DELETE FROM password_resets WHERE user_id = ?", [userId]);
+  await db.run("DELETE FROM login_attempts WHERE key = ?", [normalEmail(email)]);
+}
+export async function finishPasswordReset(token: string, password: string): Promise<{ id: number; email: string }> {
+  const problem = passwordProblem(password);
+  if (problem) throw new Error(problem);
+  const reset = await readPasswordReset(token);
+  // Deleting the link is what claims it, so two clicks at once cannot both use it.
+  if (!reset || !(await (await controlDb()).run("DELETE FROM password_resets WHERE token_hash = ?", [hash(token)])).changes) {
+    throw new Error("This link has expired or was already used. Ask for a new one.");
+  }
+  await setPassword(reset.user_id, reset.email, password);
+  return { id: reset.user_id, email: reset.email };
+}
+export async function changePassword(email: string, current: string, password: string): Promise<{ id: number }> {
+  const problem = passwordProblem(password);
+  if (problem) throw new Error(problem);
+  const checked = await signIn(email, current);
+  if ("error" in checked) throw new Error(checked.error.startsWith("Wrong") ? "The current password is wrong." : checked.error);
+  await setPassword(checked.user.id, checked.user.email, password);
+  return { id: checked.user.id };
 }
 
 export async function createSession(userId: number, workspaceId?: number): Promise<string> {

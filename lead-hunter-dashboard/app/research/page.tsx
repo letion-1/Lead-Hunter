@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { showOnPhone } from "../components/show-on-phone";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { statusLabel, statusTone } from "../components/status-labels";
 
@@ -89,7 +90,7 @@ export default function ResearchPage() {
             <option value="evidence_only">Evidence collected</option>
           </select>
           <div className="lead-list">{filtered.map(lead => <button className={"lead-item " + (leadId === lead.lead_number ? "selected" : "")}
-            type="button" key={lead.lead_number} onClick={() => { setLeadId(lead.lead_number); setView("summary"); setError(""); setMessage(""); }}>
+            type="button" key={lead.lead_number} onClick={() => { setLeadId(lead.lead_number); setView("summary"); setError(""); setMessage(""); showOnPhone(".detail-panel"); }}>
               <span className="lead-name">{lead.company}</span>
               <span className="lead-meta">{lead.website || "No website listed"}</span>
               <span className={`status-pill status-${statusTone(data?.results[lead.lead_number]?.ai_status || lead.ai_status)}`}>{statusLabel(data?.results[lead.lead_number]?.ai_status || lead.ai_status)}</span>

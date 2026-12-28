@@ -23,6 +23,7 @@ export const SETTINGS: Spec[] = [
   { key: "INVOICE_BANK", label: "Bank details for payment: account holder, IBAN, BIC (use \\n between lines)", group: "Website clients" },
   { key: "INVOICE_SMALL_BUSINESS", label: "Kleinunternehmer under §19 UStG, no VAT on invoices (1 = yes)", group: "Website clients" },
   { key: "OPENROUTER_API_KEY", label: "OpenRouter API key (AI wording and research)", group: "AI", secret: true },
+  { key: "FAL_KEY", label: "fal.ai key (fixes lip sync in the Editing studio)", group: "AI", secret: true },
   { key: "UNSPLASH_ACCESS_KEY", label: "Unsplash Access Key (free; photos on demo websites)", group: "Websites", secret: true },
   { key: "PAGESPEED_API_KEY", label: "Google PageSpeed key (free; phone speed check on Websites)", group: "Websites", secret: true },
   { key: "DEMO_REQUEST_ALERT", label: "Email me when an owner asks for their website (to your connected Outlook mailbox; 0 = off)", group: "Outreach", advanced: true },

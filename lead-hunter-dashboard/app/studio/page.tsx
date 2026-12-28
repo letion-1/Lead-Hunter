@@ -3,19 +3,26 @@
 // the shots, make a still picture per shot (cheap), animate each picture into a clip
 // (Seedance), then join, caption, add music and upscale. Every paid step shows its price
 // first and only runs after you confirm it.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MAX_CAPTION, quotedLyrics, shotCaption } from "../lib/video-captions";
 import WorkspaceSidebar from "../components/workspace-sidebar";
-import QuickCreate, { shrink, type QuickData, type QuickProject } from "./quick-create";
+import { MAX_PHOTOS } from "../lib/video-presets";
+import Editor, { type EditProject } from "./editor";
+import Gallery from "./gallery";
+import VoiceStudio from "./voice";
+import QuickCreate, { shrink, type QuickData, type QuickProject, type QuickSeed } from "./quick-create";
 
 type AssetState = "none" | "making" | "ready" | "failed";
 type Asset = { file: string; state: AssetState; error: string; cost: number; prompt: string };
 type Shot = { id: string; beat: string; camera: string; seconds: number; caption: string; still_prompt: string; still: Asset; clip: Asset };
 type Settings = { aspect: string; resolution: string; model: string; audio: boolean; style: string; sound: "clip" | "music" | "both" | "none" | "song";
   music: string; music_volume: number; captions: boolean; upscale: boolean;
-  song: string; song_name: string; song_seconds: number; song_start: number; song_length: number; faces: string[]; lipsync: boolean };
+  song: string; song_name: string; song_seconds: number; song_start: number; song_length: number; vocals: string; vocals_name: string; voice: string; voice_name: string; voice_seconds: number; faces: string[]; lipsync: boolean };
 type Project = {
   id: number; batch: string; title: string; brief: string; source: string; settings: Settings; shots: Shot[]; spent_usd: number; created_at: string; busy: boolean;
-  finish: { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean };
+  finish: { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean;
+    up?: { state: AssetState; error: string; file: string; note: string; seconds: number; width: number; height: number; from: "final" | "own";
+      own: { file: string; name: string; seconds: number; width: number; height: number } | null } };
   events: { id: number; action: string; actor: string; detail: string; cost_usd: number; created_at: string }[];
 };
 type Preset = { id: string; label: string; hint: string };
@@ -24,9 +31,9 @@ type Model = { id: string; label: string; resolutions: string[]; min: number; ma
 type Payload = {
   projects: Project[]; models: Model[]; image_models: { id: string; label: string }[];
   presets: { camera: Preset[]; styles: Preset[]; recipes: Recipe[]; aspects: { id: string; label: string }[] };
-  setup: { enabled: boolean; ai: boolean; live_prices: boolean; video_model: string; still_model: string; still_cost: number; max_spend: number; admin: boolean; worker_jobs: number };
+  setup: { enabled: boolean; ai: boolean; live_prices: boolean; video_model: string; still_model: string; still_cost: number; max_spend: number; admin: boolean; lips: boolean; worker_jobs: number };
 };
-type Step = "stills" | "clips" | "finish";
+type Step = "stills" | "clips" | "finish" | "upscale";
 type Quote = { action: Step; shots: string[]; lines: { label: string; usd: number }[]; total_usd: number; hash: string; blocker: string | null; note: string };
 
 const headers = { "Content-Type": "application/json", "x-intrigue-local": "1" };
@@ -38,7 +45,7 @@ async function call(body: object) {
 }
 const usd = (n: number) => `$${n.toFixed(2)}`;
 const media = (project: Project, file: string) => `/api/video/media?id=${project.id}&file=${encodeURIComponent(file)}`;
-const STEP_LABEL: Record<Step, string> = { stills: "Make pictures", clips: "Animate", finish: "Finish video" };
+const STEP_LABEL: Record<Step, string> = { stills: "Make pictures", clips: "Animate", finish: "Finish video", upscale: "Upscale" };
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
 function editable(p: Project) {
@@ -68,7 +75,7 @@ function stateText(asset: Asset, what: string) {
   return "";
 }
 
-function ProjectCard({ project, data, onChange, setError }: { project: Project; data: Payload; onChange: () => Promise<void>; setError: (e: string) => void }) {
+function ProjectCard({ project, data, onChange, onEdit, setError }: { project: Project; data: Payload; onChange: () => Promise<void>; onEdit: () => void; setError: (e: string) => void }) {
   const original = useMemo(() => editable(project), [project]);
   const [edits, setEdits] = useState<Edits>(original);
   const [busy, setBusy] = useState(false);
@@ -112,22 +119,91 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
     await act({ action: "run", step: quote.action, shots: quote.shots, quote_hash: quote.hash, confirm: true });
     setQuote(null);
   }
-  async function upload(file: File | undefined, to: "music" | "song" | "face" = "music") {
+  async function upload(file: File | undefined, to: "music" | "song" | "vocals" = "music") {
     if (!file) return;
-    setBusy(true); setError(""); setNote(to === "song" ? "Uploading the song…" : "");
+    setBusy(true); setError(""); setNote(to === "song" ? "Uploading the song…" : to === "vocals" ? "Uploading the vocals…" : "");
     try {
       await save();
       const form = new FormData();
       form.set("id", String(project.id));
-      if (to === "face") form.set("file", await shrink(file), "photo.jpg"); else form.set("file", file);
-      const response = await fetch(`/api/video/${to}`, { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
+      form.set("file", file);
+      if (to === "vocals") form.set("part", "vocals");
+      const response = await fetch(`/api/video/${to === "vocals" ? "song" : to}`, { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
       const json = await response.json().catch(() => ({ error: response.status === 413 ? "The file is too large." : "Upload failed" }));
       if (!response.ok) throw new Error(json.error || "Upload failed");
       setNote(json.note || "Added.");
       await onChange();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
+  async function uploadPhotos(files: File[]) {
+    const room = MAX_PHOTOS - project.settings.faces.length;
+    if (!files.length) return;
+    setBusy(true); setError(""); setNote("");
+    let added = 0;
+    try {
+      await save();
+      for (const file of files.slice(0, room)) {
+        setNote(`Uploading photo ${added + 1} of ${Math.min(files.length, room)}…`);
+        const form = new FormData();
+        form.set("id", String(project.id));
+        form.set("file", await shrink(file), "photo.jpg");
+        const response = await fetch("/api/video/face", { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
+        const json = await response.json().catch(() => ({ error: response.status === 413 ? "The photo is too large." : "Upload failed" }));
+        if (!response.ok) throw new Error(json.error || "Upload failed");
+        added++;
+      }
+      // Shown at the top of the page: this card is drawn afresh once its photos change.
+      if (files.length > room) setError(`${added} photo${added === 1 ? "" : "s"} added, ${files.length - room} left out: the limit is ${MAX_PHOTOS}.`);
+    } catch (e) { setError(`${(e as Error).message}${added ? ` (${added} photo${added === 1 ? "" : "s"} added before that.)` : ""}`); }
+    finally { await onChange().catch(() => undefined); setBusy(false); }
+  }
+  async function uploadPicture(shotId: string, file: File | undefined) {
+    if (!file) return;
+    setBusy(true); setError(""); setNote("Uploading the picture…");
+    try {
+      await save();
+      const form = new FormData();
+      form.set("id", String(project.id));
+      form.set("shot", shotId);
+      form.set("file", await shrink(file), "picture.jpg");
+      const response = await fetch("/api/video/picture", { method: "POST", headers: { "x-intrigue-local": "1" }, body: form });
+      const json = await response.json().catch(() => ({ error: response.status === 413 ? "The picture is too large." : "Upload failed" }));
+      if (!response.ok) throw new Error(json.error || "Upload failed");
+      setNote(json.note || "Added.");
+      await onChange();
+    } catch (e) { setNote(""); setError((e as Error).message); } finally { setBusy(false); }
+  }
+  /** Your own finished video, to upscale. Large files go straight to storage; the dashboard then checks what arrived. */
+  async function uploadOwn(file: File | undefined) {
+    if (!file) return;
+    setBusy(true); setError(""); setQuote(null); setNote("Uploading your video. Keep this page open…");
+    try {
+      const post = async (init: RequestInit) => {
+        const response = await fetch("/api/video/upscale", { method: "POST", ...init });
+        const json = await response.json().catch(() => ({ error: response.status === 413 ? "The video is too large." : "Upload failed" }));
+        if (!response.ok) throw new Error(json.error || "Upload failed");
+        return json;
+      };
+      const target = await post({ headers, body: JSON.stringify({ id: project.id, size: file.size }) });
+      if (target.url) {
+        const sent = await fetch(target.url, { method: "PUT", headers: { "Content-Type": "video/mp4" }, body: file });
+        if (!sent.ok) throw new Error(`The video could not be uploaded (${sent.status}). Try again.`);
+        await post({ headers, body: JSON.stringify({ id: project.id, file: target.file, name: file.name }) });
+      } else {
+        const form = new FormData();
+        form.set("id", String(project.id));
+        form.set("file", file);
+        await post({ headers: { "x-intrigue-local": "1" }, body: form });
+      }
+      // Straight on to the price: adding the video is only the first half of the click.
+      const json = await call({ id: project.id, action: "quote", step: "upscale", shots: ["own"] });
+      setNote(""); setQuote(json.quote);
+    } catch (e) { setNote(""); setError((e as Error).message); }
+    finally { await onChange().catch(() => undefined); setBusy(false); }
+  }
+  const up = project.finish.up;
   const music = Boolean(project.settings.song);
+  const withoutCaption = edits.shots.flatMap((s, n) => shotCaption(s, music) ? [] : [n + 1]);
   const songStart = Number(edits.settings.song_start) || 0;
   const spans = edits.shots.map((_, n) => {
     const start = songStart + edits.shots.slice(0, n).reduce((sum, s) => sum + Number(s.seconds || 0), 0);
@@ -190,18 +266,25 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
             onChange={e => set({ song_length: Number(e.target.value) })}/>
             <small className="muted">The AI plans shots for exactly this much. Your shots now: {totalSeconds} s.</small></label>
           <label className="studio-check"><input type="checkbox" checked={edits.settings.lipsync} onChange={e => set({ lipsync: e.target.checked })}/> Lip-sync every clip to its part of the song</label>
+          {edits.settings.lipsync && <label>Vocals only (optional, for closer lip sync)<input type="file" accept=".wav,.mp3,.m4a,audio/*" disabled={busy || project.busy}
+            onChange={e => void upload(e.target.files?.[0], "vocals")}/>
+            <small className="muted">The same song with only the voice. The lips follow it, and the finished video plays the full song.</small>
+            {project.settings.vocals && <small className="muted">{project.settings.vocals_name}{" "}
+              <audio src={media(project, project.settings.vocals)} controls preload="none"/>
+              <button type="button" className="proposal-secondary" disabled={busy || project.busy}
+                onClick={e => { e.preventDefault(); void act({ action: "save", project: { ...edits, settings: { ...edits.settings, vocals: "" } } }, "Vocals removed."); }}>Remove</button></small>}</label>}
         </>}
         <div className="span-all">
-          <strong>Face photos</strong> <small className="muted">({project.settings.faces.length}/4) 2 or 3 clear photos: front-on and slightly turned, good light, no sunglasses.</small>
+          <strong>Face and reference photos</strong> <small className="muted">({project.settings.faces.length}/{MAX_PHOTOS}) Start with 2 or 3 clear photos of the face: front-on and slightly turned, good light, no sunglasses. Then clothes, shoes, chains, logos or a car. Every picture and clip gets all of them.</small>
           <div className="proposal-actions">
             {project.settings.faces.map(f => <span key={f} style={{ display: "inline-flex", flexDirection: "column", gap: 4 }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={media(project, f)} alt="Face photo" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8 }}/>
+              <img src={media(project, f)} alt="Reference photo" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8 }}/>
               <button type="button" className="proposal-secondary" disabled={busy || project.busy}
                 onClick={() => void act({ action: "save", project: { ...edits, settings: { ...edits.settings, faces: project.settings.faces.filter(x => x !== f) } } }, "Photo removed.")}>Remove</button>
             </span>)}
-            {project.settings.faces.length < 4 && <label className="proposal-secondary">Add photo<input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy}
-              onChange={e => void upload(e.target.files?.[0], "face")}/></label>}
+            {project.settings.faces.length < MAX_PHOTOS && <label className="proposal-secondary">Add photos<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={busy}
+              onChange={e => { void uploadPhotos(Array.from(e.target.files || [])); e.target.value = ""; }}/></label>}
           </div>
         </div>
       </div>
@@ -231,7 +314,11 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
               <small className="muted">{cam?.hint}</small></label>
             <label>Seconds{model ? ` (${model.min}–${model.max})` : ""}<input type="number" min={model?.min || 3} max={model?.max || 30} value={shot.seconds}
               onChange={e => setShot(shot.id, { seconds: Number(e.target.value) })}/></label>
-            <label className="span-all">Caption on screen (optional)<input maxLength={120} value={shot.caption} onChange={e => setShot(shot.id, { caption: e.target.value })}/></label>
+            {music ? <label className="span-all">Lyrics on screen (one line per row, shown one after the other)
+              <textarea maxLength={MAX_CAPTION} style={{ minHeight: 90 }} value={shot.caption} placeholder={quotedLyrics(shot.beat) || "Type the words sung in this shot"}
+                onChange={e => setShot(shot.id, { caption: e.target.value })}/>
+              {!shot.caption.trim() && quotedLyrics(shot.beat) && <small className="muted">Left empty, it shows the lyrics from &quot;What happens&quot;, as in grey above.</small>}</label>
+              : <label className="span-all">Caption on screen (optional)<input maxLength={120} value={shot.caption} onChange={e => setShot(shot.id, { caption: e.target.value })}/></label>}
           </div>
           <details><summary className="muted">Picture prompt (advanced)</summary>
             <textarea maxLength={1500} style={{ minHeight: 70, width: "100%" }} placeholder="Leave empty to build it from 'What happens' and the style." value={shot.still_prompt}
@@ -239,6 +326,8 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
           <div className="proposal-actions">
             {saved && <button type="button" className="proposal-secondary" disabled={busy || project.busy} onClick={() => void price("stills", [shot.id])}>
               {saved.still.state === "ready" ? "New picture" : "Make picture"}</button>}
+            {saved && !project.busy && <label className="proposal-secondary">Use my own picture<input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy}
+              onChange={e => { void uploadPicture(shot.id, e.target.files?.[0]); e.target.value = ""; }}/></label>}
             {saved?.still.state === "ready" && <button type="button" className="proposal-secondary" disabled={busy || project.busy} onClick={() => void price("clips", [shot.id])}>
               {saved.clip.state === "ready" ? "Animate again" : "Animate this shot"}</button>}
             <button type="button" className="proposal-secondary" disabled={index === 0} onClick={() => move(index, -1)} aria-label="Move shot up">↑</button>
@@ -263,16 +352,48 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
           {project.settings.music && <small className="muted">Added. <audio src={media(project, project.settings.music)} controls preload="none"/></small>}</label>
         {project.settings.music && <label>Music volume<input type="range" min={0.05} max={1} step={0.05} value={edits.settings.music_volume}
           onChange={e => set({ music_volume: Number(e.target.value) })}/></label>}
-        <label className="studio-check"><input type="checkbox" checked={edits.settings.captions} onChange={e => set({ captions: e.target.checked })}/> Show the captions</label>
+        {!music && <label>Voice-over{project.settings.voice ? <small className="muted">{project.settings.voice_name} · {project.settings.voice_seconds} s{" "}
+          <audio src={media(project, project.settings.voice)} controls preload="none"/>
+          <button type="button" className="proposal-secondary" disabled={busy || project.busy}
+            onClick={e => { e.preventDefault(); void act({ action: "save", project: { ...edits, settings: { ...edits.settings, voice: "" } } }, "Voice-over removed."); }}>Remove</button></small>
+          : <small className="muted">Make one in the Voice tab at the top, in the accent you want, and pick this video under it.</small>}</label>}
+        <label className="studio-check"><input type="checkbox" checked={edits.settings.captions} onChange={e => set({ captions: e.target.checked })}/> {music ? "Show the lyrics on screen" : "Show the captions"}</label>
+        {edits.settings.captions && withoutCaption.length > 0 && <p className="ads-warning span-all">{withoutCaption.length === edits.shots.length
+          ? "No words will show: the caption box of every shot is empty. Fill it in under each shot above."
+          : `No words will show on shot ${withoutCaption.join(", ")}: the caption box is empty.`}</p>}
         <label className="studio-check"><input type="checkbox" checked={edits.settings.upscale} onChange={e => set({ upscale: e.target.checked })}/> Upscale 2x (sharper, e.g. 720p to 1440p; costs extra)</label>
       </div>
       {project.finish.state === "ready" && <div className="studio-final">
         <video src={media(project, project.finish.file)} controls playsInline preload="metadata" style={{ aspectRatio: project.settings.aspect.replace(":", "/") }}/>
         <p><a className="proposal-secondary" href={`${media(project, project.finish.file)}&download=1`}>Download MP4</a>{" "}
+          <button type="button" className="proposal-secondary" disabled={project.busy} onClick={onEdit}>Edit or fix lips</button>{" "}
           <span className="muted">{project.finish.seconds} s{project.finish.upscaled ? ", upscaled" : ""}. Ready for ads and, soon, for social posting.</span></p>
       </div>}
       {project.finish.state === "making" && <p className="approval-state">Putting the video together on your PC worker…</p>}
       {project.finish.state === "failed" && <p role="alert" className="error">{project.finish.error}</p>}
+    </div>
+
+    <div className="approval-panel">
+      <h3>Upscale a finished video</h3>
+      <p className="muted">Makes a video twice as sharp, e.g. 720p to 1440p. Use the one finished here, or your own (MP4 or MOV, up to 60 s and 50 MB). You see the price first.</p>
+      <div className="proposal-actions">
+        <button type="button" className="proposal-secondary" disabled={busy || project.busy || project.finish.state !== "ready" || project.finish.upscaled}
+          onClick={() => void price("upscale", ["final"])}>Upscale</button>
+        {busy || project.busy ? <button type="button" className="proposal-secondary" disabled>Use my own</button>
+          : <label className="proposal-secondary">Use my own<input type="file" accept="video/mp4,video/quicktime,.mp4,.mov" hidden
+            onChange={e => { void uploadOwn(e.target.files?.[0]); e.target.value = ""; }}/></label>}
+        {up?.own && <button type="button" className="proposal-secondary" disabled={busy || project.busy}
+          onClick={() => void price("upscale", ["own"])}>Upscale “{up.own.name}”</button>}
+      </div>
+      {project.finish.state !== "ready" && <small className="muted">“Upscale” works once this video is finished. “Use my own” works any time.</small>}
+      {quote?.action === "upscale" && <PriceCheck quote={quote} busy={busy} admin={data.setup.admin} onConfirm={() => void confirm()} onCancel={() => setQuote(null)}/>}
+      {up?.state === "making" && <p className="approval-state">Upscaling. This takes a few minutes…</p>}
+      {up?.state === "failed" && <p role="alert" className="error">{up.error}</p>}
+      {up?.file && <div className="studio-final">
+        <video src={media(project, up.file)} controls playsInline preload="metadata" style={{ aspectRatio: `${up.width}/${up.height}` }}/>
+        <p><a className="proposal-secondary" href={`${media(project, up.file)}&download=1`}>Download upscaled MP4</a>{" "}
+          <span className="muted">{up.width}x{up.height}, {up.seconds} s. {up.note}</span></p>
+      </div>}
     </div>
 
     <div className="proposal-actions studio-steps">
@@ -281,10 +402,10 @@ function ProjectCard({ project, data, onChange, setError }: { project: Project; 
       <button type="button" className="proposal-secondary" disabled={busy || project.busy || shotsWithStill === 0} onClick={() => void price("clips")}>2 · Animate</button>
       <button type="button" className="proposal-primary" disabled={busy || project.busy || shotsWithClip < project.shots.length} onClick={() => void price("finish")}>3 · Finish video</button>
     </div>
-    {quote && <PriceCheck quote={quote} busy={busy} admin={data.setup.admin} onConfirm={() => void confirm()} onCancel={() => setQuote(null)}/>}
+    {quote && quote.action !== "upscale" && <PriceCheck quote={quote} busy={busy} admin={data.setup.admin} onConfirm={() => void confirm()} onCancel={() => setQuote(null)}/>}
     {note && <p className="approval-state approval-ok">{note}</p>}
     <div><button type="button" className="proposal-secondary" disabled={busy || project.busy}
-      onClick={() => { if (window.confirm("Delete this video with its pictures and clips?")) void act({ action: "delete" }); }}>Delete video</button></div>
+      onClick={() => { if (window.confirm("Delete this video? Its pictures and clips stay in the Gallery, where you can delete them one by one.")) void act({ action: "delete", keep: true }); }}>Delete video</button></div>
     {project.events.length > 0 && <details><summary className="muted">History and costs</summary><ol className="approval-history">{project.events.map(e =>
       <li key={e.id}><strong>{e.action}</strong> · {new Date(e.created_at).toLocaleString()} · {e.actor} · {e.detail}{e.cost_usd ? ` · ${usd(e.cost_usd)}` : ""}</li>)}</ol></details>}
   </section>;
@@ -299,6 +420,10 @@ export default function StudioPage() {
   const [title, setTitle] = useState("");
   const [brief, setBrief] = useState("");
   const [style, setStyle] = useState("cinematic");
+  const [view, setView] = useState<"create" | "voice" | "edit" | "gallery">("create");
+  const [editing, setEditing] = useState(0);
+  const [seed, setSeed] = useState<QuickSeed | null>(null);
+  const advanced = useRef<HTMLDetailsElement>(null);
 
   const load = useCallback(async () => {
     const response = await fetch("/api/video", { cache: "no-store" });
@@ -308,6 +433,8 @@ export default function StudioPage() {
   useEffect(() => { void load().catch(e => setError(String(e))); }, [load]);
   const working = data?.projects.some(p => p.busy);
   const isQuick = (p: Project) => p.source.startsWith("quick:");
+  const isEdit = (p: Project) => p.source.startsWith("edit:");
+  const isShots = (p: Project) => !isQuick(p) && !isEdit(p);
   useEffect(() => {
     if (!working) return;
     const timer = window.setTimeout(() => void load(), 6000);
@@ -323,6 +450,27 @@ export default function StudioPage() {
       setTitle(""); setBrief("");
       await load();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  /** From the gallery: fill quick create with everything a past generation was made with. */
+  function reuse(from: Omit<QuickSeed, "key">) {
+    setSeed(old => ({ ...from, key: (old?.key || 0) + 1 }));
+    setView("create");
+    window.scrollTo({ top: 0 });
+  }
+  /** Open a gallery item or a project's finished video in the Editing studio. */
+  async function openEditor(from: { asset?: number; project?: number }) {
+    setError(""); setNote("Opening the Editing studio…");
+    try {
+      const { project } = await call({ action: "edit", ...from });
+      await load();
+      setEditing(project.id); setView("edit"); window.scrollTo({ top: 0 });
+    } catch (e) { setError((e as Error).message); window.scrollTo({ top: 0 }); } finally { setNote(""); }
+  }
+  function openProject(id: number) {
+    setView("create");
+    if (advanced.current) advanced.current.open = true;
+    requestAnimationFrame(() => document.getElementById(`video-${id}`)?.scrollIntoView({ block: "start" }));
   }
 
   const setup = data?.setup;
@@ -343,9 +491,21 @@ export default function StudioPage() {
           <p className="muted">To switch it on again: <a href="/settings">Settings</a> › Video studio › clear “Video studio on” or set it to 1.</p></div>
       </section>}
 
-      {data && setup && <QuickCreate data={data as unknown as QuickData} projects={data.projects.filter(isQuick) as unknown as QuickProject[]} onChange={load}/>}
+      <div className="quick-tabs studio-views" role="tablist" aria-label="Video studio">
+        {(["create", "voice", "edit", "gallery"] as const).map(v => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? "button-gold" : "proposal-secondary"}
+          onClick={() => setView(v)}>{v === "create" ? "Create" : v === "voice" ? "Voice" : v === "edit" ? "Edit" : "Gallery"}</button>)}
+      </div>
+      {view === "gallery" && data && <Gallery targets={data.projects.filter(isShots)} models={data.models} imageModels={data.image_models}
+        onReuse={reuse} onOpenProject={openProject} onEdit={asset => void openEditor({ asset })} onChange={load}/>}
+      {view === "voice" && data && setup && <VoiceStudio setup={{ admin: setup.admin, max_seconds: data.models.find(m => m.id === setup.video_model)?.max || 10 }}
+        targets={data.projects.filter(p => isShots(p) && !p.settings.song)} onReuse={reuse} onChange={load}/>}
+      {view === "edit" && data && setup && <Editor projects={data.projects.filter(isEdit) as unknown as EditProject[]} openId={editing} setup={setup} onOpen={setEditing} onChange={load}/>}
 
-      <details className="studio-advanced">
+      {/* Hidden, not removed, while the gallery is open: edits that are not saved yet stay. */}
+      <div hidden={view !== "create"}>
+      {data && setup && <QuickCreate key={seed?.key || 0} seed={seed} data={data as unknown as QuickData} projects={data.projects.filter(isQuick) as unknown as QuickProject[]} onChange={load}/>}
+
+      <details className="studio-advanced" ref={advanced}>
       <summary>Shot-by-shot videos (storyboard, music videos, joining clips)</summary>
       {setup && <section className="opp-run">
         <div><h2>How it works</h2></div>
@@ -373,8 +533,9 @@ export default function StudioPage() {
           <small className="muted">Creating is free. Prices appear before anything is made.</small></div>
       </section>}
 
-      {(data?.projects || []).filter(p => !isQuick(p)).map(p => <ProjectCard key={`${p.id}:${JSON.stringify(editable(p))}`} project={p} data={data!} onChange={load} setError={setError}/>)}
+      {(data?.projects || []).filter(isShots).map(p => <ProjectCard key={`${p.id}:${JSON.stringify(editable(p))}`} project={p} data={data!} onChange={load} onEdit={() => void openEditor({ project: p.id })} setError={setError}/>)}
       </details>
+      </div>
     </main>
   </div>;
 }

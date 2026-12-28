@@ -17,6 +17,7 @@ const tenant = await import("../app/lib/tenant.ts");
 const settings = await import("../app/lib/settings.ts");
 const guard = await import("../app/lib/local-request.ts");
 const authRoute = await import("../app/api/auth/route.ts");
+const mail = await import("../app/lib/password-email.ts");
 const workspaceRoute = await import("../app/api/workspace/route.ts");
 
 const PASSWORD = "correct horse battery";
@@ -36,7 +37,7 @@ async function hostedAsync<T>(work: () => Promise<T>): Promise<T> {
 
 beforeEach(async () => {
   const c = await control.controlDb();
-  await c.exec("DELETE FROM sessions; DELETE FROM invites; DELETE FROM memberships; DELETE FROM users; DELETE FROM login_attempts; DELETE FROM audit_log; DELETE FROM workspaces WHERE id <> 1;");
+  await c.exec("DELETE FROM sessions; DELETE FROM invites; DELETE FROM memberships; DELETE FROM users; DELETE FROM password_resets; DELETE FROM login_attempts; DELETE FROM audit_log; DELETE FROM workspaces WHERE id <> 1;");
 });
 after(async () => { db.closeDb(); control.closeControlDb(); rmSync(folder, { recursive: true, force: true }); });
 
@@ -73,6 +74,94 @@ describe("accounts", () => {
     assert.equal((await control.sessionTenant(session))?.role, "member");
     await control.removeMember(1, member.id, "owner");
     assert.equal((await control.sessionTenant(session)), null, "removing a member ends their sessions");
+  });
+});
+
+describe("passwords", () => {
+  const NEW = "a brand new password";
+  const signedUp = () => control.createFirstOwner("setup-token-0123456789", "o@x.de", "O", PASSWORD);
+
+  test("a forgotten password: the link works once, signs out other devices and lifts the lock", async () => {
+    const owner = await signedUp();
+    const old = await control.createSession(owner.id);
+    for (let i = 0; i < 10; i++) await control.signIn("o@x.de", "wrong password");
+    const first = (await control.startPasswordReset(" O@x.de "))!.token;
+    const second = (await control.startPasswordReset("o@x.de"))!.token;
+    await assert.rejects(() => control.finishPasswordReset(second, "short"), /10 characters/);
+    await control.finishPasswordReset(second, NEW);
+    assert.equal(await control.sessionTenant(old), null);
+    assert.ok("user" in await control.signIn("o@x.de", NEW));
+    assert.ok("error" in await control.signIn("o@x.de", PASSWORD));
+    await assert.rejects(() => control.finishPasswordReset(second, NEW), /expired or was already used/);
+    await assert.rejects(() => control.finishPasswordReset(first, NEW), /expired or was already used/, "older links stop too");
+  });
+
+  test("expired links, unknown emails and too many requests give nothing", async () => {
+    await signedUp();
+    assert.equal(await control.startPasswordReset("nobody@x.de"), null);
+    const { token } = (await control.startPasswordReset("o@x.de"))!;
+    await (await control.controlDb()).run("UPDATE password_resets SET expires_at = ?", ["2020-01-01T00:00:00.000Z"]);
+    assert.equal(await control.readPasswordReset(token), null);
+    await assert.rejects(() => control.finishPasswordReset(token, NEW), /expired/);
+    await control.startPasswordReset("o@x.de"); await control.startPasswordReset("o@x.de");
+    assert.equal(await control.startPasswordReset("o@x.de"), null, "three an hour");
+  });
+
+  test("the email goes to the account's own address, and only with Outlook connected", async () => {
+    await signedUp();
+    const sent: { to: string; body: string; keep?: boolean }[] = [];
+    const send = async (to: string, _s: string, body: string, _p?: typeof fetch, keep?: boolean) => { sent.push({ to, body, keep }); };
+    assert.equal(await mail.emailPasswordLink("o@x.de", ORIGIN, send), false);
+    assert.equal(sent.length, 0);
+    const connections = await import("../app/lib/connections.ts");
+    const home = control.tenantFor((await control.workspaceById(1))!, null, "owner");
+    await tenant.runAs(home, () => connections.writeConnection("microsoft.json", JSON.stringify({ account: "team@x.de" })));
+    try {
+      assert.equal(await mail.emailPasswordLink("nobody@x.de", ORIGIN, send), false);
+      assert.equal(await mail.emailPasswordLink("o@x.de", ORIGIN, send), true);
+    } finally { await tenant.runAs(home, () => connections.writeConnection("microsoft.json", null)); }
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, "o@x.de");
+    assert.equal(sent[0].keep, false, "no copy in the shared mailbox's Sent folder");
+    const token = /https:\/\/leads\.example\.com\/login\?reset=([\w-]+)/.exec(sent[0].body)![1];
+    assert.equal((await control.readPasswordReset(token))?.email, "o@x.de");
+  });
+
+  test("changing it needs the current one", async () => {
+    await signedUp();
+    await assert.rejects(() => control.changePassword("o@x.de", "not this one", NEW), /current password is wrong/);
+    await control.changePassword("o@x.de", PASSWORD, NEW);
+    assert.ok("user" in await control.signIn("o@x.de", NEW));
+  });
+
+  test("the sign-in page's route: a used link says so, a good one signs in", async () => hostedAsync(async () => {
+    await signedUp();
+    const { token } = (await control.startPasswordReset("o@x.de"))!;
+    assert.equal((await (await authRoute.GET(req(`/api/auth?reset=${token}`))).json()).reset.email, "o@x.de");
+    const done = await authRoute.POST(req("/api/auth", { body: { action: "reset_password", reset: token, password: NEW } }));
+    assert.equal(done.status, 200);
+    assert.equal((await control.sessionTenant(decodeURIComponent(cookieOf(done).split("=")[1])))?.user?.email, "o@x.de");
+    assert.equal((await (await authRoute.GET(req(`/api/auth?reset=${token}`))).json()).reset.email, "");
+    assert.equal((await authRoute.POST(req("/api/auth", { body: { action: "change_password", current: NEW, password: PASSWORD } }))).status, 401);
+  }));
+});
+
+describe("phone", () => {
+  test("every page is in the bottom bar or the menu, once", async () => {
+    const nav = await import("../app/components/navigation.ts");
+    const all = nav.navigation.flatMap(g => g.items.map(i => i.href)).sort();
+    assert.deepEqual([...nav.phoneBar.map(i => i.href), ...nav.phoneMenu.flatMap(g => g.items.map(i => i.href))].sort(), all);
+  });
+  test("videos are sent in parts when Safari asks for them", async () => {
+    const { mediaResponse } = await import("../app/lib/media-response.ts");
+    const ask = (range?: string) => mediaResponse(new Request(ORIGIN, { headers: range ? { range } : {} }), Buffer.from("0123456789"), { "Content-Type": "video/mp4" });
+    const part = ask("bytes=0-1");
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get("content-range"), "bytes 0-1/10");
+    assert.equal(await part.text(), "01");
+    assert.equal(await ask("bytes=-3").text(), "789");
+    assert.equal(ask("bytes=99-").status, 416);
+    assert.equal((await ask().text()).length, 10);
   });
 });
 

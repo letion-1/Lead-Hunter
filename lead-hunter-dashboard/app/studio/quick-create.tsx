@@ -1,9 +1,10 @@
 "use client";
-// Quick create, like Higgsfield: pick Picture or Video, write a prompt, add up to 4 photos
+// Quick create, like Higgsfield: pick Picture or Video, write a prompt, add up to 10 photos
 // (and, for a video, audio to lip-sync to), choose the model, length and format, see the
 // price, generate. Each result is a one-shot project on the server, so the spending limit,
 // prices and the worker are the same as for shot-by-shot videos.
 import { useRef, useState } from "react";
+import { MAX_PHOTOS } from "../lib/video-presets";
 
 type Asset = { file: string; state: "none" | "making" | "ready" | "failed"; error: string; cost: number };
 export type QuickProject = {
@@ -81,24 +82,28 @@ async function cutAudio(file: File, start: number, seconds: number): Promise<Blo
   }
 }
 
-export default function QuickCreate({ data, projects, onChange }: { data: QuickData; projects: QuickProject[]; onChange: () => Promise<void> }) {
-  const [kind, setKind] = useState<"image" | "video">("video");
-  const [prompt, setPrompt] = useState("");
-  const [photos, setPhotos] = useState<File[]>([]);
-  const [firstFrame, setFirstFrame] = useState(false);
-  const [audio, setAudio] = useState<File | null>(null);
-  const [audioStart, setAudioStart] = useState(0);
-  const [model, setModel] = useState(data.setup.video_model);
-  const [imageModel, setImageModel] = useState(data.image_models[0]?.id || data.setup.still_model);
+/** Something from the gallery to make again: fills the box. A new `key` starts it afresh. */
+export type QuickSeed = { key: number; kind: "image" | "video"; prompt: string; photos: File[]; firstFrame: boolean; audio: File | null; audioStart: number;
+  model: string; seconds: number; resolution: string; aspect: string; sound: boolean; note: string };
+
+export default function QuickCreate({ data, projects, onChange, seed }: { data: QuickData; projects: QuickProject[]; onChange: () => Promise<void>; seed?: QuickSeed | null }) {
+  const [kind, setKind] = useState<"image" | "video">(seed?.kind || "video");
+  const [prompt, setPrompt] = useState(seed?.prompt || "");
+  const [photos, setPhotos] = useState<File[]>(seed?.photos || []);
+  const [firstFrame, setFirstFrame] = useState(seed?.firstFrame || false);
+  const [audio, setAudio] = useState<File | null>(seed?.audio || null);
+  const [audioStart, setAudioStart] = useState(seed?.audioStart || 0);
+  const [model, setModel] = useState(seed?.kind === "video" && seed.model || data.setup.video_model);
+  const [imageModel, setImageModel] = useState(seed?.kind === "image" && seed.model || data.image_models[0]?.id || data.setup.still_model);
   const chosen = data.models.find(m => m.id === model) || data.models[0];
-  const [seconds, setSeconds] = useState(5);
-  const [resolution, setResolution] = useState("720p");
-  const [aspect, setAspect] = useState("9:16");
-  const [sound, setSound] = useState(true);
+  const [seconds, setSeconds] = useState(seed?.seconds || 5);
+  const [resolution, setResolution] = useState(seed?.resolution || "720p");
+  const [aspect, setAspect] = useState(seed?.aspect || "9:16");
+  const [sound, setSound] = useState(seed?.kind === "video" ? seed.sound : true);
   const [pending, setPending] = useState<{ id: number; quote: Quote } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(seed?.note || "");
   const promptBox = useRef<HTMLTextAreaElement>(null);
 
   /** Put "@imageN" into the prompt where the cursor is. */
@@ -190,7 +195,7 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
     </div>
 
     <div className="quick-photos">
-      <strong>Photos</strong> <small className="muted">up to 4. Click a photo to put its @image tag in the prompt, e.g. &quot;@image1 wearing the jacket from @image2&quot;</small>
+      <strong>Photos</strong> <small className="muted">up to {MAX_PHOTOS}. Click a photo to put its @image tag in the prompt, e.g. &quot;@image1 wearing the jacket from @image2&quot;</small>
       <div className="quick-thumbs">
         {photos.map((p, n) => <span key={`${p.name}${n}`} className="quick-thumb">
           <button type="button" className="quick-thumb-pick" title={`Insert @image${n + 1}`} disabled={Boolean(pending)} onClick={() => mention(n + 1)}>
@@ -200,17 +205,23 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
           </button>
           <button type="button" className="quick-thumb-remove" aria-label="Remove photo" disabled={Boolean(pending)} onClick={() => setPhotos(photos.filter((_, i) => i !== n))}>×</button>
         </span>)}
-        {photos.length < 4 && <label className="quick-add">+ Add<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={Boolean(pending)}
-          onChange={e => { setPhotos([...photos, ...Array.from(e.target.files || [])].slice(0, 4)); e.target.value = ""; }}/></label>}
+        {photos.length < MAX_PHOTOS && <label className="quick-add">+ Add<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={Boolean(pending)}
+          onChange={e => {
+            const all = [...photos, ...Array.from(e.target.files || [])];
+            setPhotos(all.slice(0, MAX_PHOTOS));
+            setError(all.length > MAX_PHOTOS ? `${all.length - MAX_PHOTOS} left out: the limit is ${MAX_PHOTOS} photos.` : "");
+            e.target.value = "";
+          }}/></label>}
       </div>
       {kind === "video" && photos.length > 0 && <label className="studio-check"><input type="checkbox" checked={firstFrame} disabled={Boolean(pending)}
         onChange={e => setFirstFrame(e.target.checked)}/> Start the video from the first photo</label>}
     </div>
 
     {kind === "video" && <div className="quick-audio">
-      <strong>Audio to lip-sync</strong> <small className="muted">optional: your song; only the part the video lasts is sent</small>
+      <strong>Audio to lip-sync</strong> <small className="muted">optional: your song, or a voice from the Voice tab; only the part the video lasts is sent</small>
       <div className="discovery-form">
-        <label>Song<input type="file" accept="audio/*,.wav,.mp3,.m4a" disabled={Boolean(pending)} onChange={e => setAudio(e.target.files?.[0] || null)}/></label>
+        <label>Song or voice<input type="file" accept="audio/*,.wav,.mp3,.m4a" disabled={Boolean(pending)} onChange={e => setAudio(e.target.files?.[0] || null)}/>
+          {audio && <small className="muted">{audio.name} <button type="button" className="quick-chip" disabled={Boolean(pending)} onClick={() => setAudio(null)}>Remove</button></small>}</label>
         {audio && <label>Start at (seconds)<input type="number" min={0} step={0.5} value={audioStart} disabled={Boolean(pending)}
           onChange={e => setAudioStart(Math.max(0, Number(e.target.value) || 0))}/>
           <small className="muted">Uses {audioStart}s to {audioStart + length}s of {audio.name}</small></label>}
@@ -267,7 +278,7 @@ export default function QuickCreate({ data, projects, onChange }: { data: QuickD
             <span className="proposal-actions">
               {asset?.state === "ready" && <a className="proposal-secondary" href={media(p.id, asset.file)} download>Download</a>}
               <button type="button" className="proposal-secondary" disabled={p.busy}
-                onClick={() => void discard(p.id).then(onChange)}>Delete</button>
+                onClick={() => { if (window.confirm("Delete this for good? It also leaves the gallery.")) void discard(p.id).then(onChange); }}>Delete</button>
             </span>
           </figcaption>
         </figure>;

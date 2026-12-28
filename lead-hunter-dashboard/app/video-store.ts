@@ -24,28 +24,42 @@ import path from "node:path";
 import { readCampaign } from "./ads-store";
 import { askJson, imageKind } from "./lib/ads-ai";
 import { database, now, reviewerName } from "./lib/db";
-import { diskPath, mediaToDisk, mediaType, readMedia, removeMedia, signedMediaUrl, uploadMedia } from "./lib/files";
-import { startJob } from "./lib/jobs";
+import { diskPath, mediaExists, mediaToDisk, mediaType, readMedia, removeMedia, signedMediaUrl, uploadMedia } from "./lib/files";
+import { openJobs, startJob, stopJob, usesWorker } from "./lib/jobs";
+import { patiently } from "./lib/retry";
 import { setting } from "./lib/settings";
 import {
-  clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, submitVideo, takesAudioReference, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
+  checkVideo, clipCost, dataUrl, dimensions, makeStill, maxSpend, round, stillCost, stillModelId, submitVideo, takesAudioReference, UPSCALE_FACTOR, UPSCALE_MODEL, upscaleCost, videoModelId,
   videoModels, waitForVideo, type Resolution, type VideoModel,
 } from "./lib/video-ai";
-import { cutSong, finish as finishEdit, stitch, type Sound } from "./lib/video-edit";
-import { CAMERA, camera, isAspect, LIP_SYNC, motionPrompt, openingFromReference, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
+import { cleanCaption, shotCaption, timedCaptions } from "./lib/video-captions";
+import { cutSong, finish as finishEdit, probe, stitch, type Sound } from "./lib/video-edit";
+import { CAMERA, camera, isAspect, LIP_SYNC, MAX_PHOTOS, motionPrompt, openingFromReference, photoLimit, recipe, stillPrompt, STYLES, type Aspect } from "./lib/video-presets";
+import { assetsOf, filesOf, forgetAssets, keepGenerations, readAsset, recordGeneration, releaseFiles } from "./video-gallery";
+import { editFiles, editOf, editQuote, isEditStep, keepEdit, runEdit, type EditState, type EditStep } from "./video-editor";
+import type { Speech } from "./video-voice";
+import { upscaleFiles, upscaleOf, upscaleQuote, upscaleVideo, type Upscale } from "./video-upscale";
 
 type Fetch = typeof fetch;
 export type AssetState = "none" | "making" | "ready" | "failed";
 export type Asset = { file: string; state: AssetState; error: string; cost: number; prompt: string; started: string;
   /** Music videos: where in the song this clip was lip-synced (seconds), or -1. */
-  song_at?: number };
+  song_at?: number;
+  /** A clip the video service was asked (and paid) for but that is not saved here yet, so trying again picks it up. */
+  job?: { id: string; key: string; at: string } };
 export type Shot = { id: string; beat: string; camera: string; seconds: number; caption: string; still_prompt: string; still: Asset; clip: Asset };
 export type VideoSettings = {
   aspect: Aspect; resolution: Resolution; model: string; audio: boolean; style: string;
   sound: Sound; music: string; music_volume: number; captions: boolean; upscale: boolean;
   /** Music videos: the artist's song, its length, where the video starts in it and how much of it to use (0 = to the end). */
   song: string; song_name: string; song_seconds: number; song_start: number; song_length: number;
-  /** Up to 4 photos of the artist's face, used for every still and clip. */
+  /** Optional: the same song with only the voice in it. The lips follow it; the finished video plays the song. */
+  vocals: string; vocals_name: string;
+  /** A voice from the Voice tab (video-voice.ts), spoken over the finished video. */
+  voice: string; voice_name: string; voice_seconds: number;
+  /** Only on the voice's own row: what it was made from. */
+  speech?: Speech;
+  /** Up to MAX_PHOTOS photos (the artist's face, clothes, logos, a car), used for every still and clip. */
   faces: string[];
   /** Send each clip its piece of the song so the lips match the vocals. */
   lipsync: boolean;
@@ -54,18 +68,23 @@ export type VideoSettings = {
   /** Quick pictures: the picture model; quick videos: start from the first photo; the audio was already cut to length. */
   image_model: string; first_frame: boolean; song_cut: boolean;
 };
-export type Finish = { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean; started: string };
+export type Finish = { state: AssetState; error: string; file: string; cost: number; seconds: number; upscaled: boolean; started: string;
+  /** The upscaled copy of this video, or of one of the person's own (video-upscale.ts). */
+  up?: Upscale;
+  /** The Editing studio (video-editor.ts): the versions of the video being edited. */
+  edit?: EditState };
 export type Project = {
   id: number; batch: string; title: string; brief: string; source: string; settings: VideoSettings; shots: Shot[]; finish: Finish;
   spent_usd: number; created_at: string; updated_at: string;
 };
 export type VideoEvent = { id: number; project_id: number; action: string; actor: string; detail: string; cost_usd: number; created_at: string };
-export type Action = "stills" | "clips" | "finish";
+export type Action = "stills" | "clips" | "finish" | "upscale" | EditStep;
 export type Quote = { action: Action; shots: string[]; lines: { label: string; usd: number }[]; total_usd: number; hash: string; blocker: string | null; note: string };
 
 export const MAX_SHOTS = 30;
-export const MAX_FACES = 4;
 const STUCK_MINUTES = 45;
+/** A worker tells the queue it is alive every few minutes; after this long without a word it is gone. */
+const WORKER_LOST_MINUTES = 12;
 const FILE = /^video\/[a-z0-9]{12}\/[a-z0-9-]{1,48}\.(png|jpg|webp|mp4|mp3|m4a|wav)$/;
 export const validVideoFile = (file: string) => FILE.test(file);
 /** On unless switched off with VIDEO_STUDIO_ENABLED = 0. Every paid step still needs a confirmed price. */
@@ -74,7 +93,7 @@ export const studioEnabled = () => (setting("VIDEO_STUDIO_ENABLED") || "1").trim
 const blankAsset = (): Asset => ({ file: "", state: "none", error: "", cost: 0, prompt: "", started: "" });
 const DEFAULTS: VideoSettings = {
   aspect: "9:16", resolution: "720p", model: "", audio: true, style: "cinematic", sound: "clip", music: "", music_volume: 0.8, captions: true, upscale: false,
-  song: "", song_name: "", song_seconds: 0, song_start: 0, song_length: 0, faces: [], lipsync: true,
+  song: "", song_name: "", song_seconds: 0, song_start: 0, song_length: 0, vocals: "", vocals_name: "", voice: "", voice_name: "", voice_seconds: 0, faces: [], lipsync: true,
   quick: "", image_model: "", first_frame: false, song_cut: false,
 };
 const parse = <T>(value: unknown, fallback: T): T => { try { return (JSON.parse(String(value)) as T) ?? fallback; } catch { return fallback; } };
@@ -94,6 +113,8 @@ function asProject(row: unknown): Project {
   if (!Array.isArray(settings.faces)) settings.faces = [];
   const shots = parse<Shot[]>(r.shots, []).map(s => ({ ...s, still: settle({ ...blankAsset(), ...s.still }), clip: settle({ ...blankAsset(), ...s.clip }) }));
   const finish = settle({ state: "none", error: "", file: "", cost: 0, seconds: 0, upscaled: false, started: "", ...parse<Partial<Finish>>(r.finish, {}) } as Finish);
+  if (finish.up) finish.up = settle(finish.up);
+  if (finish.edit) finish.edit = settle(finish.edit);
   return { ...(r as unknown as Project), id: Number(r.id), spent_usd: Number(r.spent_usd) || 0, settings, shots, finish };
 }
 
@@ -102,19 +123,33 @@ export async function readProject(id: number): Promise<Project | null> {
   return row ? asProject(row) : null;
 }
 export async function listProjects(limit = 30): Promise<Project[]> {
-  return (await database().all("SELECT * FROM video_projects ORDER BY id DESC LIMIT ?", [limit])).map(asProject);
+  return (await database().all("SELECT * FROM video_projects WHERE source NOT LIKE 'voice:%' ORDER BY id DESC LIMIT ?", [limit])).map(asProject);
+}
+/** For the studio page: the newest videos and, separately, the newest quick items, so many quick ones never push a video off the page. Edits too. */
+export async function studioProjects(limit = 30): Promise<Project[]> {
+  const rows = await Promise.all(["source NOT LIKE 'quick:%' AND source NOT LIKE 'edit:%' AND source NOT LIKE 'voice:%'", "source LIKE 'quick:%'", "source LIKE 'edit:%'"].map(which =>
+    database().all(`SELECT * FROM video_projects WHERE ${which} ORDER BY id DESC LIMIT ?`, [limit])));
+  return rows.flat().map(asProject).sort((a, b) => b.id - a.id);
+}
+/** The videos open in the Editing studio, newest first. */
+export async function listEdits(limit = 200): Promise<Project[]> {
+  return (await database().all("SELECT * FROM video_projects WHERE source LIKE 'edit:%' ORDER BY id DESC LIMIT ?", [limit])).map(asProject);
+}
+/** Every project, for filling the gallery. */
+export async function allProjects(): Promise<Project[]> {
+  return (await database().all("SELECT * FROM video_projects ORDER BY id")).map(asProject);
 }
 export async function events(id: number): Promise<VideoEvent[]> {
   return (await database().all("SELECT * FROM video_events WHERE project_id = ? ORDER BY id DESC LIMIT 20", [id]))
     .map(r => ({ ...(r as object), cost_usd: Number((r as { cost_usd: unknown }).cost_usd) || 0 }) as VideoEvent);
 }
-async function event(id: number, action: "CONFIRMED" | "DONE" | "FAILED", detail: string, cost = 0): Promise<void> {
+export async function event(id: number, action: "CONFIRMED" | "DONE" | "FAILED", detail: string, cost = 0): Promise<void> {
   await database().run("INSERT INTO video_events (project_id, action, actor, detail, cost_usd, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     [id, action, reviewerName(), detail.slice(0, 500), round(cost), now()]);
 }
 
 /** Change a project from fresh data, inside a transaction (jobs and people edit at the same time). */
-async function change(id: number, edit: (project: Project) => void, spent = 0): Promise<Project | null> {
+export async function change(id: number, edit: (project: Project) => void, spent = 0): Promise<Project | null> {
   return database().tx(async db => {
     const row = await db.get(`SELECT * FROM video_projects WHERE id = ?${db.dialect === "postgres" ? " FOR UPDATE" : ""}`, [id]);
     if (!row) return null;
@@ -156,7 +191,7 @@ export async function createProject(input: CreateInput, extra: { source?: string
 export type QuickInput = { kind?: unknown; prompt?: unknown; aspect?: unknown; model?: unknown; image_model?: unknown;
   seconds?: unknown; resolution?: unknown; audio?: unknown; first_frame?: unknown };
 /**
- * Quick create, like Higgsfield: one picture or one video from a prompt and up to 4 photos.
+ * Quick create, like Higgsfield: one picture or one video from a prompt and up to 10 photos.
  * It is a project with one shot, so prices, the spending limit and the worker work as for
  * every other video. Photos and audio are uploaded to it next (face and song routes).
  */
@@ -204,7 +239,7 @@ export async function fromAd(campaignId: number, adId: string): Promise<Project>
   return (await readProject(project.id)) as Project;
 }
 
-async function saveMedia(file: string, data: Buffer): Promise<void> {
+export async function saveMedia(file: string, data: Buffer): Promise<void> {
   const disk = diskPath(file);
   await mkdir(path.dirname(disk), { recursive: true });
   await writeFile(disk, data);
@@ -240,16 +275,48 @@ export async function storyboard(id: number, http: Fetch = fetch): Promise<Proje
     .map((s, n) => newShot(n + 1, text(s.beat, 600), String(s.camera || ""), Number(s.seconds) || 5, music ? "" : text(s.caption, 120))).filter(s => s.beat);
   if (!planned.length) throw new Error("The AI did not plan usable shots. Try again or write them yourself.");
   if (music) fitToSong(planned, length);
+  await keepGenerations([project]);
   const updated = await change(id, p => {
-    for (const shot of p.shots) for (const file of [shot.still.file, shot.clip.file]) if (validVideoFile(file)) void removeMedia(file);
     p.shots = planned;
     if (typeof raw.title === "string" && raw.title.trim() && (!p.title || p.title === "New video")) p.title = text(raw.title, 100);
   });
+  await releaseFiles(project.shots.flatMap(s => [s.still.file, s.clip.file]));
   return updated as Project;
 }
 
 // ------------------------------------------------------------------ editing
-export const busy = (project: Project) => project.finish.state === "making" || project.shots.some(s => s.still.state === "making" || s.clip.state === "making");
+export const busy = (project: Project) => project.finish.state === "making" || project.finish.up?.state === "making" || project.finish.edit?.state === "making" || project.shots.some(s => s.still.state === "making" || s.clip.state === "making");
+
+const STOPPED = "The connection or the worker stopped before this was finished. Try again.";
+const STOPPED_CLIP = `${STOPPED} If you change nothing in the shot or the photos, a clip that was already paid for is picked up, not charged again.`;
+/**
+ * Hosted mode: free a project whose step is no longer being worked on. A step counts as
+ * running while its queue job is waiting or its worker is alive. When the job ended without
+ * saving its result (connection lost) or the worker went quiet, the step is marked failed
+ * at once instead of blocking every button until STUCK_MINUTES have passed.
+ */
+export async function releaseStopped(project: Project): Promise<Project> {
+  if (!usesWorker() || !busy(project)) return project;
+  const at = Date.now();
+  const assets = [project.finish, ...(project.finish.up ? [project.finish.up] : []), ...(project.finish.edit ? [project.finish.edit] : []), ...project.shots.flatMap(s => [s.still, s.clip])].filter(a => a.state === "making");
+  // The queue job is added just after the shots are marked, so a step that only just started is left alone.
+  if (assets.some(a => at - new Date(a.started || 0).getTime() < 60_000)) return project;
+  const jobs = (await openJobs("video_studio")).filter(job => Number(parse<{ id?: unknown }>(job.payload, {}).id) === project.id);
+  const lost = jobs.filter(job => job.status === "running" && at - new Date(job.started_at || 0).getTime() > WORKER_LOST_MINUTES * 60_000);
+  if (lost.length < jobs.length) return project;
+  for (const job of lost) await stopJob(Number(job.id), "The worker stopped before finishing.");
+  const seen = new Set(assets.map(a => a.started));
+  const stopped = (a: { state: AssetState; started: string }) => a.state === "making" && seen.has(a.started);
+  return (await change(project.id, p => {
+    if (stopped(p.finish)) p.finish = { ...p.finish, state: "failed", error: STOPPED };
+    if (p.finish.up && stopped(p.finish.up)) p.finish.up = { ...p.finish.up, state: "failed", error: `${STOPPED} An upscale that was already paid for is picked up, not charged again.` };
+    if (p.finish.edit && stopped(p.finish.edit)) p.finish.edit = { ...p.finish.edit, state: "failed", error: `${STOPPED} A lip-sync fix that was already sent is picked up, not charged again.` };
+    for (const shot of p.shots) {
+      if (stopped(shot.still)) shot.still = { ...shot.still, state: "failed", error: STOPPED };
+      if (stopped(shot.clip)) shot.clip = { ...shot.clip, state: "failed", error: STOPPED_CLIP };
+    }
+  })) || project;
+}
 
 /** Apply a person's edits: only known fields, within limits. Made pictures and clips stay. */
 export function applyEdits(project: Project, edits: Record<string, unknown>): Project {
@@ -267,6 +334,7 @@ export function applyEdits(project: Project, edits: Record<string, unknown>): Pr
   if (typeof s.captions === "boolean") next.settings.captions = s.captions;
   if (typeof s.upscale === "boolean") next.settings.upscale = s.upscale;
   if (s.music === "") next.settings.music = "";
+  if (s.voice === "") Object.assign(next.settings, { voice: "", voice_name: "", voice_seconds: 0 });
   if (s.sound === "song") next.settings.sound = "song";
   if (typeof s.lipsync === "boolean") next.settings.lipsync = s.lipsync;
   const maxStart = Math.max(0, next.settings.song_seconds - 4);
@@ -274,7 +342,8 @@ export function applyEdits(project: Project, edits: Record<string, unknown>): Pr
   if (s.song_length !== undefined) next.settings.song_length = Math.min(3600, Math.max(0, Math.round(Number(s.song_length)) || 0));
   // Faces can only be removed here (uploads add them); keep the ones the project already has.
   if (Array.isArray(s.faces)) next.settings.faces = project.settings.faces.filter(f => (s.faces as unknown[]).includes(f));
-  if (s.song === "") Object.assign(next.settings, { song: "", song_name: "", song_seconds: 0, sound: next.settings.sound === "song" ? "clip" : next.settings.sound });
+  if (s.song === "") Object.assign(next.settings, { song: "", song_name: "", song_seconds: 0, vocals: "", vocals_name: "", sound: next.settings.sound === "song" ? "clip" : next.settings.sound });
+  if (s.vocals === "") Object.assign(next.settings, { vocals: "", vocals_name: "" });
   if (Array.isArray(edits.shots)) {
     const shots: Shot[] = [];
     for (const change of (edits.shots as Record<string, unknown>[]).slice(0, MAX_SHOTS)) {
@@ -283,7 +352,7 @@ export function applyEdits(project: Project, edits: Record<string, unknown>): Pr
       if (typeof change.beat === "string") shot.beat = text(change.beat, 600);
       if (typeof change.camera === "string") shot.camera = camera(change.camera).id;
       if (change.seconds !== undefined) shot.seconds = clampSeconds(change.seconds);
-      if (typeof change.caption === "string") shot.caption = text(change.caption, 120);
+      if (typeof change.caption === "string") shot.caption = cleanCaption(change.caption);
       if (typeof change.still_prompt === "string") shot.still_prompt = String(change.still_prompt).trim().slice(0, 1500);
       shots.push(shot);
     }
@@ -301,13 +370,17 @@ export async function saveProject(id: number, edits: Record<string, unknown>): P
   if (busy(project) && Array.isArray(edits.shots) && (edits.shots as unknown[]).length !== project.shots.length) return fail(409, "Wait until the current step is finished before adding or removing shots.");
   const next = applyEdits(project, edits);
   const removed = project.shots.filter(s => !next.shots.some(n => n.id === s.id));
+  if (removed.length) await keepGenerations([project]);
   const updated = await change(id, p => {
     const fresh = applyEdits(p, edits);
     // Keep what a running job wrote meanwhile: its pictures and clips win over the old copy.
     p.title = fresh.title; p.brief = fresh.brief; p.settings = fresh.settings;
     p.shots = fresh.shots.map(s => ({ ...s, still: p.shots.find(x => x.id === s.id)?.still || s.still, clip: p.shots.find(x => x.id === s.id)?.clip || s.clip }));
   });
-  for (const shot of removed) for (const file of [shot.still.file, shot.clip.file]) if (validVideoFile(file)) await removeMedia(file);
+  await releaseFiles(removed.flatMap(s => [s.still.file, s.clip.file]));
+  const { vocals, voice } = project.settings;
+  if (updated && !updated.settings.vocals) await releaseFiles([vocals]);
+  if (updated && !updated.settings.voice) await releaseFiles([voice]);
   return { code: 200, project: updated as Project, note: "Saved." };
 }
 
@@ -320,7 +393,7 @@ export async function saveMusic(id: number, name: string, data: Buffer): Promise
   await saveMedia(file, data);
   const old = project.settings.music;
   const updated = await change(id, p => { p.settings.music = file; if (p.settings.sound === "clip" || p.settings.sound === "none") p.settings.sound = "both"; });
-  if (validVideoFile(old)) await removeMedia(old);
+  await releaseFiles([old]);
   return { code: 200, project: updated as Project, note: `Music added (${text(name, 60)}). It plays under the clips' own sound; change that under Sound.` };
 }
 
@@ -334,16 +407,40 @@ export async function saveSong(id: number, name: string, data: Buffer, seconds: 
   const length = seconds > 0 ? seconds : kind === "wav" ? wavSeconds(data) : 0;
   const file = `video/${project.batch}/song-${stamp()}.${kind}`;
   await saveMedia(file, data);
-  const old = project.settings.song;
+  const { song: old, vocals } = project.settings;
   const updated = await change(id, p => {
-    Object.assign(p.settings, { song: file, song_name: text(name.replace(/\.[a-z0-9]+$/i, ""), 80), song_seconds: Math.round(length * 10) / 10, sound: "song", captions: false });
+    Object.assign(p.settings, { song: file, song_name: text(name.replace(/\.[a-z0-9]+$/i, ""), 80), song_seconds: Math.round(length * 10) / 10, sound: "song", captions: false,
+      vocals: "", vocals_name: "" }); // The old song's voice does not fit a new song.
     if (p.settings.quick) Object.assign(p.settings, { song_cut: true, song_start: 0 });
     if (p.settings.song_start >= length && length > 0) p.settings.song_start = 0;
   });
-  if (validVideoFile(old) && old !== file) await removeMedia(old);
+  await releaseFiles([old, vocals]);
   const at = length ? ` (${Math.floor(length / 60)}:${String(Math.round(length % 60)).padStart(2, "0")})` : "";
   return { code: 200, project: updated as Project, note: `Song added${at}. Every shot is lip-synced to its part of it, and the finished video plays it.` };
 }
+
+/** The song's voice on its own: clips lip-sync to it, so the beat does not move the mouth. */
+export async function saveVocals(id: number, name: string, data: Buffer, seconds: number): Promise<Outcome> {
+  const project = await readProject(id);
+  if (!project) return fail(404, "Video not found.");
+  if (busy(project)) return fail(409, "Wait until the current step is finished.");
+  if (!isMusicVideo(project) || project.settings.quick) return fail(409, "Add the full song first, then its vocals.");
+  const kind = musicKind(data);
+  if (!kind) return fail(400, "That is not an MP3, M4A or WAV file.");
+  const length = seconds > 0 ? seconds : kind === "wav" ? wavSeconds(data) : 0;
+  const song = project.settings.song_seconds;
+  if (length && song && Math.abs(length - song) > VOCALS_SLACK) return fail(400, vocalsMismatch(length, song));
+  const file = `video/${project.batch}/vocals-${stamp()}.${kind}`;
+  await saveMedia(file, data);
+  const old = project.settings.vocals;
+  const updated = await change(id, p => { Object.assign(p.settings, { vocals: file, vocals_name: text(name.replace(/\.[a-z0-9]+$/i, ""), 80) }); });
+  await releaseFiles([old]);
+  return { code: 200, project: updated as Project, note: "Vocals added. New clips follow them, and the finished video still plays the full song." };
+}
+/** The vocals must line up with the song from the first second, so both last equally long (MP3s differ a little). */
+const VOCALS_SLACK = 0.3;
+const vocalsMismatch = (vocals: number, song: number) => `The vocals last ${vocals.toFixed(1)} s and the song ${song.toFixed(1)} s. ` +
+  "Use vocals made from exactly the same song file, so the lips stay in time.";
 
 /** Connector: a quick video's audio is a whole song; each run cuts its piece from `start` on the worker. */
 export async function setQuickAudioStart(id: number, start: number): Promise<void> {
@@ -356,11 +453,30 @@ export async function saveFace(id: number, data: Buffer): Promise<Outcome> {
   if (!project) return fail(404, "Video not found.");
   const kind = imageKind(data);
   if (!kind) return fail(400, "That is not a PNG, JPG or WebP photo.");
-  if (project.settings.faces.length >= MAX_FACES) return fail(409, `Up to ${MAX_FACES} face photos. Remove one first.`);
+  if (project.settings.faces.length >= MAX_PHOTOS) return fail(409, `Up to ${MAX_PHOTOS} photos. Remove one first.`);
   const file = `video/${project.batch}/face-${stamp()}${randomBytes(2).toString("hex")}.${kind}`;
   await saveMedia(file, data);
-  const updated = await change(id, p => { p.settings.faces = [...p.settings.faces, file].slice(0, MAX_FACES); });
-  return { code: 200, project: updated as Project, note: "Face photo added. New pictures and clips use it." };
+  const updated = await change(id, p => { p.settings.faces = [...p.settings.faces, file].slice(0, MAX_PHOTOS); });
+  return { code: 200, project: updated as Project, note: "Photo added. New pictures and clips use it." };
+}
+
+/** The user's own picture for one shot, instead of a generated one. A clip made earlier stays until the shot is animated again. */
+export async function saveShotPicture(id: number, shotId: string, data: Buffer): Promise<Outcome> {
+  const project = await readProject(id);
+  if (!project) return fail(404, "Video not found.");
+  const index = project.shots.findIndex(s => s.id === shotId);
+  if (index < 0) return fail(404, "That shot was not found. Save the video first.");
+  if (busy(project)) return fail(409, "Wait until the current step is finished before changing a picture.");
+  const kind = imageKind(data);
+  if (!kind) return fail(400, "That is not a PNG, JPG or WebP picture.");
+  const file = `video/${project.batch}/${shotId}-still-${stamp()}${randomBytes(2).toString("hex")}.${kind}`;
+  await saveMedia(file, data);
+  await keepGenerations([project]);
+  const updated = await change(id, p => {
+    const shot = p.shots.find(s => s.id === shotId);
+    if (shot) shot.still = { ...blankAsset(), file, state: "ready" };
+  });
+  return { code: 200, project: updated as Project, note: `Your picture is in shot ${index + 1}. Animate the shot to use it.` };
 }
 
 /** The length of a WAV file in seconds, from its header (0 when it cannot be read). */
@@ -418,14 +534,79 @@ export function musicKind(data: Buffer): "mp3" | "m4a" | "wav" | "" {
   return "";
 }
 
-export async function removeProject(id: number): Promise<Outcome> {
+/** Delete a project. `keep`: what it made stays in the gallery (with the photos and song needed to make it again). */
+export async function removeProject(id: number, keep = false): Promise<Outcome> {
   const project = await readProject(id);
   if (!project) return fail(404, "Video not found.");
   if (busy(project)) return fail(409, "Wait until the current step is finished.");
-  const files = [...project.shots.flatMap(s => [s.still.file, s.clip.file]), project.finish.file, project.settings.music, project.settings.song, ...project.settings.faces];
-  for (const file of files) if (validVideoFile(file)) await removeMedia(file);
+  const files = filesOf(project);
+  if (keep) { await keepGenerations([project]); await keepEdit(project); }
+  else {
+    const made = await assetsOf(id);
+    files.push(...made.flatMap(a => [a.file, ...a.details.photos, a.details.sound]));
+    // Something from here that another video uses now stays in the gallery.
+    const others = (await allProjects()).filter(p => p.id !== id).flatMap(filesOf);
+    await forgetAssets(made.filter(a => !others.includes(a.file)).map(a => a.id));
+  }
   await database().run("DELETE FROM video_projects WHERE id = ?", [id]);
+  await releaseFiles(files);
   return { code: 200, project };
+}
+
+// ------------------------------------------------------------------ gallery
+/** Put a picture or clip from the gallery into a shot, free. What was in the shot stays in the gallery. */
+export async function putInShot(assetId: number, id: number, shotId: string): Promise<Outcome> {
+  const [asset, project] = await Promise.all([readAsset(assetId), readProject(id)]);
+  if (!asset) return fail(404, "This is no longer in the gallery.");
+  if (!project || project.settings.quick) return fail(404, "Video not found.");
+  if (asset.kind === "video") return fail(409, "A finished video cannot go into a shot.");
+  const index = project.shots.findIndex(s => s.id === shotId);
+  if (index < 0) return fail(404, "That shot was not found.");
+  if (busy(project)) return fail(409, "Wait until the current step is finished before changing a shot.");
+  const shot = project.shots[index];
+  const { seconds } = asset.details;
+  if (asset.kind === "clip" && seconds !== shot.seconds) return fail(409, `This clip lasts ${seconds} s and shot ${index + 1} lasts ${shot.seconds} s. Set the shot to ${seconds} s first.`);
+  if (!(await mediaExists(asset.file))) return fail(410, "This file was not kept, so it cannot be used.");
+  await keepGenerations([project]);
+  const old = asset.kind === "picture" ? shot.still.file : shot.clip.file;
+  const updated = await change(id, p => {
+    const target = p.shots.find(s => s.id === shotId);
+    if (!target) return;
+    const fresh: Asset = { ...blankAsset(), file: asset.file, state: "ready", prompt: asset.prompt };
+    if (asset.kind === "clip") target.clip = { ...fresh, song_at: asset.details.song_at };
+    else {
+      target.still = fresh;
+      if (target.clip.state === "ready" && old !== asset.file) target.clip = { ...target.clip, error: "Made from an older picture. Animate again to match." };
+    }
+  });
+  await releaseFiles([old]);
+  return { code: 200, project: updated as Project, note: `The ${asset.kind} is in shot ${index + 1} of "${project.title}".` };
+}
+
+/** Delete something from the gallery for good. */
+export async function deleteGeneration(assetId: number): Promise<{ code: number; error?: string }> {
+  const asset = await readAsset(assetId);
+  if (!asset) return { code: 200 };
+  // Shot-by-shot videos first: a quick item another video uses is not deleted.
+  const projects = (await allProjects()).sort((a, b) => Number(Boolean(a.settings.quick)) - Number(Boolean(b.settings.quick)));
+  for (const project of projects) {
+    const shot = project.shots.findIndex(s => s.still.file === asset.file || s.clip.file === asset.file);
+    const finished = project.finish.file === asset.file || project.finish.up?.file === asset.file;
+    if (shot < 0 && !finished) continue;
+    if (project.settings.quick) {
+      const gone = await removeProject(project.id);
+      return "error" in gone ? gone : { code: 200 };
+    }
+    if (shot >= 0) return { code: 409, error: `This is in use: shot ${shot + 1} of "${project.title}". Put something else in that shot first, or delete that video.` };
+    if (project.finish.state === "making" || project.finish.up?.state === "making") return { code: 409, error: "Wait until the current step is finished." };
+    await change(project.id, p => {
+      if (p.finish.up?.file === asset.file) p.finish.up = { ...p.finish.up, state: "none", file: "", note: "", error: "" };
+      if (p.finish.file === asset.file) p.finish = { ...p.finish, state: "none", file: "", error: "", seconds: 0, upscaled: false };
+    });
+  }
+  await forgetAssets([asset.id]);
+  await releaseFiles([asset.file, ...asset.details.photos, asset.details.sound]);
+  return { code: 200 };
 }
 
 // ------------------------------------------------------------------ prices
@@ -457,6 +638,8 @@ export function withReferences(prompt: string, project: Project): string {
     return set.quick === "image" ? `the person or thing in attached image ${reference}` : `the person or thing in reference image ${reference}`;
   }).trim();
 }
+/** The voice-over of a finished video. A music video plays its song instead. */
+const voiceOver = (project: Project) => project.settings.sound === "song" ? "" : project.settings.voice;
 const lipSync = (project: Project) => isMusicVideo(project) && project.settings.lipsync;
 /** Told to the model when the opening picture goes in as reference image 1. */
 const opening = (project: Project) => usesFirstFrame(project) ? "" : !project.settings.quick ? openingFromReference(project.settings.faces.length)
@@ -473,8 +656,21 @@ function targets(project: Project, action: Action, wanted: string[]): Shot[] {
   return project.shots.filter(s => action === "stills" ? s.still.state !== "ready" : s.clip.state !== "ready");
 }
 
+/** Says before paying when a model cannot use every photo. `extra`: pictures sent besides the photos (the shot's own). */
+function photoCheck(model: string, label: string, photos: number, extra: number): { blocker: string | null; note: string } {
+  const limit = photoLimit(model);
+  const most = limit?.most === undefined ? Infinity : limit.most - extra;
+  if (photos > most) return { blocker: `${label} takes up to ${most} photos and this has ${photos}. Remove ${photos - most}, or pick another model.`, note: "" };
+  if (limit?.good && photos > limit.good) return { blocker: null, note: `This has ${photos} photos, but Nano Banana (Gemini 2.5) follows only about ${limit.good} well, ` +
+    "so details like logos can go missing. Nano Banana 3 takes up to 14 for about the same price: type google/gemini-nano-banana-3 as the still picture model in Settings > Video studio, or pick it in quick create." };
+  if (!limit && photos > 4) return { blocker: null, note: `It is not known how many photos ${model} takes, so it may not use all ${photos}.` };
+  return { blocker: null, note: "" };
+}
+
 /** The price of a step, line by line, and anything that stops it. */
 export async function quote(project: Project, action: Action, wanted: string[] = [], http: Fetch = fetch): Promise<Quote> {
+  if (action === "upscale") return upscaleQuote(project, wanted[0] || "", http);
+  if (isEditStep(action)) return editQuote(project, action, wanted);
   const { models, upscale } = await videoModels(http);
   const shots = targets(project, action, wanted);
   const lines: Quote["lines"] = [];
@@ -498,6 +694,9 @@ export async function quote(project: Project, action: Action, wanted: string[] =
     }
     if (isMusicVideo(project) && !project.settings.quick && !project.settings.faces.length) blocker ||= "Add at least one photo of your face first, so every picture shows you.";
     note = "Pictures are cheap: make them again until each one looks right, before animating.";
+    const photos = photoCheck(set.image_model || stillModelId(), "The picture model", set.faces.length, 0);
+    blocker ||= photos.blocker;
+    if (photos.note) note = `${photos.note} ${note}`;
   } else if (action === "clips") {
     if (!model) blocker ||= `The video model ${set.model || videoModelId()} is not available on OpenRouter.`;
     for (const shot of shots) {
@@ -519,6 +718,12 @@ export async function quote(project: Project, action: Action, wanted: string[] =
     if (project.settings.quick) note = lipSync(project) ? "Lip-synced to your audio. Videos take 1 to 5 minutes." : "Videos take 1 to 5 minutes.";
     else note = lipSync(project) ? "Each clip gets its own part of the song and is lip-synced to it. Clips take 1 to 5 minutes each and are made at the same time."
       : "Clips take 1 to 5 minutes each and are made at the same time.";
+    // The photos only go along when the clip does not start from an exact first frame.
+    if (model && !usesFirstFrame(project)) {
+      const photos = photoCheck(model.id, model.label, set.faces.length, needsStill(project) ? 1 : 0);
+      blocker ||= photos.blocker;
+      if (photos.note) note = `${photos.note} ${note}`;
+    }
   } else {
     const missing = project.shots.findIndex(s => s.clip.state !== "ready");
     if (missing >= 0) blocker ||= `Shot ${missing + 1} needs its clip first.`;
@@ -530,7 +735,8 @@ export async function quote(project: Project, action: Action, wanted: string[] =
       if (moved >= 0) blocker ||= `Shot ${moved + 1} was lip-synced to another part of the song (the shots moved or changed length). Animate it again.`;
     }
     const seconds = project.shots.reduce((sum, s) => sum + s.seconds, 0);
-    lines.push({ label: `Join ${project.shots.length} clips${set.captions ? ", captions" : ""}${set.music && set.sound !== "clip" ? ", music" : ""} (on your computer, free)`, usd: 0 });
+    const captioned = set.captions ? project.shots.filter(s => shotCaption(s, isMusicVideo(project))) : [];
+    lines.push({ label: `Join ${project.shots.length} clips${captioned.length ? ", captions" : ""}${set.music && set.sound !== "clip" ? ", music" : ""}${voiceOver(project) ? ", voice-over" : ""} (on your computer, free)`, usd: 0 });
     if (set.upscale) {
       const { width, height } = dimensions(set.resolution, set.aspect);
       const usd = upscaleCost(upscale, width, height, seconds);
@@ -538,12 +744,17 @@ export async function quote(project: Project, action: Action, wanted: string[] =
       lines.push({ label: `Upscale ${UPSCALE_FACTOR}x to ${width * UPSCALE_FACTOR}x${height * UPSCALE_FACTOR} (${seconds} s)`, usd: usd ?? 0 });
     }
     note = "Joining happens on your PC worker, so it needs ffmpeg there.";
+    if (voiceOver(project) && set.voice_seconds > seconds + 0.3) note = `The voice-over lasts ${set.voice_seconds} s but the video ${seconds} s, so its end is cut off. Make the shots longer or the text shorter. ${note}`;
+    if (set.captions && captioned.length < project.shots.length) {
+      const empty = project.shots.flatMap((s, n) => captioned.includes(s) ? [] : [n + 1]);
+      note = `${captioned.length ? `No words will show on shot ${empty.join(", ")}: the caption box is empty.` : "No captions will show: the caption box of every shot is empty."} ${note}`;
+    }
   }
   const total = round(lines.reduce((sum, l) => sum + l.usd, 0));
   if (total > maxSpend()) blocker ||= `This costs $${total.toFixed(2)}, more than your limit of $${maxSpend().toFixed(2)} per click (Settings > Video studio). Do fewer shots at once.`;
   const hash = createHash("sha256").update(JSON.stringify(["video-v1", project.id, action, shots.map(s => [s.id, s.seconds, action === "stills" ? shotStill(project, s) : shotMotion(project, s), s.still.file]),
-    action === "finish" ? [set.captions, set.sound, set.music, set.upscale, project.shots.map(s => [s.caption, s.clip.file])] : [set.model, set.resolution, set.aspect, set.audio],
-    [set.song, set.song_start, set.faces, set.lipsync, songSpans(project), set.image_model, set.first_frame], lines, total])).digest("hex");
+    action === "finish" ? [set.captions, set.sound, set.music, voiceOver(project), set.upscale, project.shots.map(s => [shotCaption(s, isMusicVideo(project)), s.clip.file])] : [set.model, set.resolution, set.aspect, set.audio],
+    [set.song, set.vocals, set.song_start, set.faces, set.lipsync, songSpans(project), set.image_model, set.first_frame], lines, total])).digest("hex");
   return { action, shots: shots.map(s => s.id), lines, total_usd: total, hash, blocker, note };
 }
 
@@ -556,8 +767,11 @@ export async function startRun(id: number, action: Action, wanted: string[], exp
   if (q.blocker) return fail(409, q.blocker);
   if (q.hash !== expected) return fail(409, "The price or the shots changed since you looked. Check the new price and confirm again.");
   const started = now();
+  await keepGenerations([project]); // What this step replaces stays in the gallery.
   await change(id, p => {
     if (action === "finish") { p.finish = { ...p.finish, state: "making", error: "", started }; return; }
+    if (action === "upscale") { p.finish.up = { ...upscaleOf(p), state: "making", error: "", started }; return; }
+    if (isEditStep(action)) { p.finish.edit = { ...editOf(p), state: "making", error: "", note: "", started }; return; }
     for (const shot of p.shots) {
       if (!q.shots.includes(shot.id)) continue;
       if (action === "stills") shot.still = { ...shot.still, state: "making", error: "", started, prompt: shotStill(p, shot) };
@@ -565,45 +779,55 @@ export async function startRun(id: number, action: Action, wanted: string[], exp
     }
   });
   await event(id, "CONFIRMED", `${action}: ${q.lines.map(l => l.label).join("; ")} = $${q.total_usd.toFixed(2)}`, 0);
-  await startJob("video_studio", { id, action, shots: q.shots, quoted: q.total_usd });
-  return { code: 200, project: (await readProject(id)) as Project, note: action === "finish" ? "Putting the video together. It appears here in a few minutes."
+  await startJob("video_studio", { id, action, shots: q.shots, quoted: q.total_usd, started });
+  return { code: 200, project: (await readProject(id)) as Project, note: isEditStep(action) ? "Working on it. The new version appears here by itself." : action === "upscale" ? "Upscaling. It appears here in a few minutes." : action === "finish" ? "Putting the video together. It appears here in a few minutes."
     : action === "stills" ? "Making the pictures. They appear here in a minute." : "Animating. Clips take 1 to 5 minutes each; this page updates by itself." };
 }
 
 /** The job (worker when hosted, background locally). */
-export async function runVideoJob(input: Record<string, unknown>, deps: { http?: Fetch; every?: number } = {}): Promise<unknown> {
+export async function runVideoJob(input: Record<string, unknown>, deps: { http?: Fetch; every?: number; link?: MediaLink } = {}): Promise<unknown> {
   const http = deps.http || fetch;
   const id = Number(input.id);
   const action = String(input.action) as Action;
   const wanted = Array.isArray(input.shots) ? input.shots.map(String) : [];
   const project = await readProject(id);
   if (!project) throw new Error("Video not found.");
-  if (action === "stills") await Promise.all(project.shots.filter(s => wanted.includes(s.id)).map(s => makeShotStill(project, s, http)));
-  else if (action === "clips") await Promise.all(project.shots.filter(s => wanted.includes(s.id)).map(s => makeShotClip(project, s, http, deps.every)));
+  // A step that was started again meanwhile, or that an earlier job finished after all, is not made (and paid) twice.
+  const current = (asset: { state: AssetState; started: string }) => !input.started || (asset.state === "making" && asset.started === input.started);
+  const shots = project.shots.filter(s => wanted.includes(s.id));
+  if (action === "stills") await Promise.all(shots.filter(s => current(s.still)).map(s => makeShotStill(project, s, http)));
+  else if (action === "clips") await Promise.all(shots.filter(s => current(s.clip)).map(s => makeShotClip(project, s, http, deps.every, deps.link)));
   else if (action === "finish") await finishProject(project, http, deps.every);
+  else if (action === "upscale") { if (current(upscaleOf(project))) await upscaleVideo(project, wanted[0] === "own" ? "own" : "final", http, deps.every); }
+  else if (isEditStep(action)) { if (current(editOf(project))) await runEdit(project, action, wanted, http, deps.every, deps.link); }
   else throw new Error("Unknown video step.");
   const after = await readProject(id);
   return { id, action, spent_usd: after?.spent_usd ?? 0 };
 }
 
-async function record(id: number, shotId: string, kind: "still" | "clip", result: Partial<Asset>, cost: number, label: string): Promise<void> {
+/** Save a shot's result; keeps trying for a few minutes when the connection is gone. */
+const record = (project: Project, shotId: string, kind: "still" | "clip", result: Partial<Asset>, cost: number, label: string) => patiently(async () => {
+  const id = project.id;
+  // In the gallery first, with the settings it was made with.
+  const made = project.shots.find(s => s.id === shotId);
+  if (made && result.state === "ready") await recordGeneration(project, made, kind, { ...made[kind], ...result });
+  // Saved by an earlier try whose answer got lost: do not count its cost twice.
+  if (result.file && (await readProject(id))?.shots.find(s => s.id === shotId)?.[kind].file === result.file) return;
   await change(id, p => {
     const shot = p.shots.find(s => s.id === shotId);
     if (!shot) return;
-    const old = shot[kind].file;
     shot[kind] = { ...shot[kind], ...result };
-    if (result.state === "ready" && old && old !== result.file && validVideoFile(old)) void removeMedia(old);
     // A new picture makes the old clip out of date: it no longer starts from this picture.
     if (kind === "still" && result.state === "ready" && shot.clip.state === "ready") shot.clip = { ...shot.clip, error: "Made from an older picture. Animate again to match." };
   }, cost);
   await event(id, result.state === "ready" ? "DONE" : "FAILED", `${label}${result.error ? `: ${result.error}` : ""}`, cost);
-}
+});
 
 /** The project's face photos as data URLs (none for ordinary videos). */
 async function faceImages(project: Project): Promise<string[]> {
   if (!isMusicVideo(project) && !project.settings.faces.length) return [];
   const out: string[] = [];
-  for (const file of project.settings.faces.slice(0, MAX_FACES)) {
+  for (const file of project.settings.faces.slice(0, MAX_PHOTOS)) {
     const data = validVideoFile(file) ? await readMedia(file) : null;
     if (data) out.push(dataUrl(data, mediaType(file)));
   }
@@ -613,18 +837,56 @@ async function faceImages(project: Project): Promise<string[]> {
 async function makeShotStill(project: Project, shot: Shot, http: Fetch): Promise<void> {
   const n = project.shots.indexOf(shot) + 1;
   try {
-    const data = await makeStill(shot.still.prompt || shotStill(project, shot), project.settings.aspect, http, await faceImages(project), project.settings.image_model);
+    const prompt = shot.still.prompt || shotStill(project, shot);
+    const data = await makeStill(prompt, project.settings.aspect, http, await faceImages(project), project.settings.image_model);
     const file = `video/${project.batch}/${shot.id}-still-${stamp()}.${imageKind(data) || "png"}`;
-    await saveMedia(file, data);
-    await record(project.id, shot.id, "still", { file, state: "ready", error: "", cost: stillCost() }, stillCost(), `Picture for shot ${n}`);
+    await patiently(() => saveMedia(file, data));
+    await record(project, shot.id, "still", { file, state: "ready", error: "", prompt, cost: stillCost() }, stillCost(), `Picture for shot ${n}`);
   } catch (error) {
-    await record(project.id, shot.id, "still", { state: "failed", error: message(error, "The picture could not be made.") }, 0, `Picture for shot ${n}`);
+    await record(project, shot.id, "still", { state: "failed", error: message(error, "The picture could not be made.") }, 0, `Picture for shot ${n}`);
   }
 }
 
-async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: number): Promise<void> {
+export type MediaLink = (file: string, seconds?: number) => Promise<string | null>;
+/**
+ * The shot's piece of the song as a private link that stops working after an hour: the video
+ * service fetches sound itself and takes no uploads. `temporary` is the piece to delete
+ * from storage once the clip is made.
+ */
+async function songLink(project: Project, shot: Shot, songAt: number, link: MediaLink): Promise<{ url: string; temporary: string }> {
+  const set = project.settings;
+  let file = set.vocals || set.song;
+  let temporary = "";
+  if (!set.song_cut) {
+    file = temporary = `video/${project.batch}/${shot.id}-voice-${stamp()}.wav`;
+    await saveMedia(file, await cutSong(diskPath(set.vocals || set.song), songAt, shot.seconds));
+  }
+  const url = await link(file, 3600);
+  if (url) return { url, temporary };
+  if (temporary) await removeMedia(temporary);
+  throw new Error("The song could not be shared with the video service. Lip sync needs the online workspace (Supabase storage). Nothing was charged.");
+}
+
+/**
+ * A clip of this exact shot that was paid for earlier but never saved here (the worker or
+ * the connection stopped): its id at the video service, or "" when a new one is needed.
+ */
+async function paidClip(shot: Shot, key: string, http: Fetch): Promise<string> {
+  const job = shot.clip.job;
+  if (!job || job.key !== key || Date.now() - new Date(job.at).getTime() > 24 * 3600_000) return "";
+  try {
+    const { status } = await checkVideo(job.id, http);
+    return ["failed", "cancelled", "expired"].includes(status) ? "" : job.id;
+  } catch (error) {
+    if (/answered (404|410)/.test(message(error, ""))) return "";
+    throw new Error("The video service could not be reached to pick up the clip that was already paid for. Nothing new was charged. Try again in a minute.");
+  }
+}
+
+async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: number, link: MediaLink = signedMediaUrl): Promise<void> {
   const n = project.shots.indexOf(shot) + 1;
   const set = project.settings;
+  let temporary = "";
   try {
     const faces = await faceImages(project);
     let firstFrame: string | undefined;
@@ -640,26 +902,44 @@ async function makeShotClip(project: Project, shot: Shot, http: Fetch, every?: n
     }
     const { models } = await videoModels(http);
     const model = modelFor(models, set.model || videoModelId());
+    const prompt = shot.clip.prompt || shotMotion(project, shot);
+    const audio = set.audio && (model?.audio ?? true);
     let song: string | undefined;
-    let songAt = -1;
-    if (lipSync(project)) {
+    const songAt = lipSync(project) ? songSpans(project)[project.shots.indexOf(shot)].start : -1;
+    const key = createHash("sha256").update(JSON.stringify([set.model || videoModelId(), prompt, shot.seconds, set.resolution, set.aspect, audio,
+      shot.still.file, set.faces, set.first_frame, songAt, songAt < 0 ? "" : [set.song, set.vocals]])).digest("hex");
+    let job = await paidClip(shot, key, http);
+    if (!job && lipSync(project)) {
       if (!validVideoFile(set.song) || !(await mediaToDisk(set.song))) throw new Error("The song is missing. Add it again.");
-      songAt = songSpans(project)[project.shots.indexOf(shot)].start;
-      if (set.song_cut) {
-        const audio = await readMedia(set.song);
-        if (!audio) throw new Error("The audio is missing. Add it again.");
-        song = dataUrl(audio, mediaType(set.song));
-      } else song = dataUrl(await cutSong(diskPath(set.song), songAt, shot.seconds), "audio/mpeg");
+      if (set.vocals) {
+        if (!validVideoFile(set.vocals) || !(await mediaToDisk(set.vocals))) throw new Error("The vocals file is missing. Add it again, or remove it.");
+        // The online dashboard cannot measure an MP3, so it is checked here, before anything is paid.
+        const [voice, whole] = await Promise.all([probe(diskPath(set.vocals)), probe(diskPath(set.song))]);
+        if (Math.abs(voice.duration - whole.duration) > VOCALS_SLACK) throw new Error(`${vocalsMismatch(voice.duration, whole.duration)} Nothing was charged.`);
+      }
+      ({ url: song, temporary } = await songLink(project, shot, songAt, link));
     }
-    const job = await submitVideo({ model: set.model || videoModelId(), prompt: shot.clip.prompt || shotMotion(project, shot), seconds: shot.seconds,
-      resolution: set.resolution, aspect: set.aspect, audio: set.audio && (model?.audio ?? true), firstFrame, images, song }, http);
+    if (!job) {
+      const id = job = await submitVideo({ model: set.model || videoModelId(), prompt, seconds: shot.seconds,
+        resolution: set.resolution, aspect: set.aspect, audio, firstFrame, images, song }, http);
+      // Remember it at once: from here on the clip is paid for, whatever happens to this worker.
+      await patiently(() => change(project.id, p => {
+        const own = p.shots.find(s => s.id === shot.id);
+        if (own) own.clip = { ...own.clip, job: { id, key, at: now() } };
+      })).catch(() => undefined);
+    }
     const { data, cost } = await waitForVideo(job, http, { every });
     const file = `video/${project.batch}/${shot.id}-clip-${stamp()}.mp4`;
-    await saveMedia(file, data);
+    await patiently(() => saveMedia(file, data));
     const charged = cost ?? (model ? clipCost(model, { seconds: shot.seconds, resolution: set.resolution, aspect: set.aspect, audio: set.audio }) ?? 0 : 0);
-    await record(project.id, shot.id, "clip", { file, state: "ready", error: "", cost: charged, song_at: songAt }, charged, `Clip for shot ${n}`);
+    await record(project, shot.id, "clip", { file, state: "ready", error: "", prompt, cost: charged, song_at: songAt, job: undefined }, charged, `Clip for shot ${n}`);
   } catch (error) {
-    await record(project.id, shot.id, "clip", { state: "failed", error: message(error, "The clip could not be made.") }, 0, `Clip for shot ${n}`);
+    const reason = message(error, "The clip could not be made.");
+    // A finished clip the service no longer hands out cannot be picked up again.
+    const gone = /could not be downloaded \((404|410)\)|did not return an MP4/.test(reason) ? { job: undefined } : {};
+    await record(project, shot.id, "clip", { state: "failed", error: reason, ...gone }, 0, `Clip for shot ${n}`);
+  } finally {
+    if (temporary) await removeMedia(temporary);
   }
 }
 
@@ -691,18 +971,20 @@ async function finishProject(project: Project, http: Fetch, every?: number): Pro
     }
     if (set.music && (set.sound === "music" || set.sound === "both") && !(await mediaToDisk(set.music))) throw new Error("The music file is missing. Add it again.");
     if (set.sound === "song" && (!validVideoFile(set.song) || !(await mediaToDisk(set.song)))) throw new Error("The song is missing. Add it again.");
+    const voice = voiceOver(project);
+    if (voice && (!validVideoFile(voice) || !(await mediaToDisk(voice)))) throw new Error("The voice-over is missing. Add it again from the Voice tab, or remove it.");
     const file = `video/${project.batch}/final-${stamp()}.mp4`;
     await finishEdit(diskPath(source), diskPath(file), {
-      captions: set.captions ? project.shots.map((s, n) => ({ text: s.caption, start: spans[n].start, end: spans[n].end })) : [],
-      music: set.music ? diskPath(set.music) : undefined, sound: set.sound, musicVolume: set.music_volume,
+      captions: set.captions ? project.shots.flatMap((s, n) => timedCaptions(shotCaption(s, isMusicVideo(project)), spans[n].start, spans[n].end)) : [],
+      music: set.music ? diskPath(set.music) : undefined, sound: set.sound, musicVolume: set.music_volume, voice: voice ? diskPath(voice) : undefined,
       song: set.sound === "song" && set.song ? { file: diskPath(set.song), start: set.song_start } : undefined,
     });
     await uploadMedia(file);
     await removeMedia(source);
     const seconds = Math.round((spans.at(-1)?.end || 0) * 10) / 10;
-    const old = project.finish.file;
-    await change(project.id, p => { p.finish = { state: "ready", error: "", file, cost: spent, seconds, upscaled: set.upscale, started: "" }; }, spent);
-    if (validVideoFile(old) && old !== file) await removeMedia(old);
+    const finished: Finish = { state: "ready", error: "", file, cost: spent, seconds, upscaled: set.upscale, started: "" };
+    await recordGeneration(project, null, "finish", finished);
+    await change(project.id, p => { p.finish = { ...finished, up: p.finish.up }; }, spent);
     await event(project.id, "DONE", `Finished video, ${seconds} s${set.upscale ? ", upscaled" : ""}`, spent);
   } catch (error) {
     await change(project.id, p => { p.finish = { ...p.finish, state: "failed", error: message(error, "The video could not be put together.") }; }, spent);
@@ -725,6 +1007,6 @@ export async function finishedVideos(): Promise<{ id: number; title: string; fil
 
 /** Is this file one the project itself lists (for serving it to the page)? */
 export function projectHasFile(project: Project, file: string): boolean {
-  return validVideoFile(file) && [project.finish.file, project.settings.music, project.settings.song, ...project.settings.faces,
+  return validVideoFile(file) && [project.finish.file, ...upscaleFiles(project), ...editFiles(project), project.settings.music, project.settings.song, project.settings.vocals, project.settings.voice, ...project.settings.faces,
     ...project.shots.flatMap(s => [s.still.file, s.clip.file])].includes(file);
 }

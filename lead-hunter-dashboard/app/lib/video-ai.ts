@@ -12,7 +12,7 @@
 //             generation comes from here; what OpenRouter really charged (usage.cost) is
 //             recorded after.
 import { imageKind } from "./ads-ai";
-import type { Aspect } from "./video-presets";
+import { MAX_PHOTOS, type Aspect } from "./video-presets";
 import { setting } from "./settings";
 
 type Fetch = typeof fetch;
@@ -196,7 +196,7 @@ async function makeStillWithReferences(prompt: string, aspect: Aspect, reference
   const content = [
     { type: "text", text: references.length ? `${prompt.slice(0, 3000)} Use the reference photos: any person in them keeps their exact face, ` +
       "skin tone, hairline and features." : prompt.slice(0, 3000) },
-    ...references.slice(0, 4).map(url => ({ type: "image_url", image_url: { url } })),
+    ...references.slice(0, MAX_PHOTOS).map(url => ({ type: "image_url", image_url: { url } })),
   ];
   const response = await http(`${API}/chat/completions`, {
     method: "POST", signal: AbortSignal.timeout(180000), headers: { ...auth(), "Content-Type": "application/json" },
@@ -222,7 +222,7 @@ export const dataUrl = (data: Buffer, type: string) => `data:${type};base64,${da
 export type VideoRequest = {
   model: string; prompt?: string; seconds?: number; resolution?: Resolution; aspect?: Aspect; audio?: boolean; seed?: number;
   firstFrame?: string; video?: string; upscale?: number;
-  /** Reference photos (data URLs) for a face or a look, and a piece of a song to lip-sync to. */
+  /** Reference photos (data URLs) for a face or a look, and an https link to a piece of a song to lip-sync to. */
   images?: string[]; song?: string;
 };
 export type VideoJob = { id: string; status: "pending" | "in_progress" | "completed" | "failed" | "cancelled" | "expired"; cost: number | null; error: string };
@@ -243,6 +243,8 @@ export async function submitVideo(request: VideoRequest, http: Fetch = fetch): P
   const references: Record<string, unknown>[] = [];
   if (request.video) references.push({ type: "video_url", video_url: { url: request.video } });
   for (const url of request.images || []) references.push({ type: "image_url", image_url: { url } });
+  // OpenRouter takes pictures inside the request, but sound only from an https address.
+  if (request.song && !request.song.startsWith("https://")) throw new Error("The song has to be sent to the video service as an https link.");
   if (request.song) references.push({ type: "audio_url", audio_url: { url: request.song } });
   // Sent together, the references would be dropped without an error and the clip still charged.
   if (references.length && request.firstFrame) throw new Error("A clip can start from an exact first frame or use references (photos, a song), not both.");
@@ -282,7 +284,12 @@ export async function waitForVideo(id: string, http: Fetch = fetch, opts: { ever
   const until = Date.now() + (opts.timeout ?? 25 * 60_000);
   while (Date.now() < until) {
     const job = await checkVideo(id, http).catch(() => null);
-    if (job?.status === "completed") return { data: await downloadVideo(id, http), cost: job.cost };
+    if (job?.status === "completed") {
+      try { return { data: await downloadVideo(id, http), cost: job.cost }; } catch (error) {
+        // The service answered: that is final. No answer (connection lost): the clip is paid for, so keep trying.
+        if (error instanceof Error && /\(\d{3}\)|did not return/.test(error.message)) throw error;
+      }
+    }
     if (job && ["failed", "cancelled", "expired"].includes(job.status)) throw new Error(job.error || `The video service says: ${job.status}.`);
     await sleep(opts.every ?? 10_000);
   }

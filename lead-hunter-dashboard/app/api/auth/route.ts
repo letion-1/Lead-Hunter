@@ -1,9 +1,11 @@
 // Sign-in, sign-out, first-owner setup, invites and switching workspaces.
+import { after } from "next/server.js"; // with .js so the tests can load it too
 import {
-  acceptInvite, audit, createFirstOwner, createSession, createWorkspace, endSession, readInvite, sessionMaxAge, signIn,
+  acceptInvite, audit, changePassword, createFirstOwner, createSession, createWorkspace, endSession, finishPasswordReset, readInvite, readPasswordReset, sessionMaxAge, signIn,
   switchSession, userCount, workspaceById, workspacesOf, listWorkspaces,
 } from "../../lib/control";
 import { cookieHeader, isLocalRequest, readCookie, readJsonObject, resolveTenant, sameOrigin, SESSION_COOKIE, WORKSPACE_COOKIE } from "../../lib/local-request";
+import { emailPasswordLink, siteOrigin } from "../../lib/password-email";
 import { hostedMode } from "../../lib/tenant";
 
 const str = (value: unknown, max = 300) => typeof value === "string" ? value.slice(0, max) : "";
@@ -12,6 +14,7 @@ export async function GET(request: Request) {
   const hosted = hostedMode();
   const tenant = sameOrigin(request) ? (await resolveTenant(request)) : null;
   const invite = new URL(request.url).searchParams.get("invite");
+  const reset = hosted ? new URL(request.url).searchParams.get("reset") : null;
   const inviteInfo = invite ? (await readInvite(invite)) : null;
   return Response.json({
     mode: hosted ? "hosted" : "local",
@@ -20,6 +23,7 @@ export async function GET(request: Request) {
     workspace: tenant ? { id: tenant.workspaceId, slug: tenant.slug, name: tenant.name, role: tenant.role } : null,
     workspaces: tenant ? (tenant.user ? (await workspacesOf(tenant.user.id)) : (await listWorkspaces()).map(w => ({ ...w, role: "owner" }))) : [],
     invite: inviteInfo ? { email: inviteInfo.email, workspace: inviteInfo.workspace, role: inviteInfo.role, has_account: inviteInfo.has_account } : null,
+    reset: reset ? { email: (await readPasswordReset(reset))?.email || "" } : null,
   }, { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -27,6 +31,8 @@ function withSession(body: object, token: string) {
   return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json",
     "Set-Cookie": cookieHeader(SESSION_COOKIE, token, sessionMaxAge()) } });
 }
+
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   if (!sameOrigin(request) || request.headers.get("x-intrigue-local") !== "1") return Response.json({ error: "Not allowed." }, { status: 403 });
@@ -53,6 +59,27 @@ export async function POST(request: Request) {
         const invite = await readInvite(str(body.invite, 100));
         const user = await acceptInvite(str(body.invite, 100), str(body.name, 80), str(body.password, 200));
         return withSession({ ok: true }, (await createSession(user.id, invite?.workspace_id)));
+      }
+      case "forgot_password": {
+        if (!hosted) return Response.json({ error: "Local mode has no sign-in." }, { status: 400 });
+        const email = str(body.email);
+        const origin = siteOrigin(request);
+        // Sent after the answer, so neither the words nor the time taken tell who has an account.
+        after(async () => { await emailPasswordLink(email, origin).catch(error => console.error("Password link failed:", error)); });
+        return Response.json({ ok: true });
+      }
+      case "reset_password": {
+        if (!hosted) return Response.json({ error: "Local mode has no sign-in." }, { status: 400 });
+        const user = await finishPasswordReset(str(body.reset, 200), str(body.password, 201));
+        await audit((await workspacesOf(user.id))[0]?.id || 0, user.email, "password_reset");
+        return withSession({ ok: true }, await createSession(user.id));
+      }
+      case "change_password": {
+        const tenant = hosted && await isLocalRequest(request) ? await resolveTenant(request) : null;
+        if (!tenant?.user) return Response.json({ error: "Sign in first." }, { status: 401 });
+        const user = await changePassword(tenant.user.email, str(body.current, 201), str(body.password, 201));
+        await audit(tenant.workspaceId, tenant.user.email, "password_changed");
+        return withSession({ ok: true }, await createSession(user.id, tenant.workspaceId));
       }
       case "logout": {
         const token = readCookie(request.headers.get("cookie"), SESSION_COOKIE);

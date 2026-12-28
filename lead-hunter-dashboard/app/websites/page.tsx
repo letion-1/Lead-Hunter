@@ -5,6 +5,7 @@
 // Nothing is sent from this page: emails wait on Outreach for a person to approve them.
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import PhoneFold from "../components/phone-fold";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 
 type Problem = { id: string; label: string; points: number };
@@ -379,6 +380,7 @@ export default function WebsitesPage() {
         <small className="muted">Businesses with no website usually list only a phone number, so the search keeps the ones with a website of their own and an email by default. Their old website gives you the reason to write, and you can email them for free.</small>
       </section>
 
+      <PhoneFold label="Check websites, make demos, write emails" busy={data?.research?.status === "running" || speedRunning || demoRunning || mailRunning}>
       <section className="opp-run">
         <div>
           <h2>Check their websites</h2>
@@ -458,6 +460,7 @@ export default function WebsitesPage() {
         </div>
         {data && !data.booking && <small className="muted">Add your booking link (Calendly or Outlook Bookings) in <a href="/settings">Settings</a> under <b>Booking link</b>, so emails and demos offer a call.</small>}
       </section>
+      </PhoneFold>
 
       <div className="opp-filters" role="toolbar" aria-label="Filter">
         {(["ready", "high", "medium", "unknown", "all"] as Tab[]).map(value => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => { setTab(value); setShown(SHOW_STEP); }}>
@@ -509,11 +512,13 @@ export default function WebsitesPage() {
                     <a className="button-quiet" href={`/api/websites/demos?preview=${encodeURIComponent(lead.lead_number)}`} target="_blank" rel="noopener noreferrer">Preview</a>
                     {lead.demo.status === "APPROVED" ? <>
                       <button type="button" className="button-quiet" onClick={() => void copyLink(lead.demo!.slug)}>{copied === lead.demo.slug ? "Copied" : "Copy link"}</button>
-                      <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "unpublish")}>Unpublish</button>
                       <span className="muted web-views">{lead.demo.views ? `Opened ${lead.demo.views} time${lead.demo.views === 1 ? "" : "s"}, last ${new Date(lead.demo.last_viewed_at).toLocaleString()}` : "Not opened yet"}</span>
                     </> : <button type="button" className="button-gold" onClick={() => void demoAction(lead.lead_number, "approve")}>Publish</button>}
+                    <PhoneFold label="Change demo" small>
+                    {lead.demo.status === "APPROVED" && <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "unpublish")}>Unpublish</button>}
                     <button type="button" className="button-quiet" disabled={demoRunning} onClick={() => { setNoteFor(noteFor === lead.lead_number ? "" : lead.lead_number); setNoteText(""); }}>Rebuild</button>
                     <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "delete")}>Delete demo</button>
+                    </PhoneFold>
                   </>}
                 {noteFor === lead.lead_number && <div className="opp-run-controls web-note">
                   <label>What should change? <input value={noteText} onChange={e => setNoteText(e.target.value)} maxLength={400} placeholder={english ? "e.g. focus on wedding hair, friendlier tone" : "z. B. Fokus auf Brautfrisuren, lockerer Ton"}/></label>
@@ -545,9 +550,11 @@ export default function WebsitesPage() {
                   </>;
                 })()}
                 {lead.phone && <a className="button-quiet" href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}>{lead.phone}</a>}
+                <PhoneFold label="More" small>
                 {site && <a className="button-quiet" href={site} target="_blank" rel="noopener noreferrer">Open their site</a>}
                 {maps && <a className="button-quiet" href={maps} target="_blank" rel="noopener noreferrer">Google Maps</a>}
                 {lead.need.next === "speed" && <button type="button" className="button-quiet" disabled={speedRunning} onClick={() => checkSpeed([lead.lead_number])}>Check phone speed</button>}
+                </PhoneFold>
               </div>
               {addingFor === lead.lead_number && <div className="opp-run-controls web-note">
                 <label>Their email (for example from a call or their Instagram) <input type="email" value={emailText} onChange={e => setEmailText(e.target.value)} placeholder="owner@business.com"/></label>

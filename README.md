@@ -177,9 +177,23 @@ Building runs as a job (`ads_build`): on the worker when hosted, so after mergin
 The **Video studio** page (`/studio`) makes short ads and social videos shot by shot, through OpenRouter. It is **on by default**, but nothing is generated or spent until you confirm a price. Set `VIDEO_STUDIO_ENABLED` to `0` (Settings > Video studio) to switch it off; then you can still plan videos.
 
 1. **Start** from a recipe (product hero, property tour, service promo, scroll-stopper, film teaser), a blank shot, an ad on the Ads page ("Make a video ad from this", which reuses the ad's chosen pictures), or let the AI plan the shots from a brief.
-2. **Pictures first**: each shot gets a still from `VIDEO_IMAGE_MODEL` (default `google/gemini-2.5-flash-image`, "Nano Banana") in the video's format and style, so the look is right before any video money is spent.
+2. **Pictures first**: each shot gets a still from `VIDEO_IMAGE_MODEL` (default `google/gemini-2.5-flash-image`, "Nano Banana") in the video's format and style, so the look is right before any video money is spent. A project takes up to 10 reference photos (face, clothes, logos, a car) and sends all of them to every picture and lip-synced clip. The price check says when the chosen model cannot use that many: Gemini 2.5 Flash Image follows about 3 well, Nano Banana 3 (`google/gemini-nano-banana-3`) takes 14. "Use my own picture" in a shot uploads a finished picture instead of making one.
 3. **Animate**: each still is the first frame of a clip from `VIDEO_MODEL` (default `bytedance/seedance-2.5`), with the shot's camera move and the style from the preset library (`app/lib/video-presets.ts`).
-4. **Finish** (on the worker, with ffmpeg): clips are joined in order, captions and a music track you upload (MP3/M4A/WAV, up to 4 MB) are added, and the video can be upscaled 2x with `black-forest-labs/flux-video-upscale`.
+4. **Finish** (on the worker, with ffmpeg): clips are joined in order, captions and a music track you upload (MP3/M4A/WAV, up to 4 MB) are added, and the video can be upscaled 2x with `black-forest-labs/flux-video-upscale`. In a music video the captions are the lyrics: one line per row in each shot, shown in turn while the shot plays (timed by line length, not by the voice). An empty box uses the lyrics quoted in "What happens" (`He raps: "..."`).
+5. **Upscale a finished video**: "Upscale" doubles the size of the video finished here, and "Use my own" does it for a video from your computer (MP4 or MOV, up to 60 s and 50 MB, for example one edited elsewhere). The price comes from the length and size in the file, and the original sound is kept. If the result is too large for your Supabase storage (50 MB per file unless raised), a smaller copy goes online and the full file stays on the worker PC.
+
+**Editing studio** (the Edit button at the top of the page, or "Edit" on a video in the Gallery; `app/video-editor.ts`): change a finished video or your own (MP4 or MOV, up to 3 minutes and 50 MB). Stop the video, press "Pick this second" and move its start and end by 0.1 s, then:
+
+- **Fix the lips** (paid, needs `FAL_KEY` in Settings > AI): only that part, with a little around it (at least 3 s in all), goes to sync.so's sync-3 on fal.ai (list price $8 per minute, so about $0.40 for one second). The new picture is laid over the video for the picked part only; every other second and the whole sound stay as they are. Lips follow the voice on its own when there is one: it is taken from the video's project, or add it with "Add voice only" (as long as the video). A result that was paid for is picked up after a lost connection.
+- **Cut it out** or **Keep only this**: free.
+- **Mood** (color grading, free): pick one of 8 looks, or let the AI watch a few stills and suggest three, following what you typed (less than a cent, OpenRouter). The page previews it live; the worker applies the same numbers as a 3D table (`app/lib/video-grade.ts`), to the whole video or only the picked part.
+- **Auto-correct**: free. Measures the whole video and gently changes light, contrast, colours and loudness, only where they are clearly off.
+
+Every change is a new version with Undo and Redo; the original and the last 6 versions are kept. Lip fixes also go to the Gallery. Everything runs on the worker with ffmpeg: after merging, git pull and restart it.
+
+**Voice** (the Voice button at the top of the page; `app/video-voice.ts`): turns a text into speech with an accent or in a language you pick: Nigerian, Ghanaian, Kenyan, Tanzanian, Ugandan and South African English, Swahili, Igbo, Hausa, Amharic, Somali, Afrikaans and more. Yoruba and Nigerian Pidgin are marked experimental, because Google does not list them as supported. It runs on Gemini TTS through the OpenRouter key and costs about one to three cents a minute, shown first. A voice can be downloaded, used for a talking person ("Make someone say it" opens quick create, which lip-syncs a photo to it), or laid over a shot-by-shot video. Accents are described in `app/lib/voice-presets.ts`; add one there. Free voices were left out on purpose: Microsoft gives commercial rights only on its paid tier.
+
+**Gallery** (the Gallery button at the top of the page): every picture, clip and finished video, also ones a newer one replaced in its shot and ones whose video was deleted. Each shows its prompt, model, settings and reference photos. "Make again" fills quick create with all of it (the usual price check follows), and "Put in this shot" uses it in a video for free. Records are in `video_assets` (`app/video-gallery.ts`); studio files are only deleted through `releaseFiles()`, once no video and no gallery item uses them. The worker records what it makes, so after merging: git pull and restart it. An older worker still deletes what it replaces. Kept files count towards your Supabase storage.
 
 **Money**: every paid step shows its price line by line first (live prices from OpenRouter's `/api/v1/videos/models`, with list prices as fallback). Only an owner or admin can confirm, the server recomputes the price and refuses if anything changed, and one click never spends more than `VIDEO_MAX_SPEND_USD` (default 15). What OpenRouter really charged is shown per project and logged in `video_events`. Finished videos are listed by `finishedVideos()` in `app/video-store.ts` for the social posting phase. New job kind `video_studio`: after merging, the PC worker needs `git pull` and a restart, and ffmpeg (`winget install Gyan.FFmpeg`).
 
@@ -213,7 +227,9 @@ Lead Hunter can hold several businesses. Each **workspace** has its own database
 
 **Backups:** `node tools/backup.mjs [folder]` from `lead-hunter-dashboard` makes a consistent copy of every workspace database, the control database and the connection tokens, even while Lead Hunter runs. Add `--media` for social images and videos. The backup holds personal data and sign-in tokens, so keep it private.
 
-Not included yet: billing, password reset by email (an owner can remove a member and invite them again), and two-factor sign-in.
+Not included yet: billing and two-factor sign-in.
+
+**Forgot password:** "Forgot password?" on the sign-in page emails a one-time link (30 minutes) to the account's own address, from the Outlook mailbox connected in one of that person's workspaces. Without a connected Outlook no link can be sent. Signed in, change the password in Settings > Your password.
 
 ## Hosting on Vercel and Supabase
 
@@ -319,7 +335,7 @@ Each phase ships as its own pull request. Nothing is ever sent or posted without
 6. Follow-ups and response tracking (done)
 7. Social media content and publishing for INTRIGUE Studios: create the content (post copy and images per platform, and short videos built with MoneyPrinterV2's Shorts pipeline: script, voice-over, stock footage, subtitles), then schedule it on YouTube, X, LinkedIn, Instagram, Facebook and TikTok through each platform's official API, with approval before every post (done; posts are published when you click Publish, no scheduler yet)
 8. Analytics and conversion learning (done)
-9. SaaS-ready (accounts, hosting, billing): done except billing, password-reset emails and two-factor sign-in
+9. SaaS-ready (accounts, hosting, billing): done except billing and two-factor sign-in
 
 Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.
 

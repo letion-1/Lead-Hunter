@@ -16,7 +16,7 @@ type Need = {
 type Speed = { method: "pagespeed" | "basic"; status: "ok" | "failed"; mobile_score: number | null; load_seconds: number | null; detail: string; checked_at: string };
 type Lead = {
   lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
-  google_maps: string; review_count: string; review_rating: string; contacted: boolean; reached?: boolean; need: Need; speed: Speed | null;
+  google_maps: string; review_count: string; review_rating: string; created_at?: string; contacted: boolean; reached?: boolean; need: Need; speed: Speed | null;
   demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string } | null;
 };
 type SearchState = { industry: string; city: string; state: string; found: number; added: number; message: string };
@@ -76,6 +76,9 @@ export default function WebsitesPage() {
   const [tick, setTick] = useState(0);
   const [tab, setTab] = useState<Tab>("ready");
   const [hideContacted, setHideContacted] = useState(true);
+  const [scope, setScope] = useState<"search" | "all">("search");
+  // Ticked businesses (published demo, an email, no draft yet) to write website emails for in one go.
+  const [ticked, setTicked] = useState<string[]>([]);
   const [shown, setShown] = useState(SHOW_STEP);
   const [industry, setIndustry] = useState("");
 
@@ -190,8 +193,14 @@ export default function WebsitesPage() {
     for (const lead of data?.leads || []) if (lead.category) count.set(lead.category, (count.get(lead.category) || 0) + 1);
     return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [data]);
-  const leads = useMemo(() => (data?.leads || []).filter(lead => !(hideContacted && (lead.contacted || lead.reached)) && (!industry || lead.category === industry)),
-    [data, hideContacted, industry]);
+  // "This search": only the businesses the last search added (a minute or two of slack: the PC's clock may be off).
+  const since = data?.hunt?.startedAt ? new Date(Date.parse(data.hunt.startedAt) - 2 * 60_000).toISOString() : "";
+  const fromSearch = (lead: Lead) => Boolean(since && lead.created_at && lead.created_at >= since);
+  const searchOnly = scope === "search" && Boolean(since);
+  const leads = useMemo(() => (data?.leads || []).filter(lead => !(hideContacted && (lead.contacted || lead.reached)) && (!industry || lead.category === industry)
+    && (!searchOnly || fromSearch(lead))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, hideContacted, industry, searchOnly, since]);
   // The easiest wins to email: a website of their own with real problems, and an address to write to.
   // Ranked by how weak the site is, with a nudge for businesses that look able to pay.
   const ready = useMemo(() => leads.filter(l => OWN_KINDS.has(l.need.kind) && (l.need.score ?? 0) >= READY_SCORE && Boolean(data?.emails?.[l.lead_number]?.address))
@@ -220,6 +229,7 @@ export default function WebsitesPage() {
     const m = data?.emails?.[l.lead_number];
     return l.demo?.status === "APPROVED" && !l.contacted && m?.address && (!m.draft || (m.draft === "DRAFT" && !m.current));
   }).map(l => l.lead_number), [leads, data]);
+  const mailReady = useMemo(() => new Set(mailCandidates), [mailCandidates]);
   const waiting = useMemo(() => Object.values(data?.emails || {}).filter(m => m.draft && m.current).length, [data]);
   const newRequests = (data?.requests || []).filter(r => r.status === "new");
   const companyOf = (lead: string) => data?.leads.find(l => l.lead_number === lead)?.company || "A business";
@@ -265,6 +275,7 @@ export default function WebsitesPage() {
     catch { setNote(publicLink(slug)); }
   }
   function writeEmails(list: string[]) {
+    setTicked(current => current.filter(lead => !list.includes(lead)));
     setNote(""); setError(""); setMailDone(0); setMailFailed(0); setMailTotal(list.length); setMailQueue(list);
   }
   async function leadAction(lead: string, action: string, extra: object = {}) {
@@ -297,6 +308,19 @@ export default function WebsitesPage() {
   }
 
   const hunt = data?.hunt;
+  const isNew = fromSearch;
+  const listReady = list.filter(l => mailReady.has(l.lead_number)).map(l => l.lead_number);
+  // Where the businesses from the last search ended up, so a short list is explained.
+  const fresh = (data?.leads || []).filter(isNew);
+  const readySet = new Set(ready.map(l => l.lead_number));
+  // Each business counted once: here, no website of their own, no email, not checked yet, or a website that looks fine.
+  const freshSplit = { ready: 0, noSite: 0, noEmail: 0, unchecked: 0, fine: 0 };
+  for (const l of fresh) {
+    const key = readySet.has(l.lead_number) ? "ready" : !OWN_KINDS.has(l.need.kind) ? "noSite"
+      : !data?.emails?.[l.lead_number]?.address ? "noEmail" : l.need.score === null ? "unchecked" : "fine";
+    freshSplit[key]++;
+  }
+
   return <div className="shell">
     <WorkspaceSidebar />
     <main className="main opportunities-main">
@@ -345,10 +369,19 @@ export default function WebsitesPage() {
           <h2>Find businesses that need a website</h2>
           <p className="muted">Pick kinds of business, one or more countries, and cities (separate them with commas). Leave the city empty, or pick several countries, to search the biggest cities. Up to 6 searches run, mixing kinds and cities. Lead Hunter searches Google Maps, adds the ones not in your list yet, then checks their websites.</p>
         </div>
-        {hunt && (data?.huntActive ? <div className="opp-progress" role="status">
-          <strong>{hunt.step || "Working"}</strong>
-          <span>{hunt.searches.map(s => `${s.industry}: ${s.state === "done" ? `${s.added} added` : s.state}`).join(" · ")}</span>
-        </div> : <p className="muted" role="status">Last search: {hunt.message || hunt.status}</p>)}
+        {hunt && <div className="opp-progress" role="status">
+          {data?.huntActive ? <>
+            <strong>{hunt.step || "Working"}</strong>
+            <small className="muted">Each city takes about 5 to 15 minutes, because Lead Hunter also looks up every email. The new businesses show up under <b>{READY_LABEL}</b> at the end, once their websites are checked.</small>
+          </> : <strong>Last search: {hunt.message || hunt.status}</strong>}
+          <ul className="web-search-log">
+            {hunt.searches.map((s, i) => <li key={i}>
+              <span>{s.industry} in {s.city}</span>
+              <span className="muted">{s.state === "done" ? [`${s.found} found`, `${s.added} added`, s.message].filter(Boolean).join(" · ")
+                : s.state === "searching" ? "Searching…" : s.state === "waiting" ? "Waiting" : s.state === "skipped" ? "Skipped" : `Failed${s.message ? `: ${s.message}` : ""}`}</span>
+            </li>)}
+          </ul>
+        </div>}
         {data?.otherHunt && <p className="muted">A client search from the Ask box is running. You can start this one when it has finished.</p>}
         <div className="web-trades" role="group" aria-label="Kinds of business">
           {suggestions.map(trade => <button key={trade} type="button" className={`web-trade${picked.includes(trade) ? " active" : ""}`} aria-pressed={picked.includes(trade)} onClick={() => toggleTrade(trade)}>{trade}</button>)}
@@ -462,6 +495,13 @@ export default function WebsitesPage() {
       </section>
       </PhoneFold>
 
+      {since && <div className="opp-filters web-scope" role="toolbar" aria-label="Which businesses">
+        <button type="button" className={scope === "search" ? "active" : ""} onClick={() => { setScope("search"); setShown(SHOW_STEP); }}>
+          Last search{hunt?.searches?.length ? `: ${[...new Set(hunt.searches.map(s => s.industry))].join(", ")}` : ""} ({fresh.length})
+        </button>
+        <button type="button" className={scope === "all" ? "active" : ""} onClick={() => { setScope("all"); setShown(SHOW_STEP); }}>All your businesses ({data?.leads.length || 0})</button>
+        {data?.huntActive && hunt?.step && <span className="muted web-scope-step" role="status">Now: {hunt.step}</span>}
+      </div>}
       <div className="opp-filters" role="toolbar" aria-label="Filter">
         {(["ready", "high", "medium", "unknown", "all"] as Tab[]).map(value => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => { setTab(value); setShown(SHOW_STEP); }}>
           {value === "all" ? "All" : value === "ready" ? `${READY_LABEL} (${ready.length})` : LEVEL_LABEL[value]}
@@ -475,8 +515,26 @@ export default function WebsitesPage() {
         <label className="opp-check web-hide"><input type="checkbox" checked={hideContacted} onChange={e => setHideContacted(e.target.checked)}/> Hide businesses you already contacted</label>
       </div>
 
+      {tab === "ready" && fresh.length > 0 && <p className="muted web-fresh" role="status">
+        The last search added {fresh.length} {fresh.length === 1 ? "business" : "businesses"}: {[
+          `${freshSplit.ready} here`,
+          freshSplit.unchecked ? `${freshSplit.unchecked} not checked yet` : "",
+          freshSplit.fine ? `${freshSplit.fine} with a website that looks fine` : "",
+          freshSplit.noSite ? `${freshSplit.noSite} with no website of their own` : "",
+          freshSplit.noEmail ? `${freshSplit.noEmail} without a usable email` : "",
+        ].filter(Boolean).join(", ")}.
+      </p>}
+      {listReady.length > 0 && <div className="web-tick-bar" role="toolbar" aria-label="Write website emails">
+        <span><b>{ticked.length}</b> of {listReady.length} ready {listReady.length === 1 ? "business" : "businesses"} ticked (published demo and an email)</span>
+        <button type="button" className="button-quiet" onClick={() => setTicked(ticked.length === listReady.length ? [] : listReady)}>{ticked.length === listReady.length ? "Untick all" : "Tick all"}</button>
+        <button type="button" className="button-gold" disabled={!ticked.length || mailRunning} onClick={() => writeEmails(ticked.slice(0, 50))}>
+          Write {ticked.length ? Math.min(50, ticked.length) : ""} website email{ticked.length === 1 ? "" : "s"}
+        </button>
+        <small className="muted">They wait on <a href="/proposals?filter=WEBSITE">Outreach</a>, where you approve and send them.</small>
+      </div>}
       {!data ? <p className="empty">Loading…</p> : list.length === 0 ? <p className="empty">
-        {tab === "ready" ? (readyUnchecked
+        {searchOnly && data?.huntActive ? "The search is still running. Businesses show up here city by city, once their websites are checked."
+          : tab === "ready" ? (readyUnchecked
           ? `No business here yet. ${readyUnchecked} with a website and an email ${readyUnchecked === 1 ? "is" : "are"} not checked yet: press "Check websites" above.`
           : "No business with an old website and an email yet. Find businesses above with \"Has a website and an email\", then check their websites.")
           : tab === "high" ? "No business in this group yet. Find businesses above, or check the websites you already have." : "No business in this group."}
@@ -486,12 +544,17 @@ export default function WebsitesPage() {
           const maps = safeLink(lead.google_maps);
           const reviews = lead.review_count ? `${lead.review_count} reviews${lead.review_rating ? `, ${Number(lead.review_rating.replace(",", ".")).toFixed(1)}★` : ""}` : "";
           return <li key={lead.lead_number} className="opp-card">
-            <div className="opp-rank">{index + 1}</div>
+            <div className="opp-rank">{mailReady.has(lead.lead_number)
+              ? <label className="web-tick" title="Tick to write its website email with the others">
+                <input type="checkbox" aria-label={`Write the website email for ${lead.company}`} checked={ticked.includes(lead.lead_number)}
+                  onChange={e => setTicked(list => e.target.checked ? [...list, lead.lead_number] : list.filter(l => l !== lead.lead_number))}/>
+                {index + 1}
+              </label> : index + 1}</div>
             <div className="opp-body">
               <div className="opp-head">
                 <div>
                   <h3>{lead.company}{lead.contacted && <span className="opp-chip web-contacted">Emailed before</span>}</h3>
-                  <p className="muted">{lead.category && <span className="opp-chip web-industry">{lead.category}</span>}{[cityOf(lead.address), reviews].filter(Boolean).join(" · ")}</p>
+                  <p className="muted">{isNew(lead) && <span className="opp-chip web-new">New</span>}{lead.category && <span className="opp-chip web-industry">{lead.category}</span>}{[cityOf(lead.address), reviews].filter(Boolean).join(" · ")}</p>
                 </div>
                 <div className={`opp-score web-score web-${lead.need.level}`} title="How much they need a new website, out of 100">
                   {lead.need.score === null ? <small>Not checked</small> : <><strong>{lead.need.score}</strong><small>/100</small></>}

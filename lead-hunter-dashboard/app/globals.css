@@ -1191,3 +1191,12 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
   .pipeline-card .button-quiet{padding:9px 15px}
   .profile-drawer{z-index:40;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
 }
+.web-search-log{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:4px;font-size:13px}
+.web-search-log li{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;border-top:1px solid var(--line, rgba(0,0,0,.08));padding-top:4px}
+.web-new{background:#e7f6ec;color:#1d6b3a;margin-right:6px}
+.web-fresh{margin:0 0 10px}
+.web-scope{margin-bottom:-6px}
+.web-scope-step{align-self:center;font-size:13px}
+.web-tick{display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
+.web-tick input{width:18px;height:18px;accent-color:#c3a46a}
+.web-tick-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 12px;padding:12px 14px;border:1px solid var(--line,rgba(0,0,0,.08));border-radius:14px;font-size:14px}

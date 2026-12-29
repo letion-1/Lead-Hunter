@@ -293,6 +293,13 @@ export async function stopHunt(): Promise<Hunt | null> {
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Worker (or local background): run every search, add new businesses, research them. */
+/** Reads the websites of these new businesses and ranks them. Locally it waits for a research run that is already going (up to an hour). */
+async function researchNow(leads: string[]) {
+  // On the PC worker jobs run one at a time, so nothing else can be researching now.
+  if (!usesWorker()) for (let n = 0; n < 720 && isRunning(await readResearchJob()); n++) await wait(5000);
+  await runResearchBatch({ limit: leads.length, ai: Boolean(setting("OPENROUTER_API_KEY")), leads });
+}
+
 export async function runHunt(input: Record<string, unknown>): Promise<{ added: number; researched: number }> {
   let hunt = await readHunt();
   if (!hunt || hunt.id !== input.id) throw new Error("This client search was replaced by a newer one.");
@@ -303,6 +310,8 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
       hunt = { ...hunt!, ...change, status: "stopped", finishedAt: latest.finishedAt, message: latest.message };
     } else hunt = { ...hunt!, ...change };
     await saveHunt(hunt);
+    // The worker window shows where the search is.
+    if (change.step) console.log(`  ${change.step}`);
     stopped = hunt.status === "stopped";
     return !stopped;
   };
@@ -310,6 +319,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
   let known = 0;
   let noEmail = 0;
   let noSite = 0;
+  const checked = new Set<string>();
   let stopped = false;
   try {
     await update({ status: "running", step: "Starting", version: HUNT_VERSION });
@@ -319,14 +329,21 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
       if (!(await update({ step: `Searching ${search.industry} in ${search.city} (${i + 1} of ${hunt.searches.length})`, searches: mark({ state: "searching" }) }))) break;
       const job: DiscoveryJob = {
         id: randomUUID(), status: "running", industry: search.industry, city: search.city, country: search.country,
-        // With "only businesses with an email" look at twice as many (three times with "own website too"), since many are left out.
-        target: hunt.plan.emailOnly === false ? hunt.plan.perSearch : Math.min(hunt.plan.perSearch * (hunt.plan.ownSiteOnly ? 3 : 2), 200), collectEmails: true, providerRequested: "maps", startedAt: new Date().toISOString(),
+        // With "only businesses with an email" look at twice as many, since many have no email.
+        target: hunt.plan.emailOnly === false ? hunt.plan.perSearch : Math.min(hunt.plan.perSearch * 2, 200), collectEmails: true, providerRequested: "maps", startedAt: new Date().toISOString(),
       };
       await saveJob(job);
       // Strip accents (Düsseldorf -> Dusseldorf) but keep Korean, Thai and other scripts whole.
       const searchCity = plainCity(search.city);
       try {
-        const result = await runDiscoveryJob({ job, searchCity, xMode: null });
+        const where = `${search.industry} in ${search.city} (${i + 1} of ${hunt.searches.length})`;
+        // Email lookup is the slow part (it visits every website), so say when it starts.
+        let phase: Promise<unknown> = Promise.resolve();
+        const onPhase = ({ businesses }: { businesses: number }) => {
+          phase = phase.then(() => update({ step: `${where}: found ${businesses} on Google Maps, now looking up their emails (this is the slow part)` })).catch(() => undefined);
+        };
+        const result = await runDiscoveryJob({ job, searchCity, xMode: null, onPhase });
+        await phase;
         if (result && result.id !== job.id) throw new Error("Another search replaced this one before it finished. Ask again.");
         if (result?.status !== "completed") throw new Error(result?.message || "The search found nothing.");
         // Only businesses that are not in the list yet are added (see discoveryCandidates for how a match is found).
@@ -339,6 +356,11 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
         noSite += withEmail.length - kept.length;
         if (rows.length) await insertImportedProspects(rows);
         added.push(...rows.map(r => r.lead_number));
+        // Check this city's businesses now, so they show up (on Websites, under Old website + email) while the next city runs.
+        if (rows.length && await update({ step: `${where}: checking the websites of ${rows.length} new ${rows.length === 1 ? "business" : "businesses"}` })) {
+          try { await researchNow(rows.map(r => r.lead_number)); rows.forEach(r => checked.add(r.lead_number)); }
+          catch (error) { console.error("Checking the new businesses failed; they stay in the list unchecked.", error); }
+        }
         known += candidates.length - fresh.length;
         await update({ added: added.length, known, noEmail, searches: mark({ state: "done", found: candidates.length, added: rows.length,
           message: [candidates.length > fresh.length ? `${candidates.length - fresh.length} already in your list` : "",
@@ -368,14 +390,13 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
           : "No new businesses this time: the searches found nothing. Try other industries or cities." });
       return { added: 0, researched: 0 };
     }
-    // Locally, research needs the research process to be free: wait for a run that is already going (up to an hour).
-    // On the PC worker jobs run one at a time, so nothing else can be researching now. Waiting there only waited for
-    // a research run queued behind this search (which can't start until this one ends) or an old stuck status: an hour lost.
-    await update({ step: `AI is reading the websites of ${added.length} new businesses and ranking them`, searches: skipped });
-    if (!usesWorker()) for (let n = 0; n < 720 && isRunning(await readResearchJob()); n++) await wait(5000);
-    const ai = Boolean(setting("OPENROUTER_API_KEY"));
-    const leads = added.slice(0, 600);
-    await runResearchBatch({ limit: leads.length, ai, leads });
+    // Anything not checked yet (a city whose check failed) is checked now.
+    const left = added.filter(lead => !checked.has(lead)).slice(0, 600);
+    if (left.length) {
+      await update({ step: `Checking the websites of ${left.length} new businesses`, searches: skipped });
+      await researchNow(left);
+    } else await update({ searches: skipped });
+    const leads = added;
     await update({ status: "completed", step: "", researched: leads.length, finishedAt: new Date().toISOString(),
       message: `Found ${added.length} new ${added.length === 1 ? "business" : "businesses"} and ranked them.` +
         (known ? ` ${known} more ${known === 1 ? "was" : "were"} already in your list and ${known === 1 ? "was" : "were"} not added again.` : "") +

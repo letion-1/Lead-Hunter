@@ -1201,3 +1201,5 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .web-tick{display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
 .web-tick input{width:18px;height:18px;accent-color:#c3a46a}
 .web-tick-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 12px;padding:12px 14px;border:1px solid var(--line,rgba(0,0,0,.08));border-radius:14px;font-size:14px}
+.web-hero-videos{margin:6px 0 4px}.web-hero-videos summary{cursor:pointer;font-weight:600}
+.web-hero-list{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:8px}.web-hero-list li{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:14px}

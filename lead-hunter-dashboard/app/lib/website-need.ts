@@ -138,7 +138,7 @@ export type WebsiteLead = {
   lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
   google_maps: string; review_count: string; review_rating: string; created_at: string; discovery_job_id: string;
   contacted: boolean; reached: boolean; need: Need; speed: SpeedCheck | null; researched_at: string;
-  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string; hero: "ai" | "stock" | "none"; hero_issue: string } | null;
+  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string; hero: "video" | "ai" | "stock" | "none"; hero_issue: string } | null;
 };
 
 const parse = <T>(text: unknown): T | null => { try { return JSON.parse(String(text)) as T; } catch { return null; } };
@@ -288,9 +288,9 @@ export async function checkSpeed(leadNumber: string, get: Fetch = fetch): Promis
 /** Kinds of local businesses that often have no website or a weak one (German and English Maps words). */
 export const SUGGESTED_TRADES = {
   // Same order in both lists: each German word matches the English one at the same place.
-  de: ["Friseur", "Kosmetikstudio", "Nagelstudio", "Barbershop", "Maler", "Elektriker", "Dachdecker", "Klempner", "Fliesenleger",
+  de: ["Immobilienmakler", "Hausverwaltung", "Friseur", "Kosmetikstudio", "Nagelstudio", "Barbershop", "Maler", "Elektriker", "Dachdecker", "Klempner", "Fliesenleger",
     "Autowerkstatt", "Restaurant", "Umzugsunternehmen", "Reinigungsfirma", "Gartenbau"],
-  en: ["hair salon", "beauty salon", "nail salon", "barber", "painter", "electrician", "roofer", "plumber", "tile contractor",
+  en: ["real estate agent", "property management", "hair salon", "beauty salon", "nail salon", "barber", "painter", "electrician", "roofer", "plumber", "tile contractor",
     "auto repair", "restaurant", "moving company", "cleaning service", "landscaper"],
 };
 

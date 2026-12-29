@@ -134,6 +134,9 @@ const LAYOUT_CSS = `.links a.btn{opacity:1}.layout-framed .logo i{background:rgb
 .hero.framed .cta{justify-content:center}
 .hero.framed .media img{height:118%;transform:translate3d(0,calc(var(--p,0) * -12%),0) scale(1.02);animation:none;will-change:transform}
 .hero.framed .scrim{background:radial-gradient(ellipse 62% 58% at 50% 50%,color-mix(in srgb,var(--dark) 72%,transparent) 0%,color-mix(in srgb,var(--dark) 38%,transparent) 62%,rgba(0,0,0,.1) 100%),linear-gradient(180deg,color-mix(in srgb,var(--dark) 70%,transparent) 0%,transparent 26%,transparent 74%,color-mix(in srgb,var(--dark) 75%,transparent) 100%)}
+.hero-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 1.2s var(--ease-out);pointer-events:none}.hero-video.playing{opacity:1}
+.hero.has-video .scrim::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--dark) 24%,transparent)}.hero.has-video h1,.hero.has-video p.lede{text-shadow:0 2px 24px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.35)}
+.hero.framed .media video{height:118%;transform:translate3d(0,calc(var(--p,0) * -12%),0) scale(1.02)}
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;list-style:none;margin:0;padding:0}
 .cards li{position:relative;background-color:var(--card);border:1px solid var(--line);border-radius:calc(var(--r) * 1.4);padding:30px;min-height:230px;display:flex;flex-direction:column;gap:14px;transition:transform .45s var(--ease-out),box-shadow .45s var(--ease-out),opacity .9s var(--ease-out)}
 .cards li:hover{transform:translateY(-6px);box-shadow:0 30px 60px -20px rgba(0,0,0,.2)}
@@ -183,17 +186,20 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
     <h1>${splitWords(content.headline)}</h1>
     <p class="lede">${esc(content.intro)}</p>
     <div class="cta">${callButton("btn")}<a class="btn ghost" href="${esc(route)}" target="_blank" rel="noopener">${w.route}</a></div>`;
-  const heroImg = hero ? `<img src="${esc(hero.url)}" alt="" fetchpriority="high">` : "";
+  // Your own hero video: its still shows at once (and stays on phones, slow connections and
+  // reduced motion); the video only loads on bigger screens and fades in once it plays.
+  const video = content.hero_video && /^\/s\/[a-z0-9-]+\/[a-z0-9-]+\/video\/v[a-f0-9]{10}\.mp4$/.test(content.hero_video.src) ? content.hero_video.src : "";
+  const heroImg = hero ? `<img src="${esc(hero.url)}" alt="" fetchpriority="high">${video ? `<video class="hero-video" data-src="${esc(video)}" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true" tabindex="-1"></video>` : ""}` : "";
   // Three layouts, so two roofers in one city don't get the same page.
   const heroFor = (kind: typeof layout) => kind === "split" ? `<section class="hero split${hero ? "" : " nophoto"}"><div class="wrap">
   <div class="hero-words">${heroWords}</div>
   <div class="hero-side"><div class="hero-photo" aria-hidden="true">${heroImg}</div>
     ${content.rating ? `<div class="float-card"><span class="stars" aria-hidden="true">★★★★★</span><strong>${esc(content.rating)}</strong><small>${content.reviews ? `${esc(content.reviews)} ${w.reviews}` : w.reviews}</small></div>` : ""}</div>
-</div></section>` : kind === "framed" ? `<section class="hero framed${hero ? "" : " nophoto"}">
+</div></section>` : kind === "framed" ? `<section class="hero framed${hero ? "" : " nophoto"}${video ? " has-video" : ""}">
   <div class="media" data-par aria-hidden="true">${heroImg}</div>
   <div class="scrim" aria-hidden="true"></div>
   <div class="wrap">${heroWords}${ratingPill}</div>
-</section>` : `<section class="hero${hero ? "" : " nophoto"}">
+</section>` : `<section class="hero${hero ? "" : " nophoto"}${video ? " has-video" : ""}">
   <div class="media" aria-hidden="true">${heroImg}</div>
   <div class="scrim" aria-hidden="true"></div>
   <div class="wrap">
@@ -404,6 +410,9 @@ ${callButton("btn mobile-call")}
 <script>
 (function(){
 var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+(function(){var v=document.querySelector('video[data-src]');if(!v)return;var c=navigator.connection||{};
+ if(reduce||c.saveData||/(^|-)(2g|3g)$/.test(c.effectiveType||'')||!window.matchMedia('(min-width: 861px)').matches)return;
+ v.addEventListener('playing',function(){v.classList.add('playing')});v.src=v.getAttribute('data-src');var p=v.play();if(p&&p.catch)p.catch(function(){});})();
 var header=document.querySelector('header');
 var els=document.querySelectorAll('.reveal');
 function finish(e){e.classList.add('in');setTimeout(function(){e.classList.add('done')},1400)}

@@ -174,7 +174,28 @@ describe("the new look (10k-websites rules)", () => {
     assert.match(prompt, /a calm salon/);
     assert.match(prompt, /blush/);
     assert.match(prompt, /No text/);
-    assert.match(prompt, /No recognisable faces/);
+    assert.match(prompt, /no recognisable people/);
+  });
+
+  test("the hero photo follows the 10k-websites still-frame rules for every trade and layout", () => {
+    const trades = ["Dachdecker", "Plumber", "Friseur", "Restaurant", "Zahnarzt", "Immobilienmakler", "Rechtsanwalt", "Autowerkstatt", "Florist", "Hotel", "Steuerberater", "Gym"];
+    const scenes = new Set<string>();
+    for (const category of trades) {
+      const prompt = demo.heroPrompt({ category, group: "general" }, "Köln");
+      scenes.add(prompt.match(/Scene: ([^.]+)/)![1]);
+      assert.match(prompt, /No text, no logos, no lettering anywhere/);
+      assert.match(prompt, /no hands or faces up close/);
+      assert.match(prompt, /Light: one clear source/);
+      assert.doesNotMatch(prompt, /empty|dark(ness)? (side|panel)/i, "calm space is described as part of the scene");
+    }
+    assert.equal(scenes.size, trades.length, "every trade gets its own scene");
+    assert.match(demo.heroPrompt({ category: "Dachdecker", group: "trades" }, ""), /finished pitched roof/);
+    assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "full" }, ""), /left half continues the same scene edge to edge/);
+    assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "split" }, ""), /dead center/);
+    assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "framed" }, ""), /panoramic/);
+    assert.match(demo.heroPrompt({ category: "x", group: "trades", brand: { color: "#c0392b" } }, ""), /#c0392b/);
+    // The AI's own scene for the business wins over the trade default.
+    assert.match(demo.heroPrompt({ category: "Dachdecker", group: "trades", hero_scene: "a slate roof on a old villa" }, ""), /slate roof/);
   });
 
   test("an AI hero photo is made once, served only for its own demo, and kept on rebuilds", async () => {
@@ -238,5 +259,56 @@ describe("demo words and photos stay honest", () => {
     const general = demo.photoPlan("florist shop", "Florist");
     assert.equal(general.fits("bouquet in a florist shop"), true);
     assert.equal(general.fits("a city street at night"), false);
+  });
+});
+
+describe("the premium look", () => {
+  test("reads the business's logo and a usable brand colour from its site", async () => {
+    const brand = await import("../app/lib/demo-brand.ts");
+    const html = `<head><meta name="theme-color" content="#1F6F5C"><link rel="apple-touch-icon" href="/icon-180.png"></head>
+      <body><header><img src="/img/hero.jpg" alt="roof"><img class="site-logo" src="/img/summit-logo.svg" alt="Summit"></header><img src="javascript:alert(1)" alt="logo"></body>`;
+    const found = brand.brandFromHtml(html, new URL("https://summitroofing.com/"));
+    assert.equal(found.logo, "https://summitroofing.com/img/summit-logo.svg");
+    assert.equal(found.color, "#1f6f5c");
+    assert.deepEqual(brand.brandFromHtml('<meta name="theme-color" content="#ffffff"><img src="data:image/png;base64,xx" alt="logo">', new URL("https://a.com/")), {},
+      "white is no button colour, and data: images are never used");
+    assert.equal(brand.brandFromHtml('<link rel="apple-touch-icon" href="https://cdn.a.com/apple-touch-icon.png">', new URL("https://a.com/")).logo,
+      "https://cdn.a.com/apple-touch-icon.png");
+    assert.equal(brand.inkOn("#f5c400"), "#111318");
+    assert.equal(brand.inkOn("#1f6f5c"), "#ffffff");
+  });
+
+  test("each business keeps one layout; old demos keep the look they had", async () => {
+    const render = await import("../app/lib/demo-render.ts");
+    assert.equal(demo.layoutFor("summit-roofing-1a2b3"), demo.layoutFor("summit-roofing-1a2b3"));
+    const seen = new Set(["a-1", "b-2", "c-3", "d-4", "e-5", "f-6", "g-7", "h-8"].map(demo.layoutFor));
+    assert.ok(seen.size >= 2, "different businesses get different layouts");
+    const content = demo.templateContent(demo.factsFor(lead, null));
+    const old = render.renderDemo(content, { language: "de", agency: "Studio" });
+    assert.match(old, /class="layout-full"/);
+    const branded = render.renderDemo({ ...content, layout: "split", brand: { logo: "https://salon-anna.de/logo.png", color: "#1f6f5c" } }, { language: "de", agency: "Studio" });
+    assert.match(branded, /class="layout-split"/);
+    assert.match(branded, /--accent:#1f6f5c/);
+    assert.match(branded, /<img src="https:\/\/salon-anna\.de\/logo\.png"/);
+    const unsafe = render.renderDemo({ ...content, brand: { logo: "javascript:alert(1)", color: "red" } }, { language: "de", agency: "Studio" });
+    assert.doesNotMatch(unsafe, /javascript:alert/);
+  });
+
+  test("generic headlines are replaced", () => {
+    const fallback = demo.templateContent(demo.factsFor(lead, null));
+    assert.equal(demo.cleanAi({ headline: "Reliable Roofing Services" }, fallback).headline, fallback.headline);
+    assert.equal(demo.cleanAi({ headline: "Roof repairs and new roofs in Austin" }, fallback).headline, "Roof repairs and new roofs in Austin");
+  });
+});
+
+describe("every kind of business", () => {
+  test("each trade button and common typed trades get a photo search that fits", () => {
+    const trades = ["Friseur", "Kosmetikstudio", "Nagelstudio", "Barbershop", "Maler", "Elektriker", "Dachdecker", "Klempner", "Fliesenleger", "Autowerkstatt",
+      "Restaurant", "Umzugsunternehmen", "Reinigungsfirma", "Gartenbau", "hair salon", "plumber", "landscaper", "dentist", "real estate agent", "lawyer",
+      "accountant", "physiotherapist", "veterinarian", "gym", "florist", "photographer", "hotel", "optician"];
+    for (const trade of trades) {
+      const plan = demo.photoPlan("people working", trade);
+      assert.notEqual(plan.queries[0], "people working", `${trade} has its own photo search`);
+    }
   });
 });

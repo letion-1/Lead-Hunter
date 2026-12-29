@@ -119,11 +119,13 @@ export async function createExport(id: string, target: number, collectEmails: bo
 }
 
 
-export type DiscoveryPayload = { job: DiscoveryJob; searchCity: string; xMode: "api" | "brave" | null };
+export type DiscoveryPayload = { job: DiscoveryJob; searchCity: string; xMode: "api" | "brave" | null;
+  /** Called when the run moves on (a client search shows it): "emails" with how many businesses it is looking up. */
+  onPhase?: (phase: { step: "emails"; businesses: number }) => void };
 
 /** Run the job; resolves when its status is completed or failed. */
 export async function runDiscoveryJob(input: Record<string, unknown>): Promise<DiscoveryJob | null> {
-  const { job, searchCity, xMode } = input as unknown as DiscoveryPayload;
+  const { job, searchCity, xMode, onPhase } = input as unknown as DiscoveryPayload;
   const { id, industry, city, country, target } = job;
   const collectEmails = job.collectEmails !== false;
   const providerRequested = job.providerRequested || "maps";
@@ -191,6 +193,7 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
       try {
         const { found, exported } = await createExport(id, target, false);
         if (found === 0) throw new Error(fallbackFailure || "Neither discovery provider returned usable business records. Check scraper.log and fallback.log.");
+        if (collectEmails) onPhase?.({ step: "emails", businesses: exported });
         const emails: { emailFound: number; warning?: string } = collectEmails ? await enrich() : { emailFound: 0 };
         await syncToStore(jobFile(id, "leads.csv"));
         final = { ...job, status: "completed", found, exported,

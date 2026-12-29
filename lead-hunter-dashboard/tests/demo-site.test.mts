@@ -211,3 +211,32 @@ describe("the new look (10k-websites rules)", () => {
     await demo.deleteDemo(LEAD);
   });
 });
+
+describe("demo words and photos stay honest", () => {
+  test("promises the business's own site does not make are taken out", () => {
+    const fallback = demo.templateContent(demo.factsFor(lead, null));
+    const ai = { ...fallback,
+      intro: "We fix leaking roofs across Los Angeles. With years of experience, we use only high-quality materials.",
+      about: "We offer emergency roofing services. Every job is cleaned up the same day we finish.",
+      services: [{ title: "Roof repair", text: "We find the leak and fix it. We provide warranties on both materials and workmanship." },
+        { title: "New roofs", text: "Shingle and tile roofs." }, { title: "Gutters", text: "Cleaned and repaired." }, { title: "Emergency service", text: "Call any time." }],
+    };
+    const out = demo.checkedClaims(ai, fallback, "");
+    assert.equal(out.intro, "We fix leaking roofs across Los Angeles.");
+    assert.equal(out.about, fallback.about, "nothing backed up is left, so the template words are used");
+    assert.equal(out.services.length, 3, "the emergency card is dropped");
+    assert.equal(out.services[0].text, "We find the leak and fix it.");
+    const allowed = demo.checkedClaims(ai, fallback, "All work comes with a 10 year warranty.");
+    assert.match(allowed.services[0].text, /warranties/, "allowed when their own site says it");
+  });
+
+  test("a roofer only gets photos that show roofs", () => {
+    const plan = demo.photoPlan("roofing materials construction site tools", "roofers");
+    assert.equal(plan.queries[0], "roofer working on roof");
+    assert.equal(plan.fits("Red gas cylinders on a rooftop"), false);
+    assert.equal(plan.fits("a man working on a roof with shingles"), true);
+    const general = demo.photoPlan("florist shop", "Florist");
+    assert.equal(general.fits("bouquet in a florist shop"), true);
+    assert.equal(general.fits("a city street at night"), false);
+  });
+});

@@ -31,13 +31,20 @@ type MailState = { address: string; draft: "" | "DRAFT" | "APPROVED"; other: boo
 type OwnerRequest = { id: number; lead_number: string; slug: string; name: string; email: string; phone: string; package: string; care: string; changes: string; status: "new" | "seen"; created_at: string };
 const PACKAGE_TEXT: Record<string, string> = { small: "A simple one-page site", medium: "A few pages with a contact form", large: "Bookings, a shop or many pages", unsure: "Not sure yet" };
 const CARE_TEXT: Record<string, string> = { yes: "Wants a monthly care plan", no: "No care plan", unsure: "Care plan: not sure yet" };
-type Tab = "high" | "medium" | "unknown" | "all";
+type Tab = "ready" | "high" | "medium" | "unknown" | "all";
+type Who = "site_email" | "email" | "all";
 
 const ENGLISH = /united states|usa|united kingdom|uk|england|canada|australia|ireland|new zealand|singapore|uae|emirates/i;
 const COUNTRIES = ["Germany", "Austria", "Switzerland", "Netherlands", "United Kingdom", "Ireland", "United States", "Canada", "Australia", "United Arab Emirates", "Singapore"];
 const PAY_LABEL = { likely: "Can likely pay", maybe: "Might pay", unsure: "Unsure" } as const;
+const READY_LABEL = "Old website + email";
 const LEVEL_LABEL = { high: "Needs one badly", medium: "Could use a better one", low: "Site looks OK", unknown: "Not checked yet" } as const;
 const SHOW_STEP = 60;
+/** A website of their own (also a free-builder or dead Google one), not nothing or only a social page. */
+const OWN_KINDS = new Set(["own", "free_builder", "google_site"]);
+/** "Last updated 2016" alone (25 points) is enough of a reason to write. */
+const READY_SCORE = 25;
+const PAY_BONUS = { likely: 15, maybe: 7, unsure: 0 } as const;
 
 function safeLink(raw: string): string | undefined {
   try { const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`); return ["https:", "http:"].includes(url.protocol) ? url.href : undefined; }
@@ -67,7 +74,7 @@ export default function WebsitesPage() {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [tick, setTick] = useState(0);
-  const [tab, setTab] = useState<Tab>("high");
+  const [tab, setTab] = useState<Tab>("ready");
   const [hideContacted, setHideContacted] = useState(true);
   const [shown, setShown] = useState(SHOW_STEP);
   const [industry, setIndustry] = useState("");
@@ -78,7 +85,7 @@ export default function WebsitesPage() {
   const [picked, setPicked] = useState<string[]>([]);
   const [custom, setCustom] = useState("");
   const [perSearch, setPerSearch] = useState(20);
-  const [emailOnly, setEmailOnly] = useState(false);
+  const [who, setWho] = useState<Who>("site_email");
   const [starting, setStarting] = useState(false);
 
   // Speed checks run one business at a time from this page.
@@ -185,19 +192,26 @@ export default function WebsitesPage() {
   }, [data]);
   const leads = useMemo(() => (data?.leads || []).filter(lead => !(hideContacted && (lead.contacted || lead.reached)) && (!industry || lead.category === industry)),
     [data, hideContacted, industry]);
+  // The easiest wins to email: a website of their own with real problems, and an address to write to.
+  // Ranked by how weak the site is, with a nudge for businesses that look able to pay.
+  const ready = useMemo(() => leads.filter(l => OWN_KINDS.has(l.need.kind) && (l.need.score ?? 0) >= READY_SCORE && Boolean(data?.emails?.[l.lead_number]?.address))
+    .map(l => ({ l, rank: (l.need.score ?? 0) + PAY_BONUS[l.need.pay.level] })).sort((a, b) => b.rank - a.rank).map(x => x.l), [leads, data]);
+  // Has an email and a website, but the website has not been read yet: "Check websites" may add them to the list above.
+  const readyUnchecked = useMemo(() => leads.filter(l => OWN_KINDS.has(l.need.kind) && l.need.score === null && data?.emails?.[l.lead_number]?.address).length, [leads, data]);
   const counts = useMemo(() => ({
     high: leads.filter(l => l.need.level === "high").length,
     medium: leads.filter(l => l.need.level === "medium").length,
     low: leads.filter(l => l.need.level === "low").length,
     unknown: leads.filter(l => l.need.level === "unknown").length,
   }), [leads]);
-  const list = useMemo(() => tab === "all" ? leads : leads.filter(l => l.need.level === tab), [leads, tab]);
+  const list = useMemo(() => tab === "ready" ? ready : tab === "all" ? leads : leads.filter(l => l.need.level === tab), [leads, ready, tab]);
   const toResearch = useMemo(() => leads.filter(l => l.need.next === "research").map(l => l.lead_number), [leads]);
   const toSpeed = useMemo(() => leads.filter(l => l.need.next === "speed" && l.need.level !== "high").slice(0, 30).map(l => l.lead_number), [leads]);
   const speedRunning = speedQueue.length > 0;
   const demoRunning = demoQueue.length > 0;
   const building = demoQueue[0]?.lead || "";
-  const demoCandidates = useMemo(() => leads.filter(l => l.need.level === "high" && !l.demo).map(l => l.lead_number), [leads]);
+  // On "Old website + email" the demos follow that list; otherwise the businesses that need a website most.
+  const demoCandidates = useMemo(() => (tab === "ready" ? ready : leads.filter(l => l.need.level === "high")).filter(l => !l.demo).map(l => l.lead_number), [leads, ready, tab]);
   const mailRunning = mailQueue.length > 0;
   const writing = mailQueue[0] || "";
   const mailOf = (lead: string): MailState => data?.emails?.[lead] || { address: "", draft: "", other: false, current: false, hash: "" };
@@ -221,7 +235,7 @@ export default function WebsitesPage() {
     const trades = [...picked, ...custom.split(",").map(t => t.trim()).filter(Boolean)].slice(0, 6);
     setStarting(true); setError(""); setNote("");
     try {
-      await post({ action: "search", trades, city: several ? "" : city, countries, perSearch, emailOnly });
+      await post({ action: "search", trades, city: several ? "" : city, countries, perSearch, emailOnly: who !== "all", ownSiteOnly: who === "site_email" });
       setNote(data?.worker ? "Search started. Your PC worker runs it; this page updates by itself." : "Search started. This page updates by itself.");
       setTick(value => value + 1);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -354,10 +368,16 @@ export default function WebsitesPage() {
               {[10, 20, 30, 50].map(n => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
-          <label className="opp-check"><input type="checkbox" checked={emailOnly} onChange={e => setEmailOnly(e.target.checked)}/> Only businesses with an email</label>
+          <label>Keep
+            <select value={who} onChange={e => setWho(e.target.value as Who)}>
+              <option value="site_email">Has a website and an email (best for emails)</option>
+              <option value="email">Has an email</option>
+              <option value="all">Everyone, also without an email</option>
+            </select>
+          </label>
           <button type="button" className="button-gold" disabled={starting || busy || (!picked.length && !custom.trim())} onClick={() => void startSearch()}>{starting ? "Starting…" : "Find businesses"}</button>
         </div>
-        <small className="muted">Businesses without a website often have no email either, so they are kept: you can call or message them. Tick the box to keep only those with an email.</small>
+        <small className="muted">Businesses with no website usually list only a phone number, so the search keeps the ones with a website of their own and an email by default. Their old website gives you the reason to write, and you can email them for free.</small>
       </section>
 
       <PhoneFold label="Check websites, make demos, write emails" busy={data?.research?.status === "running" || speedRunning || demoRunning || mailRunning}>
@@ -443,8 +463,8 @@ export default function WebsitesPage() {
       </PhoneFold>
 
       <div className="opp-filters" role="toolbar" aria-label="Filter">
-        {(["high", "medium", "unknown", "all"] as Tab[]).map(value => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => { setTab(value); setShown(SHOW_STEP); }}>
-          {value === "all" ? "All" : LEVEL_LABEL[value]}
+        {(["ready", "high", "medium", "unknown", "all"] as Tab[]).map(value => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => { setTab(value); setShown(SHOW_STEP); }}>
+          {value === "all" ? "All" : value === "ready" ? `${READY_LABEL} (${ready.length})` : LEVEL_LABEL[value]}
         </button>)}
         <label className="opp-check web-hide">Industry
           <select value={industry} onChange={e => { setIndustry(e.target.value); setShown(SHOW_STEP); }}>
@@ -456,7 +476,10 @@ export default function WebsitesPage() {
       </div>
 
       {!data ? <p className="empty">Loading…</p> : list.length === 0 ? <p className="empty">
-        {tab === "high" ? "No business in this group yet. Find businesses above, or check the websites you already have." : "No business in this group."}
+        {tab === "ready" ? (readyUnchecked
+          ? `No business here yet. ${readyUnchecked} with a website and an email ${readyUnchecked === 1 ? "is" : "are"} not checked yet: press "Check websites" above.`
+          : "No business with an old website and an email yet. Find businesses above with \"Has a website and an email\", then check their websites.")
+          : tab === "high" ? "No business in this group yet. Find businesses above, or check the websites you already have." : "No business in this group."}
       </p> : <ol className="opp-list">
         {list.slice(0, shown).map((lead, index) => {
           const site = safeLink(lead.website);

@@ -17,13 +17,16 @@ import { readJob, startJob, usesWorker } from "./jobs";
 import { SERVICE_IDS, type ServiceId } from "./outreach";
 import { isRunning, readResearchJob, runResearchBatch } from "./research-runner";
 import { setting } from "./settings";
+import { siteKind } from "./site-kind";
 
 type Fetch = typeof fetch;
 
 export type HuntSearch = { industry: string; city: string; country: string; why: string };
 export type HuntPlan = { question: string; summary: string; service: ServiceId | ""; perSearch: number; searches: HuntSearch[]; source: "ai" | "starter"; emailOnly?: boolean;
   /** "websites": started from the Websites page (businesses that need a website), shown there instead of on the Ask box. */
-  purpose?: "websites" };
+  purpose?: "websites";
+  /** Websites page: keep only businesses with a website of their own (not just Facebook or nothing), which usually show an email. */
+  ownSiteOnly?: boolean };
 export type SearchState = HuntSearch & { state: "waiting" | "searching" | "done" | "failed" | "skipped"; found: number; added: number; message: string };
 export type Hunt = {
   id: string; status: "queued" | "running" | "completed" | "failed" | "stopped"; plan: HuntPlan; searches: SearchState[];
@@ -34,7 +37,10 @@ const FILE = "hunt_jobs/latest.json";
 export const PER_SEARCH = [10, 20, 30, 50, 100] as const;
 // Bumped when the worker's part of a client search changes. The worker writes it into the
 // search it runs, so the dashboard can tell when the PC worker still runs older code.
-export const HUNT_VERSION = 4;
+export const HUNT_VERSION = 5;
+
+/** A website of the business's own (also an old free-builder one), not nothing or only a Facebook page. */
+export const hasOwnSite = (website: string) => ["own", "free_builder", "google_site"].includes(siteKind(website || "").kind);
 export const MAX_SEARCHES = 6;
 const SERVICE_NAMES: Record<ServiceId, string> = {
   ai_receptionist: "AI receptionist (answers calls and enquiries)",
@@ -126,6 +132,7 @@ export function cleanPlan(input: unknown): HuntPlan {
     // Only add businesses with a usable email (on unless the person switched it off).
     emailOnly: raw.emailOnly !== false,
     ...(raw.purpose === "websites" ? { purpose: "websites" as const } : {}),
+    ...(raw.ownSiteOnly === true ? { ownSiteOnly: true } : {}),
   };
 }
 
@@ -302,6 +309,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
   const added: string[] = [];
   let known = 0;
   let noEmail = 0;
+  let noSite = 0;
   let stopped = false;
   try {
     await update({ status: "running", step: "Starting", version: HUNT_VERSION });
@@ -311,8 +319,8 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
       if (!(await update({ step: `Searching ${search.industry} in ${search.city} (${i + 1} of ${hunt.searches.length})`, searches: mark({ state: "searching" }) }))) break;
       const job: DiscoveryJob = {
         id: randomUUID(), status: "running", industry: search.industry, city: search.city, country: search.country,
-        // With "only businesses with an email" look at twice as many, since many have no email.
-        target: hunt.plan.emailOnly === false ? hunt.plan.perSearch : Math.min(hunt.plan.perSearch * 2, 200), collectEmails: true, providerRequested: "maps", startedAt: new Date().toISOString(),
+        // With "only businesses with an email" look at twice as many (three times with "own website too"), since many are left out.
+        target: hunt.plan.emailOnly === false ? hunt.plan.perSearch : Math.min(hunt.plan.perSearch * (hunt.plan.ownSiteOnly ? 3 : 2), 200), collectEmails: true, providerRequested: "maps", startedAt: new Date().toISOString(),
       };
       await saveJob(job);
       // Strip accents (Düsseldorf -> Dusseldorf) but keep Korean, Thai and other scripts whole.
@@ -325,14 +333,17 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
         const candidates = await discoveryCandidates(job.id);
         const fresh = candidates.filter(c => c.import_status === "NEW").map(c => prospectRow(c, job.id));
         const withEmail = hunt.plan.emailOnly === false ? fresh : fresh.filter(row => row.email);
-        const rows = withEmail.slice(0, hunt.plan.perSearch);
+        const kept = hunt.plan.ownSiteOnly ? withEmail.filter(row => hasOwnSite(row.website)) : withEmail;
+        const rows = kept.slice(0, hunt.plan.perSearch);
         noEmail += fresh.length - withEmail.length;
+        noSite += withEmail.length - kept.length;
         if (rows.length) await insertImportedProspects(rows);
         added.push(...rows.map(r => r.lead_number));
         known += candidates.length - fresh.length;
         await update({ added: added.length, known, noEmail, searches: mark({ state: "done", found: candidates.length, added: rows.length,
           message: [candidates.length > fresh.length ? `${candidates.length - fresh.length} already in your list` : "",
             fresh.length > withEmail.length ? `${fresh.length - withEmail.length} skipped, no email` : "",
+            withEmail.length > kept.length ? `${withEmail.length - kept.length} skipped, no website of their own` : "",
             // Say so when the email lookup itself broke, so "no email" is not mistaken for the businesses having none.
             /email (enrichment|worker)|enrichment output/i.test(result.message || "") ? "the email lookup did not run (see emails.log)" : ""].filter(Boolean).join(" · ") }) });
       } catch (error) {
@@ -348,7 +359,9 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
     }
     if (!added.length) {
       await update({ status: "completed", step: "", searches: skipped, finishedAt: new Date().toISOString(),
-        message: noEmail
+        message: noSite && hunt.plan.ownSiteOnly
+          ? `No new businesses with their own website and an email this time (${noEmail + noSite} new ones were left out${known ? `, ${known} were already in your list` : ""}). Try other kinds of business or cities, or pick "Everyone" on the Websites page.`
+          : noEmail
           ? `No new businesses with an email this time (${noEmail} new ones had no email${known ? `, ${known} were already in your list` : ""}). Try other industries or cities, or switch off "Only businesses with an email".`
           : known
           ? `No new businesses this time: all ${known} found were already in your list, so nothing was added twice. Try other industries or cities.`
@@ -367,6 +380,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
       message: `Found ${added.length} new ${added.length === 1 ? "business" : "businesses"} and ranked them.` +
         (known ? ` ${known} more ${known === 1 ? "was" : "were"} already in your list and ${known === 1 ? "was" : "were"} not added again.` : "") +
         (noEmail ? ` ${noEmail} without an email ${noEmail === 1 ? "was" : "were"} left out.` : "") +
+        (noSite ? ` ${noSite} with no website of their own ${noSite === 1 ? "was" : "were"} left out.` : "") +
         (hunt.plan.purpose === "websites" ? " Open Websites to see who needs a new website most."
           : " Open Top opportunities to see the best fits, or Prospects to see this batch.") });
     return { added: added.length, researched: leads.length };

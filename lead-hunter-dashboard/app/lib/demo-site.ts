@@ -346,6 +346,17 @@ const TRADE_PHOTOS: [RegExp, string, RegExp][] = [
   [/restaurant|bistro|grill|pizz|sushi|imbiss|döner|kebab/i, "restaurant food", /\b(restaurant|food|dish\w*|meals?|dining|plates?|pizza|sushi|burgers?|cook\w*|kitchen|chef)\b/i],
   [/caf[eé]|coffee|bäcker|bakery|konditor/i, "cafe coffee", /\b(caf[eé]|coffee|espresso|latte|bak\w*|bread|pastr\w*|cakes?)\b/i],
   [/auto|kfz|car\b|werkstatt|garage|reifen|tyre|tire|mechanic/i, "car mechanic garage", /\b(cars?|mechanic\w*|garage|engines?|tyres?|tires?|wheels?|vehicles?)\b/i],
+  [/immobil|makler|real estate|realtor|property|estate agent/i, "modern house interior", /\b(house|houses|home|homes|interior|living room|kitchen|apartment|property|real estate|villa)\b/i],
+  [/anwalt|rechtsanwalt|notar|lawyer|attorney|law firm|solicitor/i, "law office desk", /\b(law|lawyer|legal|office|desk|books?|documents?|meeting)\b/i],
+  [/steuer|accountant|bookkeep|buchhalt|tax advis|finanz|financial|insurance|versicherung/i, "office desk paperwork", /\b(office|desk|documents?|calculator|paperwork|laptop|meeting|finance\w*)\b/i],
+  [/physio|chiro|osteo|massage therap/i, "physiotherapy treatment", /\b(physio\w*|therap\w*|massage|treatment|exercise|clinic)\b/i],
+  [/tierarzt|\bvet|veterin/i, "veterinarian with dog", /\b(vet\w*|dogs?|cats?|pets?|puppy|kitten|animal)\b/i],
+  [/gym|fitness|yoga|pilates|personal trainer/i, "gym workout", /\b(gym|fitness|workout|weights?|training|exercise|yoga|pilates)\b/i],
+  [/blumen|florist|flower/i, "flower shop bouquet", /\b(flowers?|bouquets?|florist|roses?|tulips?|plants?)\b/i],
+  [/fotograf|photograph/i, "photographer camera studio", /\b(cameras?|photograph\w*|studio|lens)\b/i],
+  [/hotel|pension|gasthof|guest ?house|b&b/i, "hotel room", /\b(hotel|room|bed|bedroom|lobby|suite)\b/i],
+  [/optiker|optician|optometr/i, "eyewear glasses shop", /\b(glasses|eyewear|spectacles|optic\w*|frames?)\b/i],
+  [/kita|nursery|daycare|school|schule|tutor|nachhilfe/i, "classroom learning", /\b(class\w*|school|learning|books?|children|kids|students?)\b/i],
 ];
 
 /** The searches to try for this business, and how to tell that a photo fits. */

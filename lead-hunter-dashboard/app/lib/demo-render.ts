@@ -17,7 +17,7 @@ const LOOKS: Record<Group, Look> = {
   food: { bg: "#f4f1e7", ink: "#1e2a1f", soft: "#e7e3d3", accent: "#c93a2b", accentInk: "#fff", dark: "#1b251c", display: "DM Serif Display", displayWeight: 400, displayCase: "none", body: "Karla", mono: "DM Mono", radius: "16px", line: "wave" },
   health: { bg: "#eff6f5", ink: "#0e2b2f", soft: "#d9ebe9", accent: "#0b857b", accentInk: "#fff", dark: "#0c2427", display: "Manrope", displayWeight: 800, displayCase: "none", body: "Source Sans 3", mono: "IBM Plex Mono", radius: "18px", line: "pulse" },
   auto: { bg: "#ebebed", ink: "#141416", soft: "#dbdbe0", accent: "#d3222c", accentInk: "#fff", dark: "#121214", display: "Oswald", displayWeight: 600, displayCase: "uppercase", body: "Barlow", mono: "JetBrains Mono", radius: "6px", line: "stripe" },
-  general: { bg: "#f1f2ee", ink: "#182238", soft: "#e2e3da", accent: "#2f5bd8", accentInk: "#fff", dark: "#141c2e", display: "Sora", displayWeight: 700, displayCase: "none", body: "Inter", mono: "IBM Plex Mono", radius: "14px", line: "arc" },
+  general: { bg: "#f2f0ea", ink: "#1a2033", soft: "#e4e0d5", accent: "#8a5a2b", accentInk: "#fff", dark: "#161b29", display: "Fraunces", displayWeight: 600, displayCase: "none", body: "Instrument Sans", mono: "IBM Plex Mono", radius: "14px", line: "arc" },
 };
 
 /** The signature line that draws itself as you scroll; its shape fits the trade. */
@@ -129,8 +129,8 @@ const LAYOUT_CSS = `.links a.btn{opacity:1}.layout-framed .logo i{background:rgb
 @keyframes unveil{to{clip-path:inset(0 0 0 0)}}
 .float-card{position:absolute;left:-34px;bottom:40px;display:grid;gap:2px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px 20px;box-shadow:0 24px 60px rgba(0,0,0,.18);animation:fadeup 1s var(--ease-out) 1s both}
 .float-card strong{font:var(--dw) 34px/1 var(--display)}.float-card small{opacity:.7}
-.hero.framed{margin-top:-70px;min-height:0;display:block;padding:160px 0 0;text-align:center}
-.hero.framed .wrap{padding:0;text-shadow:none}.hero.framed h1{margin:26px auto 0;max-width:15ch}.hero.framed p.lede{margin:24px auto 34px}
+.hero.framed{margin-top:-70px;min-height:0;display:block;padding:130px 0 0;text-align:center}
+.hero.framed .wrap{padding:0;text-shadow:none}.hero.framed h1{margin:26px auto 0;max-width:18ch;font-size:clamp(40px,5.4vw,78px)}.hero.framed p.lede{margin:24px auto 34px}
 .hero.framed .cta{justify-content:center}
 .hero.framed .media,.hero.framed .scrim{display:none}
 .hero.framed::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 60% 50% at 50% 0%,color-mix(in srgb,var(--accent) 35%,transparent),transparent 70%)}

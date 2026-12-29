@@ -279,3 +279,15 @@ describe("the premium look", () => {
     assert.equal(demo.cleanAi({ headline: "Roof repairs and new roofs in Austin" }, fallback).headline, "Roof repairs and new roofs in Austin");
   });
 });
+
+describe("every kind of business", () => {
+  test("each trade button and common typed trades get a photo search that fits", () => {
+    const trades = ["Friseur", "Kosmetikstudio", "Nagelstudio", "Barbershop", "Maler", "Elektriker", "Dachdecker", "Klempner", "Fliesenleger", "Autowerkstatt",
+      "Restaurant", "Umzugsunternehmen", "Reinigungsfirma", "Gartenbau", "hair salon", "plumber", "landscaper", "dentist", "real estate agent", "lawyer",
+      "accountant", "physiotherapist", "veterinarian", "gym", "florist", "photographer", "hotel", "optician"];
+    for (const trade of trades) {
+      const plan = demo.photoPlan("people working", trade);
+      assert.notEqual(plan.queries[0], "people working", `${trade} has its own photo search`);
+    }
+  });
+});

@@ -8,14 +8,14 @@
 // A demo is a DRAFT until a person approves this exact content; only then does its public
 // link (/s/<workspace>/<slug>) show it. Any rebuild drops it back to DRAFT. Nothing here
 // contacts the business.
-import { findVideo, industryOf, INDUSTRIES, pickVideo, posterRel, videoRel } from "./demo-videos";
+import { findVideo, industryOf, INDUSTRIES, pickVideo, posterRel, videoComing, videoRel } from "./demo-videos";
 import { createHash, randomBytes } from "node:crypto";
 import { database, getProspect, getResearchData, now, reviewerName, type Lead } from "./db";
 import { readProfile } from "./business-profile";
 import { defaultLanguage, displayName } from "./outreach";
 import { setting } from "./settings";
 import { siteBrand, type Brand } from "./demo-brand";
-import { siteKind } from "./site-kind";
+import { platformOf, siteKind } from "./site-kind";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { imageKind, imageModel } from "./ads-ai";
@@ -472,23 +472,26 @@ const HERO_SCENES: [RegExp, string][] = [
 
 /** Where the subject sits, so the words of each layout have their calm side (described as part of the scene, never as empty space). */
 const HERO_FRAMING: Record<Layout, string> = {
-  full: "The main subject sits in the right half of the frame. The left half continues the same scene edge to edge into soft shadow and receding depth, a calm plain region where a headline will sit.",
+  full: "The main subject sits in the right half of the frame. The left half continues the same scene edge to edge into soft shadow and receding depth, a calm, plain, quiet region of the same world.",
   split: "The main subject sits dead center, the same distance from the left edge as from the right, with all important detail in the middle third so a tall portrait crop keeps it. Both sides continue the same scene calmly.",
-  framed: "A wide establishing view: the main subject fills the lower third of the frame, and the middle and top continue the same scene calmly into open sky, a soft wall or receding depth, where a centred headline will sit.",
+  framed: "A wide establishing view: the main subject fills the lower third of the frame, and the middle and top continue the same scene calmly into open sky, a soft wall or receding depth.",
 };
 
 /** The AI hero picture, following the 10k-websites start-frame rules for a still. */
 export function heroPrompt(content: Pick<DemoContent, "category" | "group" | "hero_scene"> & { layout?: Layout; brand?: Brand }, city: string): string {
   // The AI's own scene for this business wins; otherwise the trade's finished-work scene, then the look's.
-  const own = content.hero_scene && !Object.values(SCENES).includes(content.hero_scene) ? content.hero_scene : "";
+  const own = content.hero_scene && !Object.values(SCENES).includes(content.hero_scene) && !/\b(web ?site|web ?page|homepage|header|headline|banner|menu|navigation|layout|screen|text|logo)/i.test(content.hero_scene) ? content.hero_scene : "";
   const scene = own || HERO_SCENES.find(([pattern]) => pattern.test(content.category || ""))?.[1] || SCENES[content.group] || SCENES.general;
   const accent = content.brand?.color ? ` Let the brand colour ${content.brand.color} appear once, as a material in the scene (a door, a cushion, a painted wall).` : "";
-  return [`A wide 16:9 high-resolution photograph for the top of a website of a ${content.category || "local business"}${city ? ` in ${city}` : ""}.`,
+  // Never mention a website, page, header or headline here: image models then paint a whole web
+  // page, menu bar and garbled words included. Describe only the photograph.
+  return [`A real photograph taken with a camera, wide 16:9, high resolution, showing the world of a ${content.category || "local business"}${city ? ` in ${city}` : ""}.`,
     `Scene: ${scene}.`,
     HERO_FRAMING[content.layout || "full"],
     `Light: one clear source, soft and directional, with gentle depth and atmosphere. Colour: ${PHOTO_GRADE[content.group] || PHOTO_GRADE.general}, described as real materials and light.${accent}`,
     "Realistic editorial photography with a cinematic, expensive feel: natural, believable, shallow depth of field, nothing staged or cluttered.",
     "Keep risky detail distant and simple: no hands or faces up close, no recognisable people.",
+    "The image is only the photograph itself, filling the whole frame edge to edge: no borders, frames, bars, screens, interface, menus, buttons or page layout.",
     "No text, no logos, no lettering anywhere: no signs, numbers, brand names or watermarks."].join(" ");
 }
 
@@ -595,26 +598,30 @@ export async function buildDemo(leadNumber: string, note = "", http: Fetch = fet
   const slug = existing?.slug || slugFor(facts.name);
   // The premium look: a layout per business (kept on rebuilds), and its own logo and colour when its site has them.
   content.layout = existing?.content.layout || layoutFor(slug);
-  const own = ["own", "free_builder"].includes(siteKind(lead.website || "").kind);
+  // Not from a brokerage or portal page: that logo and colour are the brokerage's, not the agent's.
+  const own = ["own", "free_builder"].includes(siteKind(lead.website || "").kind) && !platformOf(lead.website || "");
   const brand = own ? await siteBrand(lead.website || "", http) : {};
   if (brand.logo || brand.color) content.brand = brand;
   // Real estate (and later other industries): your own hero video instead of an AI picture, at no cost.
   const industry = industryOf(`${facts.category} ${lead.category || ""}`);
   const had = existing?.content.hero_video ? await findVideo(existing.content.hero_video.id) : null;
   const video = industry ? (had?.status === "ready" ? had : await pickVideo(industry, slug)) : null;
+  // No video of this industry ready: say so instead of paying for an AI picture (unless one is asked for).
+  const waitForVideo = industry && !video && !options.newPhoto ? await videoComing(industry) ||
+    `Add your ${INDUSTRIES[industry].label.split(" (")[0].toLowerCase()} hero video under Websites > Demo websites > Hero videos, then Rebuild this demo. No AI picture was paid for.` : "";
   // The AI hero photo (about $0.04): made once and kept on rebuilds, unless a new one is asked for.
   let hero = existing?.content.photos.find(p => p.ai) || null;
   if (video) {
     const base = `/s/${currentTenant()?.slug || "default"}/${slug}/video/${video.id}`;
     content.hero_video = { id: video.id, src: `${base}.mp4` };
     hero = { url: `${base}.jpg`, alt: "", credit: "", credit_url: "", poster: true };
+  } else if (waitForVideo) {
+    content.hero_issue = waitForVideo; // an AI picture it already had (paid for before) stays until then
   } else if (aiPhotoOn() && (!hero || options.newPhoto)) {
     try { hero = await aiHeroPhoto(content, facts.city, slug, http); } catch (error) {
       console.error("Demo hero photo failed, using stock photos", error);
       content.hero_issue = `The AI picture could not be made (${plain(error instanceof Error ? error.message : String(error), 140)}).`;
     }
-  } else if (!hero && industry) {
-    content.hero_issue = `No ${INDUSTRIES[industry].label.split(" (")[0].toLowerCase()} hero video is ready yet, and ${setting("OPENROUTER_API_KEY") ? "AI pictures are switched off" : "there is no OpenRouter key for an AI picture"}. Add a video under Hero videos.`;
   } else if (!hero) {
     content.hero_issue = setting("OPENROUTER_API_KEY") ? "AI pictures are switched off (DEMO_AI_PHOTO is 0 in Settings)." : "No AI picture: add your OpenRouter key in Settings.";
   }

@@ -9,7 +9,7 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { diskPath, mediaExists, mediaToDisk, readStored, removeMedia, signedUploadUrl, uploadMedia, writeStored } from "./files";
 import { ffmpegPath, ffprobePath } from "./video-edit";
-import { startJob } from "./jobs";
+import { readJob, startJob } from "./jobs";
 
 export type Industry = "real_estate";
 export const INDUSTRIES: Record<Industry, { label: string; match: RegExp }> = {
@@ -23,6 +23,7 @@ export type HeroVideo = {
   id: string; industry: Industry; name: string;
   status: "processing" | "ready" | "failed"; error: string;
   width: number; height: number; seconds: number; bytes: number;
+  job?: number;     // the worker job making the web copy (hosted)
   hidden?: boolean; // deleted while demos still use it: kept for them, not used for new demos
   added_at: string;
 };
@@ -47,6 +48,32 @@ async function changeVideos(edit: (list: HeroVideo[]) => HeroVideo[] | void): Pr
   return next;
 }
 export const findVideo = async (id: string) => ID.test(id) ? (await heroVideos()).find(v => v.id === id) || null : null;
+
+/**
+ * Videos still being made smaller: when their worker job failed (an old worker that does not know
+ * the job yet, ffmpeg missing) or nothing happened for 20 minutes, they are marked failed with why.
+ */
+export async function refreshVideos(): Promise<HeroVideo[]> {
+  const list = await heroVideos();
+  const stuck: Record<string, string> = {};
+  for (const v of list.filter(x => x.status === "processing")) {
+    const job = v.job ? await readJob(v.job).catch(() => null) : null;
+    const age = Date.now() - Date.parse(v.added_at || "");
+    if (job?.status === "failed") stuck[v.id] = /unknown job kind/i.test(job.result || "")
+      ? "Your PC worker is out of date. Restart it (git pull, then npm.cmd run worker) and add the video again."
+      : `The worker could not make the web copy: ${String(job.result || "").slice(0, 200)}`;
+    else if ((!job || job.status === "queued") && age > 20 * 60_000) stuck[v.id] = "The PC worker has not picked this video up. Start or restart the worker, then add the video again.";
+  }
+  if (!Object.keys(stuck).length) return list;
+  return changeVideos(next => { for (const v of next) if (stuck[v.id] && v.status === "processing") { v.status = "failed"; v.error = stuck[v.id]; } });
+}
+
+/** Why a demo of this industry has to wait for its video (one is being made), or "" when none is coming. */
+export async function videoComing(industry: Industry): Promise<string> {
+  const mine = (await refreshVideos()).filter(v => v.industry === industry && !v.hidden);
+  if (mine.some(v => v.status === "processing")) return "Your hero video is still being made smaller on your PC worker. Rebuild this demo in a minute or two to use it (no AI picture was paid for).";
+  return "";
+}
 
 /** The video a new demo of this industry gets: the same one for the same business, spread over the ready ones. */
 export async function pickVideo(industry: Industry, slug: string): Promise<HeroVideo | null> {
@@ -76,8 +103,9 @@ export async function addVideo(id: string, industry: string, name: string, data?
   const video: HeroVideo = { id, industry: industry as Industry, name: name.replace(/\s+/g, " ").trim().slice(0, 80) || "Hero video",
     status: "processing", error: "", width: 0, height: 0, seconds: 0, bytes: 0, added_at: new Date().toISOString() };
   await changeVideos(list => { list.push(video); });
-  await startJob("demo_video", { id });
-  return video;
+  const job = await startJob("demo_video", { id });
+  if (job) await changeVideos(list => { const v = list.find(x => x.id === id); if (v) v.job = job; });
+  return { ...video, job: job || undefined };
 }
 
 /** Remove a video. Demos that already use it keep it; new demos stop getting it. */

@@ -186,6 +186,6 @@ describe("search size", () => {
     assert.equal(hunt.cleanPlan({ searches: [], perSearch: 100 }).perSearch, 100);
     assert.equal(hunt.cleanPlan({ searches: [], perSearch: 50 }).perSearch, 50);
     assert.equal(hunt.cleanPlan({ searches: [], perSearch: 101 }).perSearch, 20);
-    assert.equal(hunt.HUNT_VERSION, 5);
+    assert.equal(hunt.HUNT_VERSION, 6);
   });
 });

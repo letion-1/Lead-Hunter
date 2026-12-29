@@ -129,6 +129,36 @@ describe("hero videos for real estate demos", () => {
     assert.equal(rangeResponse(data, "video/mp4", null).status, 200);
   });
 
+  test("without a ready video a real estate demo pays for no AI picture and says what to do", async () => {
+    const { writeStored } = await import("../app/lib/files.ts");
+    await writeStored("demos/hero-videos.json", "[]");
+    process.env.OPENROUTER_API_KEY = "test";
+    let pictures = 0;
+    const fake = (async (url: string) => { if (url.endsWith("/images")) pictures++; return new Response("nope", { status: 500 }); }) as unknown as typeof fetch;
+    await db.insertImportedProspects([agent(3, "Bay Realty")]);
+    const built = await demo.buildDemo(agent(3, "").lead_number, "", fake);
+    assert.equal(pictures, 0);
+    assert.match(built.content.hero_issue || "", /Add your real estate hero video under Websites > Demo websites > Hero videos/);
+    // Still being made: wait for it.
+    await writeStored("demos/hero-videos.json", JSON.stringify([{ id: "vd000000000", industry: "real_estate", name: "x", status: "processing", error: "", width: 0, height: 0, seconds: 0, bytes: 0, added_at: new Date().toISOString() }]));
+    assert.match((await demo.buildDemo(agent(3, "").lead_number, "", fake)).content.hero_issue || "", /still being made smaller/);
+    assert.equal(pictures, 0);
+    // Asked for on purpose ("Make the AI picture"): then it is made.
+    await demo.buildDemo(agent(3, "").lead_number, "", fake, { newPhoto: true });
+    assert.equal(pictures, 1);
+    delete process.env.OPENROUTER_API_KEY;
+  });
+
+  test("a video the worker never picks up is marked failed with what to do", async () => {
+    const { writeStored } = await import("../app/lib/files.ts");
+    const old = new Date(Date.now() - 30 * 60_000).toISOString();
+    await writeStored("demos/hero-videos.json", JSON.stringify([{ id: "ve000000000", industry: "real_estate", name: "x", status: "processing", error: "", width: 0, height: 0, seconds: 0, bytes: 0, added_at: old }]));
+    const [v] = await videos.refreshVideos();
+    assert.equal(v.status, "failed");
+    assert.match(v.error, /worker/);
+    assert.equal(await videos.videoComing("real_estate"), "");
+  });
+
   test("the trade buttons offer real estate", async () => {
     const web = await import("../app/lib/website-need.ts");
     assert.equal(web.SUGGESTED_TRADES.en[0], "real estate agent");

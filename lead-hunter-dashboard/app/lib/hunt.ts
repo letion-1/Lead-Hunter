@@ -37,7 +37,7 @@ const FILE = "hunt_jobs/latest.json";
 export const PER_SEARCH = [10, 20, 30, 50, 100] as const;
 // Bumped when the worker's part of a client search changes. The worker writes it into the
 // search it runs, so the dashboard can tell when the PC worker still runs older code.
-export const HUNT_VERSION = 5;
+export const HUNT_VERSION = 6;
 
 /** A website of the business's own (also an old free-builder one), not nothing or only a Facebook page. */
 export const hasOwnSite = (website: string) => ["own", "free_builder", "google_site"].includes(siteKind(website || "").kind);
@@ -356,6 +356,11 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
         noSite += withEmail.length - kept.length;
         if (rows.length) await insertImportedProspects(rows);
         added.push(...rows.map(r => r.lead_number));
+        // Say in the worker window why so few were kept (most often: no email on their website).
+        const left = [candidates.length > fresh.length ? `${candidates.length - fresh.length} already in your list` : "",
+          fresh.length > withEmail.length ? `${fresh.length - withEmail.length} without an email` : "",
+          withEmail.length > kept.length ? `${withEmail.length - kept.length} without a website of their own` : ""].filter(Boolean);
+        await update({ step: `${where}: kept ${rows.length} of ${candidates.length}${left.length ? ` (left out: ${left.join(", ")})` : ""}` });
         // Check this city's businesses now, so they show up (on Websites, under Old website + email) while the next city runs.
         if (rows.length && await update({ step: `${where}: checking the websites of ${rows.length} new ${rows.length === 1 ? "business" : "businesses"}` })) {
           try { await researchNow(rows.map(r => r.lead_number)); rows.forEach(r => checked.add(r.lead_number)); }

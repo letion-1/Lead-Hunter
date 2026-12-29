@@ -9,7 +9,7 @@ import { database, now } from "./db";
 import { allDemos } from "./demo-site";
 import { requestedMarket } from "./hunt";
 import { setting } from "./settings";
-import { siteKind, type SiteKind } from "./site-kind";
+import { platformOf, siteKind, type SiteKind } from "./site-kind";
 
 export { siteKind, type SiteKind };
 
@@ -96,6 +96,10 @@ export function websiteNeed(lead: { website?: string; review_count?: string; rev
     "Its website was a free Google business site, which Google switched off in 2024.");
 
   const problems: Problem[] = [];
+  // A page on a brokerage or portal (kw.com/agent/jane): no website of their own, a strong reason to write.
+  const platform = platformOf(lead.website || "");
+  if (platform) return done(80, [{ id: "platform_page", label: `Only a page on ${platform}'s site`, points: 80 }],
+    `Has no website of its own, only a profile page on ${platform}'s site.`);
   if (site.kind === "free_builder") problems.push({ id: "free_builder", label: `Free builder address (${site.host})`, points: 45 });
 
   const status = research?.evidence_status || "";
@@ -331,6 +335,39 @@ function biggestCities(countries: string[], wanted: number): Place[] {
   return places;
 }
 
+/** A US state or German state typed as a city: its biggest cities instead (Maps searches a city). */
+const REGIONS: Record<string, { country: string; cities: string[] }> = Object.fromEntries([
+  ...Object.entries({
+    alabama: "Birmingham, Montgomery, Huntsville", alaska: "Anchorage, Fairbanks, Juneau", arizona: "Phoenix, Tucson, Scottsdale",
+    arkansas: "Little Rock, Fayetteville, Fort Smith", california: "Los Angeles, San Diego, San Francisco", colorado: "Denver, Colorado Springs, Aurora",
+    connecticut: "Bridgeport, New Haven, Hartford", delaware: "Wilmington, Dover, Newark", florida: "Miami, Tampa, Orlando",
+    georgia: "Atlanta, Savannah, Augusta", hawaii: "Honolulu, Hilo, Kailua", idaho: "Boise, Meridian, Nampa", illinois: "Chicago, Naperville, Aurora",
+    indiana: "Indianapolis, Fort Wayne, Evansville", iowa: "Des Moines, Cedar Rapids, Davenport", kansas: "Wichita, Overland Park, Kansas City",
+    kentucky: "Louisville, Lexington, Bowling Green", louisiana: "New Orleans, Baton Rouge, Shreveport", maine: "Portland, Lewiston, Bangor",
+    maryland: "Baltimore, Columbia, Annapolis", massachusetts: "Boston, Worcester, Springfield", michigan: "Detroit, Grand Rapids, Ann Arbor",
+    minnesota: "Minneapolis, Saint Paul, Rochester", mississippi: "Jackson, Gulfport, Southaven", missouri: "Kansas City, St. Louis, Springfield",
+    montana: "Billings, Missoula, Bozeman", nebraska: "Omaha, Lincoln, Bellevue", nevada: "Las Vegas, Henderson, Reno",
+    "new hampshire": "Manchester, Nashua, Concord", "new jersey": "Newark, Jersey City, Paterson", "new mexico": "Albuquerque, Las Cruces, Santa Fe",
+    "new york state": "New York, Buffalo, Rochester", "north carolina": "Charlotte, Raleigh, Greensboro", "north dakota": "Fargo, Bismarck, Grand Forks",
+    ohio: "Columbus, Cleveland, Cincinnati", oklahoma: "Oklahoma City, Tulsa, Norman", oregon: "Portland, Eugene, Salem",
+    pennsylvania: "Philadelphia, Pittsburgh, Allentown", "rhode island": "Providence, Warwick, Cranston", "south carolina": "Charleston, Columbia, Greenville",
+    "south dakota": "Sioux Falls, Rapid City, Aberdeen", tennessee: "Nashville, Memphis, Knoxville", texas: "Houston, Dallas, Austin",
+    utah: "Salt Lake City, Provo, St. George", vermont: "Burlington, Montpelier, Rutland", virginia: "Virginia Beach, Richmond, Arlington",
+    "west virginia": "Charleston, Huntington, Morgantown", wisconsin: "Milwaukee, Madison, Green Bay", wyoming: "Cheyenne, Casper, Jackson",
+  }).map(([state, cities]) => [state, { country: "United States", cities: cities.split(", ") }]),
+  ...Object.entries({
+    nrw: "Köln, Düsseldorf, Dortmund", "nordrhein-westfalen": "Köln, Düsseldorf, Dortmund", bayern: "München, Nürnberg, Augsburg", bavaria: "München, Nürnberg, Augsburg",
+    "baden-württemberg": "Stuttgart, Karlsruhe, Mannheim", hessen: "Frankfurt am Main, Wiesbaden, Kassel", niedersachsen: "Hannover, Braunschweig, Osnabrück",
+    sachsen: "Leipzig, Dresden, Chemnitz", "rheinland-pfalz": "Mainz, Ludwigshafen, Koblenz", "schleswig-holstein": "Kiel, Lübeck, Flensburg",
+  }).map(([state, cities]) => [state, { country: "Germany", cities: cities.split(", ") }]),
+]);
+/** "Texas" -> Houston, Dallas, Austin (United States); anything else stays as typed. */
+export function expandRegion(typed: string, country: string): Place[] {
+  const key = typed.trim().toLowerCase().replace(/\s+/g, " ").replace(/,? (usa|us|united states)$/, "");
+  const region = REGIONS[key]; // "New York" stays the city; "New York State" means the state
+  return region ? region.cities.map(city => ({ city, country: region.country })) : [{ city: typed, country }];
+}
+
 /**
  * The hunt plan the Websites page starts. One country: the cities typed (comma separated) or, with none,
  * its biggest cities. Several countries: the biggest cities of each, in turns. Suggested trades are put
@@ -340,7 +377,7 @@ export function websitesPlan(input: { trades: string[]; city: string; country?: 
   const trades = unique(input.trades).slice(0, 6);
   const countries = unique(input.countries?.length ? input.countries : [input.country || "Germany"]).slice(0, 4);
   const typed = countries.length === 1 ? unique(input.city.split(/[,;]/)).slice(0, 6) : [];
-  const places: Place[] = typed.length ? typed.map(city => ({ city, country: countries[0] }))
+  const places: Place[] = typed.length ? typed.flatMap(city => expandRegion(city, countries[0])).slice(0, 6)
     : biggestCities(countries, Math.max(2 * countries.length, Math.ceil(6 / Math.max(1, trades.length))));
   const pairs = searchPairs(trades, places).map(p => ({ ...p, industry: tradeFor(p.industry, p.country) }));
   const where = typed.length ? places.map(p => p.city).join(", ")

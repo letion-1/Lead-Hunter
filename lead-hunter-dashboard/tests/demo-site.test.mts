@@ -189,6 +189,10 @@ describe("the new look (10k-websites rules)", () => {
       assert.doesNotMatch(prompt, /empty|dark(ness)? (side|panel)/i, "calm space is described as part of the scene");
     }
     assert.equal(scenes.size, trades.length, "every trade gets its own scene");
+    // Mentioning a website, header or headline makes image models paint a web page with garbled menus.
+    for (const layout of ["full", "split", "framed"] as const) assert.doesNotMatch(demo.heroPrompt({ category: "Real estate agency", group: "general", layout }, "Miami"), /website|web page|headline|header/i);
+    assert.match(demo.heroPrompt({ category: "x", group: "general" }, ""), /no borders, frames, bars, screens, interface, menus/);
+    assert.doesNotMatch(demo.heroPrompt({ category: "x", group: "general", hero_scene: "a website header with a menu over a villa" }, ""), /website header/, "an AI scene that asks for a web page is not used");
     assert.match(demo.heroPrompt({ category: "Dachdecker", group: "trades" }, ""), /finished pitched roof/);
     assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "full" }, ""), /left half continues the same scene edge to edge/);
     assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "split" }, ""), /dead center/);

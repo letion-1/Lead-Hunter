@@ -24,6 +24,37 @@ const FREE_BUILDERS = [
   "homepage-baukasten.de", "wix.com", "webflow.io", "framer.website", "netlify.app", "vercel.app", "github.io",
 ];
 
+/**
+ * Big platforms where many businesses each have a page of their own: brokerage agent pages
+ * (kw.com/agent, compass.com/agents/...), portals. The business has no site of its own there,
+ * and two agents on the same platform are two businesses, not one.
+ */
+const PLATFORMS: [string, string][] = [
+  ["kw.com", "Keller Williams"], ["kwrealty.com", "Keller Williams"], ["compass.com", "Compass"], ["remax.com", "RE/MAX"], ["remax.de", "RE/MAX"],
+  ["coldwellbanker.com", "Coldwell Banker"], ["coldwellbankerhomes.com", "Coldwell Banker"], ["century21.com", "Century 21"], ["century21.de", "Century 21"],
+  ["exprealty.com", "eXp Realty"], ["sothebysrealty.com", "Sotheby's"], ["bhhs.com", "Berkshire Hathaway"], ["elliman.com", "Douglas Elliman"],
+  ["corcoran.com", "Corcoran"], ["weichert.com", "Weichert"], ["realtor.com", "Realtor.com"], ["zillow.com", "Zillow"], ["homes.com", "Homes.com"],
+  ["redfin.com", "Redfin"], ["trulia.com", "Trulia"], ["engelvoelkers.com", "Engel & Völkers"], ["evrealestate.com", "Engel & Völkers"],
+  ["immobilienscout24.de", "ImmoScout24"], ["immowelt.de", "Immowelt"], ["lpt.com", "LPT Realty"], ["realbrokerage.com", "Real Broker"],
+  ["fathomrealty.com", "Fathom"], ["unitedrealestate.com", "United Real Estate"], ["howardhanna.com", "Howard Hanna"], ["onesothebysrealty.com", "Sotheby's"],
+];
+/** The platform a business's page is on ("Keller Williams"), or "" for a site of its own. */
+export function platformOf(website: string): string {
+  const host = hostOf(website);
+  return host ? PLATFORMS.find(([domain]) => under(host, domain))?.[1] || "" : "";
+}
+/** Host plus the first two path parts for platform pages (kw.com/agent/jane), else "". */
+export function platformPageKey(website: string): string {
+  const host = hostOf(website);
+  if (!host || !PLATFORMS.some(([domain]) => under(host, domain))) return "";
+  try {
+    const parts = new URL(/^https?:\/\//i.test(website) ? website : `https://${website}`).pathname.toLowerCase().split("/").filter(Boolean).slice(0, 2);
+    return parts.length ? `${host}/${parts.join("/")}` : "";
+  } catch {
+    return "";
+  }
+}
+
 const hostOf = (raw: string): string => {
   const value = (raw || "").trim();
   if (!value) return "";

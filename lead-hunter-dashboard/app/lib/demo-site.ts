@@ -306,7 +306,7 @@ const INSTRUCTIONS = "You write the words for a one-page website for a small loc
   '"cta_label": string (2-3 words; the button only phones the business, so it must say calling, e.g. "Jetzt anrufen", "Call to book", never order or book online), "photo_query": string (2-4 English words for stock photos of this kind of business, no brand or place names), ' +
   '"steps": [{"title": string (2-4 words), "text": string (1 sentence)}] (exactly 3: how a customer goes from first contact to done), ' +
   '"faq": [{"title": string (a question customers ask), "text": string (1-2 sentence honest answer without invented facts)}] (3 or 4), ' +
-  '"hero_scene": string (English, max 30 words: a photo scene of this kind of business for the top of the page; a place, objects and light, nobody\'s face up close, no text or signs)}';
+  '"hero_scene": string (English, max 30 words: a photo scene for the top of the page showing the finished result of this business\'s work as its customers want it, e.g. a freshly finished roof or a set dinner table; surfaces, rooms, light and atmosphere, no hands or faces up close, no text or signs)}';
 
 export async function aiContent(facts: Facts, note: string, http: Fetch = fetch): Promise<DemoContent> {
   const fallback = templateContent(facts);
@@ -428,12 +428,61 @@ async function trackUse(picked: Candidate[], http: Fetch) {
 export const aiPhotoOn = () => Boolean(setting("OPENROUTER_API_KEY")) && setting("DEMO_AI_PHOTO") !== "0";
 
 /** What the picture model is asked for: the business's world, in the look's colours, with room for the headline. */
-export function heroPrompt(content: Pick<DemoContent, "category" | "group" | "hero_scene">, city: string): string {
-  return [`Wide 16:9 photograph for the top of a website of a ${content.category || "local business"}${city ? ` in ${city}` : ""}.`,
-    `Scene: ${content.hero_scene || SCENES[content.group] || SCENES.general}.`,
-    `Colour and light: ${PHOTO_GRADE[content.group] || PHOTO_GRADE.general}.`,
-    "Realistic editorial photography, natural and believable, shallow depth of field, calm and uncluttered on the left third where a headline will sit.",
-    "No text, letters, numbers, signs, logos, brand names or watermarks. No recognisable faces."].join(" ");
+/**
+ * The hero scene per trade, written the 10k-websites way: a finished, well-made result of the work
+ * (what the customer wants), forgiving subjects (surfaces, light, rooms; no hands or faces up close),
+ * and nothing that needs lettering to make sense.
+ */
+const HERO_SCENES: [RegExp, string][] = [
+  [/dach|roof/i, "a freshly finished pitched roof on a well-kept family house, crisp even rows of roof tiles, seen from a low angle against a clear sky"],
+  [/klempner|plumb|sanitär/i, "a gleaming newly fitted bathroom, polished chrome taps and a walk-in shower with clear glass, water droplets catching the light"],
+  [/heizung|hvac|boiler/i, "a calm, warm living room in winter, a modern radiator under a window, soft steam from a cup on the sill"],
+  [/elektr|electric/i, "a renovated kitchen in the evening, warm pendant lights glowing over a stone worktop, everything neat and finished"],
+  [/maler|painter/i, "a freshly painted living room in a calm deep colour, crisp clean edges at the ceiling, daylight raking across the smooth wall"],
+  [/fliesen|tile/i, "a newly tiled bathroom wall with perfect grout lines, light grazing across the tile surface"],
+  [/garten|landscap|gärtner|lawn/i, "a lush freshly landscaped garden, clean lawn edges, a stone path and trimmed hedges, light through the leaves"],
+  [/umzug|moving|mover/i, "a bright, freshly cleared room in a new home, neatly stacked moving boxes by tall windows, sunlight on the wooden floor"],
+  [/reinigung|clean/i, "a spotless bright kitchen, light sliding across clean surfaces, a fresh towel folded on the counter"],
+  [/tischler|schreiner|carpent|joiner/i, "a handmade wooden staircase and built-in shelves, fine grain glowing in warm window light"],
+  [/barber/i, "a classic barbershop interior, leather chairs, warm lamps and mirrors, nobody in the chairs"],
+  [/friseur|hair/i, "a calm, modern hair salon, styling chairs facing round mirrors, soft plants and warm light, nobody in focus"],
+  [/nagel|nail/i, "a serene nail studio table with neatly arranged polish bottles in soft colours, fresh flowers, soft light"],
+  [/kosmetik|beauty|spa\b|massage/i, "a quiet treatment room, folded towels, smooth stones and a soft candle glow, steam drifting"],
+  [/zahn|dent/i, "a bright, calm modern dental treatment room, natural materials and soft daylight, nobody in focus"],
+  [/restaurant|bistro|grill|pizz|sushi|imbiss|trattoria|osteria/i, "a table set for dinner with the kind of dishes this restaurant serves, glasses catching candlelight, the room softly out of focus behind"],
+  [/caf[eé]|coffee|bäcker|bakery|konditor/i, "a counter with fresh pastries and a cup of coffee, steam rising into morning light"],
+  [/auto|kfz|car\b|werkstatt|garage|reifen|tyre|tire|mechanic/i, "a clean modern workshop, a polished car under bright work lights, tools neatly racked, nobody in focus"],
+  [/immobil|makler|real estate|realtor|estate agent/i, "a beautifully staged living room in a modern home, tall windows, late afternoon light across the floor"],
+  [/anwalt|rechtsanwalt|notar|lawyer|attorney|kanzlei/i, "a calm, modern law office, a wooden desk, rows of bound books and a city view through tall windows, soft daylight"],
+  [/steuer|accountant|buchhalt|finanz|financial|versicherung|insurance/i, "a bright, orderly office meeting table by a large window, neat folders and a cup of coffee, morning light"],
+  [/physio|chiro|osteo/i, "a bright treatment room with a padded table and exercise equipment, plants and soft daylight"],
+  [/tierarzt|\bvet|veterin/i, "a bright, friendly clinic room, a calm dog resting in the soft background, warm light"],
+  [/gym|fitness|yoga|pilates/i, "a quiet, well-lit training space before opening, neatly racked weights or rolled mats, light through high windows"],
+  [/blumen|florist|flower/i, "a flower shop bench with fresh bouquets and buckets of stems, petals catching window light"],
+  [/hotel|pension|gasthof|guest ?house/i, "a calm hotel room, crisp white bedding and morning light through linen curtains"],
+  [/optiker|optician/i, "a bright eyewear shop, frames on clean wall shelves, soft reflections on glass"],
+];
+
+/** Where the subject sits, so the words of each layout have their calm side (described as part of the scene, never as empty space). */
+const HERO_FRAMING: Record<Layout, string> = {
+  full: "The main subject sits in the right half of the frame. The left half continues the same scene edge to edge into soft shadow and receding depth, a calm plain region where a headline will sit.",
+  split: "The main subject sits dead center, the same distance from the left edge as from the right, with all important detail in the middle third so a tall portrait crop keeps it. Both sides continue the same scene calmly.",
+  framed: "A wide panoramic view: the main subject spans the middle band of the frame, and the top and bottom continue the scene calmly so a wide strip crop keeps it.",
+};
+
+/** The AI hero picture, following the 10k-websites start-frame rules for a still. */
+export function heroPrompt(content: Pick<DemoContent, "category" | "group" | "hero_scene"> & { layout?: Layout; brand?: Brand }, city: string): string {
+  // The AI's own scene for this business wins; otherwise the trade's finished-work scene, then the look's.
+  const own = content.hero_scene && !Object.values(SCENES).includes(content.hero_scene) ? content.hero_scene : "";
+  const scene = own || HERO_SCENES.find(([pattern]) => pattern.test(content.category || ""))?.[1] || SCENES[content.group] || SCENES.general;
+  const accent = content.brand?.color ? ` Let the brand colour ${content.brand.color} appear once, as a material in the scene (a door, a cushion, a painted wall).` : "";
+  return [`A wide 16:9 high-resolution photograph for the top of a website of a ${content.category || "local business"}${city ? ` in ${city}` : ""}.`,
+    `Scene: ${scene}.`,
+    HERO_FRAMING[content.layout || "full"],
+    `Light: one clear source, soft and directional, with gentle depth and atmosphere. Colour: ${PHOTO_GRADE[content.group] || PHOTO_GRADE.general}, described as real materials and light.${accent}`,
+    "Realistic editorial photography with a cinematic, expensive feel: natural, believable, shallow depth of field, nothing staged or cluttered.",
+    "Keep risky detail distant and simple: no hands or faces up close, no recognisable people.",
+    "No text, no logos, no lettering anywhere: no signs, numbers, brand names or watermarks."].join(" ");
 }
 
 const PHOTO_FILE = /^hero-[a-f0-9]{10}\.(png|jpg|webp)$/;
@@ -523,17 +572,17 @@ export async function buildDemo(leadNumber: string, note = "", http: Fetch = fet
   const stock = await stockPhotos(content.photo_query, http, facts.category);
   const existing = await demoFor(leadNumber);
   const slug = existing?.slug || slugFor(facts.name);
+  // The premium look: a layout per business (kept on rebuilds), and its own logo and colour when its site has them.
+  content.layout = existing?.content.layout || layoutFor(slug);
+  const own = ["own", "free_builder"].includes(siteKind(lead.website || "").kind);
+  const brand = own ? await siteBrand(lead.website || "", http) : {};
+  if (brand.logo || brand.color) content.brand = brand;
   // The AI hero photo (about $0.04): made once and kept on rebuilds, unless a new one is asked for.
   let hero = existing?.content.photos.find(p => p.ai) || null;
   if (aiPhotoOn() && (!hero || options.newPhoto)) {
     try { hero = await aiHeroPhoto(content, facts.city, slug, http); } catch (error) { console.error("Demo hero photo failed, using stock photos", error); }
   }
   content.photos = hero ? [hero, ...stock.slice(0, 4)] : stock;
-  // The premium look: a layout per business (kept on rebuilds), and its own logo and colour when its site has them.
-  content.layout = existing?.content.layout || layoutFor(slug);
-  const own = ["own", "free_builder"].includes(siteKind(lead.website || "").kind);
-  const brand = own ? await siteBrand(lead.website || "", http) : {};
-  if (brand.logo || brand.color) content.brand = brand;
   const stamp = now();
   if (existing) {
     await database().run("UPDATE demo_sites SET content = ?, source = ?, note = ?, language = ?, status = 'DRAFT', approved_hash = '', approved_by = '', approved_at = '', updated_at = ? WHERE id = ?",

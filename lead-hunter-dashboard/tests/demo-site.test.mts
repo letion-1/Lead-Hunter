@@ -174,7 +174,28 @@ describe("the new look (10k-websites rules)", () => {
     assert.match(prompt, /a calm salon/);
     assert.match(prompt, /blush/);
     assert.match(prompt, /No text/);
-    assert.match(prompt, /No recognisable faces/);
+    assert.match(prompt, /no recognisable people/);
+  });
+
+  test("the hero photo follows the 10k-websites still-frame rules for every trade and layout", () => {
+    const trades = ["Dachdecker", "Plumber", "Friseur", "Restaurant", "Zahnarzt", "Immobilienmakler", "Rechtsanwalt", "Autowerkstatt", "Florist", "Hotel", "Steuerberater", "Gym"];
+    const scenes = new Set<string>();
+    for (const category of trades) {
+      const prompt = demo.heroPrompt({ category, group: "general" }, "Köln");
+      scenes.add(prompt.match(/Scene: ([^.]+)/)![1]);
+      assert.match(prompt, /No text, no logos, no lettering anywhere/);
+      assert.match(prompt, /no hands or faces up close/);
+      assert.match(prompt, /Light: one clear source/);
+      assert.doesNotMatch(prompt, /empty|dark(ness)? (side|panel)/i, "calm space is described as part of the scene");
+    }
+    assert.equal(scenes.size, trades.length, "every trade gets its own scene");
+    assert.match(demo.heroPrompt({ category: "Dachdecker", group: "trades" }, ""), /finished pitched roof/);
+    assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "full" }, ""), /left half continues the same scene edge to edge/);
+    assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "split" }, ""), /dead center/);
+    assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "framed" }, ""), /panoramic/);
+    assert.match(demo.heroPrompt({ category: "x", group: "trades", brand: { color: "#c0392b" } }, ""), /#c0392b/);
+    // The AI's own scene for the business wins over the trade default.
+    assert.match(demo.heroPrompt({ category: "Dachdecker", group: "trades", hero_scene: "a slate roof on a old villa" }, ""), /slate roof/);
   });
 
   test("an AI hero photo is made once, served only for its own demo, and kept on rebuilds", async () => {

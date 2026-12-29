@@ -1,7 +1,7 @@
 // The public link of an approved demo website: /s/<workspace>/<demo>. No sign-in: this is
 // the page a business owner opens from an email. Drafts and changed demos are not shown.
 import { tenantFor, workspaceBySlug } from "../../../lib/control";
-import { agencyName, demoBySlug, contentHash, publicDemo } from "../../../lib/demo-site";
+import { agencyName, demoBySlug, contentHash, liveContent, publicDemo } from "../../../lib/demo-site";
 import { renderDemo } from "../../../lib/demo-render";
 import { loadSettings, setting } from "../../../lib/settings";
 import { bookingLink } from "../../../lib/website-email";
@@ -40,7 +40,7 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
     const result = new URL(request.url).searchParams.get("r") || "";
     const demo = await publicDemo(site, !RESULTS.has(result));
     if (!demo) return html(NOT_FOUND, 404);
-    return html(renderDemo(demo.content, { language: demo.language, agency: await agencyName(), owner: {
+    return html(renderDemo(await liveContent(demo.content, demo.slug), { language: demo.language, agency: await agencyName(), owner: {
       action: `/s/${workspace}/${demo.slug}`, booking: bookingLink(setting("BOOKING_URL")),
       result: RESULTS.has(result) ? result as "sent" | "invalid" | "busy" : undefined,
     } }));

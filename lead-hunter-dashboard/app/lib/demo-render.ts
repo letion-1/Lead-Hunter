@@ -44,7 +44,8 @@ const WORDS = {
     cares: { yes: "Ja, gern", no: "Nein, das mache ich selbst", unsure: "Weiß ich noch nicht" },
     changes: "Was soll anders sein? (Texte, Fotos, Farben, Öffnungszeiten, Preise …)", send: "Website übernehmen", book: "Oder direkt einen Termin buchen",
     sent: "Danke! Ihre Nachricht ist angekommen. Wir melden uns in Kürze persönlich bei Ihnen.", invalid: "Bitte geben Sie eine gültige E-Mail-Adresse an.",
-    busy: "Es sind gerade sehr viele Anfragen eingegangen. Bitte versuchen Sie es später noch einmal oder buchen Sie einen Termin.", previewForm: "In der Vorschau ist das Formular ausgeschaltet.",
+    busy: "Es sind gerade sehr viele Anfragen eingegangen. Bitte versuchen Sie es später noch einmal oder buchen Sie einen Termin.", previewForm: "Vorschau: Probieren Sie das Formular aus, es wird nichts gesendet. Auf dem veröffentlichten Link landet die Antwort des Inhabers unter Replies & pipeline.",
+    previewSent: "Vorschau: So sieht der Inhaber die Bestätigung. Gesendet oder gespeichert wurde nichts.",
     how: "So einfach geht es", faq: "Häufige Fragen", rated: "Bewertet auf Google", ratedText: "{reviews} Kundinnen und Kunden haben {name} auf Google bewertet.",
     ratedLink: "Bewertungen auf Google lesen", ready: "Bereit, wenn Sie es sind.", readyText: "Ein Anruf genügt. Wir nehmen uns Zeit für Ihr Anliegen.",
     process: "Ablauf", scroll: "Mehr", skip: "Zum Inhalt", menu: "Menü" },
@@ -59,7 +60,8 @@ const WORDS = {
     cares: { yes: "Yes, please", no: "No, I'll do it myself", unsure: "Not sure yet" },
     changes: "What would you change? (text, photos, colours, opening hours, prices …)", send: "Make it mine", book: "Or book a call straight away",
     sent: "Thank you! Your message arrived. We'll get back to you personally soon.", invalid: "Please enter a valid email address.",
-    busy: "We've had a lot of requests just now. Please try again later, or book a call.", previewForm: "The form is switched off in the preview.",
+    busy: "We've had a lot of requests just now. Please try again later, or book a call.", previewForm: "Preview: try the form, nothing is sent. On the published link the owner's answer lands in Replies & pipeline and you get an email.",
+    previewSent: "Preview: this is the thank-you the owner sees. Nothing was sent or saved.",
     how: "How it works", faq: "Questions", rated: "Rated on Google", ratedText: "{reviews} customers have rated {name} on Google.",
     ratedLink: "Read the reviews on Google", ready: "Ready when you are.", readyText: "One call is all it takes. We make time for what you need.",
     process: "The process", scroll: "More", skip: "Skip to content", menu: "Menu" },
@@ -70,12 +72,13 @@ export type OwnerOptions = { action: string; booking?: string; result?: "sent" |
 
 function ownerSection(content: DemoContent, w: typeof WORDS.en, owner: OwnerOptions): string {
   const book = /^https?:\/\//.test(owner.booking || "") ? owner.booking as string : "";
-  const off = owner.disabled ? " disabled" : "";
+  // In the preview everything can be tried: the form says thank you but sends and saves nothing.
+  const off = "";
   const radios = (field: string, options: Record<string, string>, checked: string) => Object.entries(options).map(([value, label]) =>
     `<label class="choice"><input type="radio" name="${field}" value="${value}"${value === checked ? " checked" : ""}${off}><span>${esc(label)}</span></label>`).join("");
   const message = owner.result === "sent" ? `<p class="form-note ok" role="status">${esc(w.sent)}</p>`
     : owner.result ? `<p class="form-note bad" role="alert">${esc(owner.result === "busy" ? w.busy : w.invalid)}</p>` : "";
-  const form = owner.result === "sent" ? "" : `<form class="mine-form" method="post" action="${esc(owner.action)}#mine">
+  const form = owner.result === "sent" ? "" : `<form class="mine-form" method="post" action="${esc(owner.action)}#mine"${owner.disabled ? ` data-preview="${esc(w.sent)} ${esc(w.previewSent)}"` : ""}>
       <div class="row2"><label><span>${esc(w.name)}</span><input name="name" autocomplete="name" maxlength="120"${off}></label>
       <label><span>${esc(w.emailField)}</span><input name="email" type="email" autocomplete="email" required maxlength="254"${off}></label></div>
       <label><span>${esc(w.phoneField)}</span><input name="phone" type="tel" autocomplete="tel" maxlength="40"${off}></label>
@@ -163,7 +166,9 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
   // The business's own colour, when its website has a usable one, replaces the trade's accent.
   const brandColor = content.brand?.color && usableAccent(content.brand.color) ? content.brand.color : "";
   const look = brandColor ? { ...trade, accent: brandColor, accentInk: inkOn(brandColor) } : trade;
-  const layout = content.layout === "split" || content.layout === "framed" ? content.layout : "full";
+  const video = content.hero_video && /^\/s\/[a-z0-9-]+\/[a-z0-9-]+\/video\/v[a-f0-9]{10}\.mp4(\?v=\d{1,16})?$/.test(content.hero_video.src) ? content.hero_video.src : "";
+  // A hero video fills the whole first screen: the split layout's narrow box would crop a wide video.
+  const layout = content.layout === "framed" ? "framed" : content.layout === "split" && !video ? "split" : "full";
   const logo = content.brand?.logo && /^https:\/\//.test(content.brand.logo) ? content.brand.logo : "";
   const w = WORDS[options.language] || WORDS.en;
   const name = esc(content.name);
@@ -186,9 +191,8 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
     <h1>${splitWords(content.headline)}</h1>
     <p class="lede">${esc(content.intro)}</p>
     <div class="cta">${callButton("btn")}<a class="btn ghost" href="${esc(route)}" target="_blank" rel="noopener">${w.route}</a></div>`;
-  // Your own hero video: its still shows at once (and stays on phones, slow connections and
-  // reduced motion); the video only loads on bigger screens and fades in once it plays.
-  const video = content.hero_video && /^\/s\/[a-z0-9-]+\/[a-z0-9-]+\/video\/v[a-f0-9]{10}\.mp4$/.test(content.hero_video.src) ? content.hero_video.src : "";
+  // Your own hero video: its still shows at once (and stays for data saver, slow connections,
+  // reduced motion and blocked autoplay); the video fades in once it plays, on phones too, and pauses off screen.
   const heroImg = hero ? `<img src="${esc(hero.url)}" alt="" fetchpriority="high">${video ? `<video class="hero-video" data-src="${esc(video)}" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true" tabindex="-1"></video>` : ""}` : "";
   // Three layouts, so two roofers in one city don't get the same page.
   const heroFor = (kind: typeof layout) => kind === "split" ? `<section class="hero split${hero ? "" : " nophoto"}"><div class="wrap">
@@ -409,10 +413,12 @@ ${options.owner ? ownerSection(content, w, options.owner) : ""}
 ${callButton("btn mobile-call")}
 <script>
 (function(){
+var pf=document.querySelector('form[data-preview]');if(pf)pf.addEventListener('submit',function(e){e.preventDefault();var n=document.createElement('p');n.className='form-note ok';n.setAttribute('role','status');n.textContent=pf.getAttribute('data-preview');pf.replaceWith(n)});
 var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 (function(){var v=document.querySelector('video[data-src]');if(!v)return;var c=navigator.connection||{};
- if(reduce||c.saveData||/(^|-)(2g|3g)$/.test(c.effectiveType||'')||!window.matchMedia('(min-width: 861px)').matches)return;
- v.addEventListener('playing',function(){v.classList.add('playing')});v.src=v.getAttribute('data-src');var p=v.play();if(p&&p.catch)p.catch(function(){});})();
+ if(reduce||c.saveData||/(^|-)(2g|3g)$/.test(c.effectiveType||''))return;
+ v.addEventListener('playing',function(){v.classList.add('playing')});v.src=v.getAttribute('data-src');var p=v.play();if(p&&p.catch)p.catch(function(){});
+ if('IntersectionObserver' in window)new IntersectionObserver(function(l){if(l[0].isIntersecting){var q=v.play();if(q&&q.catch)q.catch(function(){})}else v.pause()}).observe(v);})();
 var header=document.querySelector('header');
 var els=document.querySelectorAll('.reveal');
 function finish(e){e.classList.add('in');setTimeout(function(){e.classList.add('done')},1400)}

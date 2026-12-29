@@ -8,7 +8,7 @@
 // A demo is a DRAFT until a person approves this exact content; only then does its public
 // link (/s/<workspace>/<slug>) show it. Any rebuild drops it back to DRAFT. Nothing here
 // contacts the business.
-import { findVideo, industryOf, INDUSTRIES, pickVideo, posterRel, videoComing, videoRel } from "./demo-videos";
+import { findVideo, heroVideos, industryOf, INDUSTRIES, pickVideo, playable, posterRel, videoComing, videoRel, type HeroVideo, type Industry } from "./demo-videos";
 import { createHash, randomBytes } from "node:crypto";
 import { database, getProspect, getResearchData, now, reviewerName, type Lead } from "./db";
 import { readProfile } from "./business-profile";
@@ -41,6 +41,8 @@ export type DemoContent = {
   hero_issue?: string;
   // Your own hero video (real estate): played behind the headline; its still is photos[0].
   hero_video?: { id: string; src: string };
+  // Which industry's hero videos this demo plays (set when built; older demos go by their category).
+  industry?: Industry;
 };
 export type Layout = "full" | "split" | "framed";
 export const LAYOUTS: Layout[] = ["full", "split", "framed"];
@@ -526,12 +528,33 @@ export async function aiHeroPhoto(content: DemoContent, city: string, slug: stri
   return { url: `/s/${workspace}/${slug}/photo/${file}`, alt: content.hero_scene || content.category || content.name, credit: "", credit_url: "", ai: true };
 }
 
+/**
+ * The demo as it is shown: a real estate demo plays your current hero video, so a video you add
+ * (or one you replace) reaches every real estate demo at once, with no Rebuild. A demo keeps the
+ * video it has while that one is still in your list. Nothing is saved, so an approved demo's
+ * pinned content, and the link already emailed, stay valid.
+ */
+export async function liveContent(content: DemoContent, slug: string, videos?: HeroVideo[]): Promise<DemoContent> {
+  const industry = content.industry || industryOf(content.category || "");
+  if (!industry) return content;
+  const list = videos || await heroVideos();
+  const stored = content.hero_video ? list.find(v => v.id === content.hero_video!.id) : undefined;
+  let video: HeroVideo | null = stored && playable(stored) && !stored.hidden ? stored : await pickVideo(industry, slug, list);
+  if (!video && stored && playable(stored)) video = stored; // removed from your list, but there is no other one yet
+  if (!video) return content;
+  const base = `/s/${currentTenant()?.slug || "default"}/${slug}/video/${video.id}`;
+  const v = video.version ? `?v=${video.version}` : "";
+  return { ...content, hero_video: { id: video.id, src: `${base}.mp4${v}` }, hero_issue: undefined,
+    photos: [{ url: `${base}.jpg${v}`, alt: "", credit: "", credit_url: "", poster: true }, ...content.photos.filter(p => !p.ai && !p.poster)] };
+}
+
 /** The stored hero video file (or its still) of a demo, only when the demo really uses that video. */
 export async function demoVideoFile(slug: string, file: string): Promise<string | null> {
   const match = /^(v[a-f0-9]{10})\.(mp4|jpg)$/.exec(file);
   if (!match) return null;
   const demo = await demoBySlug(slug);
-  if (demo?.content.hero_video?.id !== match[1]) return null;
+  if (!demo) return null;
+  if (demo.content.hero_video?.id !== match[1] && (await liveContent(demo.content, demo.slug)).hero_video?.id !== match[1]) return null;
   return match[2] === "mp4" ? videoRel(match[1]) : posterRel(match[1]);
 }
 
@@ -563,16 +586,19 @@ export async function demoBySlug(slug: string): Promise<DemoRow | null> {
   return asRow(await database().get("SELECT * FROM demo_sites WHERE slug = ?", [slug]));
 }
 
-export type DemoListing = Omit<DemoRow, "content"> & { hero: "video" | "ai" | "stock" | "none"; hero_issue: string };
+export type DemoListing = Omit<DemoRow, "content"> & { hero: "video" | "ai" | "stock" | "none"; hero_issue: string; video: string };
 export async function allDemos(): Promise<Record<string, DemoListing>> {
   const out: Record<string, DemoListing> = {};
+  const videos = await heroVideos();
   for (const row of await database().all<Record<string, unknown>>(
     "SELECT id, lead_number, slug, status, language, source, note, approved_hash, approved_by, approved_at, views, last_viewed_at, created_at, updated_at, content FROM demo_sites")) {
     let content: Partial<DemoContent> = {};
     try { content = JSON.parse(String(row.content)) as DemoContent; } catch { /* shown as no picture */ }
     const { content: _drop, ...rest } = row; void _drop;
+    if (content.photos) content = await liveContent(content as DemoContent, String(row.slug), videos);
     const hero = content.hero_video ? "video" : content.photos?.find(p => p.ai) ? "ai" : content.photos?.length ? "stock" : "none";
-    out[String(row.lead_number)] = { ...(rest as unknown as DemoRow), id: Number(row.id), views: Number(row.views) || 0, hero, hero_issue: content.hero_issue || "" };
+    out[String(row.lead_number)] = { ...(rest as unknown as DemoRow), id: Number(row.id), views: Number(row.views) || 0, hero, hero_issue: content.hero_issue || "",
+      video: content.hero_video?.id || "" };
   }
   return out;
 }
@@ -605,7 +631,9 @@ export async function buildDemo(leadNumber: string, note = "", http: Fetch = fet
   // Real estate (and later other industries): your own hero video instead of an AI picture, at no cost.
   const industry = industryOf(`${facts.category} ${lead.category || ""}`);
   const had = existing?.content.hero_video ? await findVideo(existing.content.hero_video.id) : null;
-  const video = industry ? (had?.status === "ready" ? had : await pickVideo(industry, slug)) : null;
+  // Its video while that is in your list; else one of yours; else the removed one it had (nothing else yet).
+  const video = industry ? (playable(had) && !had.hidden ? had : await pickVideo(industry, slug) || (playable(had) ? had : null)) : null;
+  if (industry) content.industry = industry;
   // No video of this industry ready: say so instead of paying for an AI picture (unless one is asked for).
   const waitForVideo = industry && !video && !options.newPhoto ? await videoComing(industry) ||
     `Add your ${INDUSTRIES[industry].label.split(" (")[0].toLowerCase()} hero video under Websites > Demo websites > Hero videos, then Rebuild this demo. No AI picture was paid for.` : "";
@@ -613,8 +641,9 @@ export async function buildDemo(leadNumber: string, note = "", http: Fetch = fet
   let hero = existing?.content.photos.find(p => p.ai) || null;
   if (video) {
     const base = `/s/${currentTenant()?.slug || "default"}/${slug}/video/${video.id}`;
-    content.hero_video = { id: video.id, src: `${base}.mp4` };
-    hero = { url: `${base}.jpg`, alt: "", credit: "", credit_url: "", poster: true };
+    const v = video.version ? `?v=${video.version}` : "";
+    content.hero_video = { id: video.id, src: `${base}.mp4${v}` };
+    hero = { url: `${base}.jpg${v}`, alt: "", credit: "", credit_url: "", poster: true };
   } else if (waitForVideo) {
     content.hero_issue = waitForVideo; // an AI picture it already had (paid for before) stays until then
   } else if (aiPhotoOn() && (!hero || options.newPhoto)) {

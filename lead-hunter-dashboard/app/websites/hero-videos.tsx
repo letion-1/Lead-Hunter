@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 
 type Video = { id: string; industry: string; name: string; status: "processing" | "ready" | "failed"; error: string;
-  width: number; height: number; seconds: number; bytes: number; used: number };
+  width: number; height: number; seconds: number; bytes: number; used: number; cut_end?: number; full?: boolean; version?: number };
 type Library = { videos: Video[]; industries: { id: string; label: string }[] };
 const local = { "x-intrigue-local": "1" };
 
@@ -64,13 +64,20 @@ export default function HeroVideos({ wanted = false }: { wanted?: boolean }) {
     catch (e) { setError((e as Error).message); }
   }
 
+  async function remake(id: string, full: boolean) {
+    setError("");
+    try { setLibrary(await post({ headers: { "Content-Type": "application/json", ...local }, body: JSON.stringify({ action: "remake", id, full }) })); }
+    catch (e) { setError((e as Error).message); }
+  }
+
   const ready = library?.videos.filter(v => v.status === "ready").length || 0;
   const missing = wanted && library !== null && !library.videos.some(v => v.status !== "failed");
   const label = (id: string) => library?.industries.find(i => i.id === id)?.label.split(" (")[0] || id;
   return <details id="hero-videos" className={`web-hero-videos${missing ? " web-hero-missing" : ""}`} open={missing || undefined}>
     <summary>{missing ? "Add your hero video: your real estate demos don't have it yet" : `Hero videos${library?.videos.length ? ` (${ready} ready)` : ""}`}</summary>
-    <p className="muted">Add your own video once and every real estate demo plays it behind the headline, so those demos need no AI picture.
-      Add two or three and neighbouring agents get different ones. Use footage you own or have the rights to. The homes in it are shown as
+    <p className="muted">Add your own video once and every real estate demo plays it full screen behind the headline, straight away, with no
+      Rebuild and no AI picture. Add two or three and neighbouring agents get different ones. A logo or fade at the end of your video is cut off
+      by itself. Remove a video and its demos switch to another of yours. Use footage you own or have the rights to. The homes in it are shown as
       examples, never as the agent&apos;s own listings. Phones, slow connections and people who turn off motion see a still from the video.</p>
     <div className="opp-run-controls">
       <label>Industry
@@ -86,10 +93,17 @@ export default function HeroVideos({ wanted = false }: { wanted?: boolean }) {
     {error && <p className="form-error" role="alert">{error}</p>}
     {library && library.videos.length > 0 && <ul className="web-hero-list">
       {library.videos.map(v => <li key={v.id}>
+        {v.bytes > 0 && /* eslint-disable-next-line @next/next/no-img-element */
+          <img className="web-hero-still" src={`/api/websites/hero-videos?still=${v.id}&v=${v.version || 0}`} alt="" width={96} height={54}/>}
         <strong>{v.name}</strong> <span className="muted">· {label(v.industry)}</span>
-        {v.status === "processing" && <span className="muted"> · Being made smaller on your PC worker…</span>}
+        {v.status === "processing" && <span className="muted"> · {v.bytes > 0 ? "Being made again on your PC worker (demos keep playing the copy they have)…" : "Being made smaller on your PC worker…"}</span>}
         {v.status === "failed" && <span className="web-hero-issue"> {v.error}</span>}
-        {v.status === "ready" && <span className="muted"> · {v.seconds} s, {v.width}x{v.height}, {(v.bytes / 1024 / 1024).toFixed(1)} MB · used by {v.used} demo{v.used === 1 ? "" : "s"}</span>}
+        {v.status === "ready" && <span className="muted"> · {v.seconds} s, {v.width}x{v.height}, {(v.bytes / 1024 / 1024).toFixed(1)} MB · used by {v.used} demo{v.used === 1 ? "" : "s"}
+          {v.cut_end ? ` · ${v.cut_end} s cut off the end (a logo or fade)` : ""}</span>}
+        {v.status === "ready" && v.error && <span className="web-hero-issue"> {v.error}</span>}
+        {v.status === "ready" && (v.cut_end
+          ? <button type="button" className="button-quiet" onClick={() => void remake(v.id, true)}>Keep the whole video</button>
+          : v.full ? <button type="button" className="button-quiet" onClick={() => void remake(v.id, false)}>Cut a logo or fade off the end</button> : null)}
         <button type="button" className="button-quiet" onClick={() => void remove(v.id)}>Remove</button>
       </li>)}
     </ul>}

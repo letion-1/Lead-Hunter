@@ -76,3 +76,40 @@ export function siteKind(website: string): { kind: SiteKind; label: string; host
   if (FREE_BUILDERS.some(domain => under(host, domain))) return { kind: "free_builder", label: host, host };
   return { kind: "own", label: host, host };
 }
+
+// Big real estate franchises: their offices can't replace the corporate website, so an office or
+// company listing ("Coldwell Banker Realty", "RE/MAX Premier") is no website client. Their
+// individual agents ("Jane Doe - Keller Williams") are, so those stay.
+const FRANCHISES: [RegExp, string][] = [
+  [/keller\s*williams|\bkw\s+(realty|luxury|commercial)\b/i, "Keller Williams"], [/coldwell\s*banker/i, "Coldwell Banker"],
+  [/\bre\s*\/?\s*max\b/i, "RE/MAX"], [/\bcompass\b/i, "Compass"], [/century\s*21/i, "Century 21"], [/\bexp\s+realty\b/i, "eXp Realty"],
+  [/sotheby'?s/i, "Sotheby's"], [/berkshire\s+hathaway/i, "Berkshire Hathaway"], [/douglas\s+elliman/i, "Douglas Elliman"],
+  [/\bcorcoran\b/i, "Corcoran"], [/\bweichert\b/i, "Weichert"], [/howard\s+hanna/i, "Howard Hanna"], [/engel\s*(&|und|and)\s*v(ö|oe|o)lkers/i, "Engel & Völkers"],
+  [/\bredfin\b/i, "Redfin"], [/realty\s+one\s+group/i, "Realty ONE Group"], [/\bhomesmart\b/i, "HomeSmart"], [/united\s+real\s+estate/i, "United Real Estate"],
+  [/fathom\s+realty/i, "Fathom Realty"], [/\blpt\s+realty\b/i, "LPT Realty"], [/better\s+homes\s+(and|&)\s+gardens/i, "Better Homes and Gardens"],
+  [/\bera\s+(real\s+estate|[a-z]+\s+realty)\b/i, "ERA"], [/long\s*(&|and)\s*foster/i, "Long & Foster"], [/\bwindermere\b/i, "Windermere"],
+  [/john\s+l\.?\s+scott/i, "John L. Scott"], [/william\s+raveis/i, "William Raveis"], [/baird\s*(&|and)\s*warner/i, "Baird & Warner"],
+  [/@properties/i, "@properties"], [/von\s+poll/i, "Von Poll"], [/dahler/i, "Dahler"],
+];
+const GENERIC = /^(the|of|and|&|at|by|in|realty|realtors?|real|estate|immobilien|group|team|office|offices|homes?|properties|property|luxury|premier|elite|premium|select|signature|associates|partners|international|services|brokerage|brokers?|inc|llc|ltd|gmbh|co|company|commercial|residential|metro|north|south|east|west|central|downtown|uptown|road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|parkway|pkwy|plaza|center|centre|city|county|area|region|\d+|[a-z]{2})$/i;
+const AGENT_PAGE = /\/(agent|agents|realtor|realtors|associate|associates|profile|profiles|bio|people|person|team-member|makler|berater)(\/|$|-)/i;
+
+/** The franchise brand when this is one of its office or company listings (not one of its agents), else "". */
+export function franchiseOffice(name: string, website = "", city = ""): string {
+  const brand = FRANCHISES.find(([pattern]) => pattern.test(name || ""))?.[1] || "";
+  if (!brand) return "";
+  try {
+    if (website && AGENT_PAGE.test(new URL(/^https?:\/\//i.test(website) ? website : `https://${website}`).pathname)) return "";
+  } catch { /* not a link: go by the name */ }
+  // A part of the name that is neither the brand nor a place or generic word is a person's name: an agent.
+  const place = new Set((city || "").toLowerCase().split(/[^\p{L}\d]+/u).filter(Boolean));
+  const segments = name.split(/\s+[-–—|·:]\s+|\s*\|\s*|,\s+|\s+at\s+|\s+with\s+|\s+@\s+|\s*\(\s*|\s*\)\s*/i).map(s => s.trim()).filter(Boolean);
+  const personal = segments.some(segment => {
+    // Inside the brand's own part, only words before the brand count ("Jane Doe Keller Williams").
+    const hit = FRANCHISES.map(([pattern]) => pattern.exec(segment)).find(Boolean);
+    if (hit) segment = segment.slice(0, hit.index);
+    const words = segment.replace(/[^\p{L}\d'&.\s-]/gu, " ").split(/\s+/).filter(Boolean);
+    return words.some(word => !GENERIC.test(word.replace(/\.$/, "")) && !place.has(word.toLowerCase()));
+  });
+  return personal ? "" : brand;
+}

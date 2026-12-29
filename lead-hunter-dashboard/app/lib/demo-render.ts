@@ -1,6 +1,7 @@
 // Turns a demo's content into one complete, self-contained web page (HTML and CSS).
 // Every piece of text is escaped; links are only http(s), tel: and mailto:.
 import type { DemoContent, Group, Language } from "./demo-site";
+import { inkOn, usableAccent } from "./demo-brand";
 
 const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const telOf = (phone: string) => phone.replace(/[^\d+]/g, "");
@@ -107,6 +108,42 @@ const MINE_CSS = `.mine{background:var(--dark);color:#fff;overflow:hidden}.mine 
 .form-note{padding:16px 18px;border-radius:12px;margin:0 0 14px}.form-note.ok{background:rgba(80,200,120,.18)}.form-note.bad{background:rgba(255,90,90,.2)}
 .form-hint{opacity:.7;font-size:13px}`;
 
+/** The premium extras: own logo, the split and framed layouts, the moving list of services, cards with a light that follows the pointer. */
+const LAYOUT_CSS = `.links a.btn{opacity:1}.layout-framed .logo i{background:rgba(255,255,255,.12)}
+.logo .mark{display:none;align-items:center;height:42px;padding:5px 10px;border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.logo .mark img{height:32px;width:auto;max-width:160px;object-fit:contain}.logo.has-mark .mark{display:inline-flex}.logo.has-mark i{display:none}
+.ticker{overflow:hidden;border-block:1px solid var(--line);padding:20px 0;background:var(--bg);-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
+.ticker .track{display:flex;width:max-content;animation:tick 46s linear infinite;font:var(--dw) clamp(20px,2.4vw,30px)/1 var(--display);text-transform:var(--dcase);letter-spacing:-.01em}
+.ticker span{display:inline-flex;align-items:center;white-space:nowrap}.ticker span::after{content:"✦";color:var(--accent);font-size:.6em;margin:0 36px}
+.ticker:hover .track{animation-play-state:paused}
+@keyframes tick{to{transform:translateX(-50%)}}
+.spot{background-image:radial-gradient(260px circle at var(--mx,-300px) var(--my,-300px),color-mix(in srgb,var(--accent) 13%,transparent),transparent 70%)}
+.hero.split{background:transparent;color:var(--ink);margin-top:0;min-height:0;display:block;padding:48px 0 96px}
+.hero.split .wrap{padding:0;text-shadow:none;display:grid;grid-template-columns:1.05fr .95fr;gap:64px;align-items:center}
+.hero.split h1{font-size:clamp(42px,5.8vw,84px);max-width:13ch}
+.hero.split .chip{background:var(--card);border:1px solid var(--line);color:var(--ink);backdrop-filter:none}
+.hero.split .btn.ghost{color:var(--ink)}
+.hero-side{position:relative}
+.hero-photo{position:relative;aspect-ratio:4/5;border-radius:calc(var(--r) * 2);overflow:hidden;background:radial-gradient(circle at 70% 25%,color-mix(in srgb,var(--accent) 70%,transparent),transparent 55%),var(--dark);clip-path:inset(100% 0 0 0);animation:unveil 1.3s var(--ease-out) .25s forwards;box-shadow:0 40px 80px -30px color-mix(in srgb,var(--dark) 60%,transparent)}
+.hero-photo img{width:100%;height:100%;object-fit:cover;transform-origin:50% 40%;animation:kenburns 28s var(--ease) infinite alternate}
+@keyframes unveil{to{clip-path:inset(0 0 0 0)}}
+.float-card{position:absolute;left:-34px;bottom:40px;display:grid;gap:2px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px 20px;box-shadow:0 24px 60px rgba(0,0,0,.18);animation:fadeup 1s var(--ease-out) 1s both}
+.float-card strong{font:var(--dw) 34px/1 var(--display)}.float-card small{opacity:.7}
+.hero.framed{margin-top:-70px;min-height:0;display:block;padding:160px 0 0;text-align:center}
+.hero.framed .wrap{padding:0;text-shadow:none}.hero.framed h1{margin:26px auto 0;max-width:15ch}.hero.framed p.lede{margin:24px auto 34px}
+.hero.framed .cta{justify-content:center}
+.hero.framed .media,.hero.framed .scrim{display:none}
+.hero.framed::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 60% 50% at 50% 0%,color-mix(in srgb,var(--accent) 35%,transparent),transparent 70%)}
+.hero-wide{position:relative;margin:72px auto 0;width:min(1240px,100% - 40px);aspect-ratio:21/9;border-radius:calc(var(--r) * 2) calc(var(--r) * 2) 0 0;overflow:hidden;background:linear-gradient(140deg,var(--accent),var(--dark))}
+.hero-wide img{width:100%;height:124%;object-fit:cover;transform:translate3d(0,calc(var(--p,0) * -16%),0) scale(1.02);will-change:transform}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;list-style:none;margin:0;padding:0}
+.cards li{position:relative;background-color:var(--card);border:1px solid var(--line);border-radius:calc(var(--r) * 1.4);padding:30px;min-height:230px;display:flex;flex-direction:column;gap:14px;transition:transform .45s var(--ease-out),box-shadow .45s var(--ease-out),opacity .9s var(--ease-out)}
+.cards li:hover{transform:translateY(-6px);box-shadow:0 30px 60px -20px rgba(0,0,0,.2)}
+.cards .n{font:500 13px/1 var(--mono);letter-spacing:.1em;color:var(--accent)}.cards h3{font-size:clamp(22px,2.2vw,28px);margin-top:auto}.cards p{margin:0;opacity:.75}
+@media (max-width:860px){.hero.split .wrap{grid-template-columns:1fr;gap:36px}.hero.split{padding:28px 0 64px}.hero-photo{aspect-ratio:4/3}.float-card{left:auto;right:12px;top:12px;bottom:auto;padding:10px 14px;border-radius:14px}.float-card strong{font-size:24px}.hero .chip{letter-spacing:.08em}
+.hero.framed{padding:130px 0 0}.hero-wide{aspect-ratio:4/3;margin-top:48px}.cards{grid-template-columns:1fr}.cards li{min-height:0}.logo .nm{display:none}.logo:not(.has-mark) .nm{display:inline}}
+@media (prefers-reduced-motion:reduce){.hero-photo{clip-path:none}.ticker .track{transform:none}.hero-wide img{transform:none}}`;
+
 const fontsFor = (look: Look) => {
   const families = [[look.display, `${look.displayWeight}`], [look.body, "400;500;600"], [look.mono, "400;500"]];
   return families.filter(([name], i) => families.findIndex(([n]) => n === name) === i)
@@ -121,7 +158,12 @@ const drawLine = (look: Look, cls = "") =>
   `<div class="sig ${cls}" aria-hidden="true"><svg viewBox="0 0 1200 120" preserveAspectRatio="none"><path pathLength="1" d="${LINES[look.line]}"/></svg></div>`;
 
 export function renderDemo(content: DemoContent, options: { language: Language; agency: string; preview?: boolean; owner?: OwnerOptions }): string {
-  const look = LOOKS[content.group] || LOOKS.general;
+  const trade = LOOKS[content.group] || LOOKS.general;
+  // The business's own colour, when its website has a usable one, replaces the trade's accent.
+  const brandColor = content.brand?.color && usableAccent(content.brand.color) ? content.brand.color : "";
+  const look = brandColor ? { ...trade, accent: brandColor, accentInk: inkOn(brandColor) } : trade;
+  const layout = content.layout === "split" || content.layout === "framed" ? content.layout : "full";
+  const logo = content.brand?.logo && /^https:\/\//.test(content.brand.logo) ? content.brand.logo : "";
   const w = WORDS[options.language] || WORDS.en;
   const name = esc(content.name);
   const tel = telOf(content.phone);
@@ -138,6 +180,28 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
   const steps = content.steps || [];
   const faq = content.faq || [];
   const credits = content.photos.filter(p => p.credit);
+  const ratingPill = content.rating ? `<div class="rating"><span class="stars" aria-hidden="true">★★★★★</span><strong>${esc(content.rating)}</strong><span>${content.reviews ? `${esc(content.reviews)} ${w.reviews}` : w.reviews}</span></div>` : "";
+  const heroWords = `<span class="chip"><b aria-hidden="true"></b>${esc(content.tagline)}</span>
+    <h1>${splitWords(content.headline)}</h1>
+    <p class="lede">${esc(content.intro)}</p>
+    <div class="cta">${callButton("btn")}<a class="btn ghost" href="${esc(route)}" target="_blank" rel="noopener">${w.route}</a></div>`;
+  const heroImg = hero ? `<img src="${esc(hero.url)}" alt="" fetchpriority="high">` : "";
+  // Three layouts, so two roofers in one city don't get the same page.
+  const heroFor = (kind: typeof layout) => kind === "split" ? `<section class="hero split${hero ? "" : " nophoto"}"><div class="wrap">
+  <div class="hero-words">${heroWords}</div>
+  <div class="hero-side"><div class="hero-photo" aria-hidden="true">${heroImg}</div>
+    ${content.rating ? `<div class="float-card"><span class="stars" aria-hidden="true">★★★★★</span><strong>${esc(content.rating)}</strong><small>${content.reviews ? `${esc(content.reviews)} ${w.reviews}` : w.reviews}</small></div>` : ""}</div>
+</div></section>` : kind === "framed" ? `<section class="hero framed${hero ? "" : " nophoto"}"><div class="wrap">${heroWords}${ratingPill}</div>
+  <div class="hero-wide" data-par aria-hidden="true">${heroImg}</div>
+</section>` : `<section class="hero${hero ? "" : " nophoto"}">
+  <div class="media" aria-hidden="true">${heroImg}</div>
+  <div class="scrim" aria-hidden="true"></div>
+  <div class="wrap">
+    ${heroWords}
+    ${ratingPill}
+  </div>
+  <span class="cue" aria-hidden="true"></span>
+</section>`;
 
   return `<!DOCTYPE html>
 <html lang="${options.language}">
@@ -262,6 +326,7 @@ ${look.line === "blueprint" ? ".sig path{stroke-width:1.5}" : ""}
 .info a,.info span{font-size:19px;font-weight:500;text-decoration:none}
 .map{width:100%;min-height:360px;border:0;border-radius:var(--r);background:var(--soft)}
 .alt{background:color-mix(in srgb,var(--soft) 70%,transparent)}
+${LAYOUT_CSS}
 ${MINE_CSS}
 footer{background:var(--dark);color:rgba(255,255,255,.72);padding:40px 0 110px;font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:12px}footer a{color:#fff}
@@ -279,35 +344,25 @@ section{padding:76px 0}.hero{min-height:88vh}.hero .wrap{padding:140px 0 84px}.r
 .reveal{opacity:1;transform:none}h1 .w>span{transform:none;opacity:1;filter:none}.sig path{stroke-dashoffset:0}.steps::after{transform:scaleX(1)}.frame img{transform:none}}
 </style>
 </head>
-<body>
+<body class="layout-${layout}">
 <a class="skip" href="#main">${esc(w.skip)}</a>
 <div class="env" aria-hidden="true"></div><div class="grain" aria-hidden="true"></div>
 <div class="demo-bar" role="note">${esc(banner)}${options.owner ? ` <a href="#mine">${esc(w.mineLink)} →</a>` : ""}</div>
-<header id="top"><div class="wrap nav">
-  <a class="logo" href="#main"><i aria-hidden="true">${initial}</i>${name}</a>
+<header id="top"${layout === "split" ? ' class="solid" data-keep' : ""}><div class="wrap nav">
+  <a class="logo${logo ? " has-mark" : ""}" href="#main">${logo ? `<span class="mark"><img src="${esc(logo)}" alt="" referrerpolicy="no-referrer" onerror="this.closest('.logo').classList.remove('has-mark')"></span>` : ""}<i aria-hidden="true">${initial}</i><span class="nm">${name}</span></a>
   <nav class="links" aria-label="${esc(w.menu)}"><a href="#leistungen">${w.services}</a><a href="#ueber-uns">${w.about}</a>${faq.length ? `<a href="#fragen">${w.faq}</a>` : ""}<a href="#kontakt">${w.contact}</a>${callButton("btn small", tel ? w.call : content.cta_label)}</nav>
 </div></header>
 <main id="main" tabindex="-1">
-<section class="hero${hero ? "" : " nophoto"}">
-  <div class="media" aria-hidden="true">${hero ? `<img src="${esc(hero.url)}" alt="" fetchpriority="high">` : ""}</div>
-  <div class="scrim" aria-hidden="true"></div>
-  <div class="wrap">
-    <span class="chip"><b aria-hidden="true"></b>${esc(content.tagline)}</span>
-    <h1>${splitWords(content.headline)}</h1>
-    <p class="lede">${esc(content.intro)}</p>
-    <div class="cta">${callButton("btn")}<a class="btn ghost" href="${esc(route)}" target="_blank" rel="noopener">${w.route}</a></div>
-    ${content.rating ? `<div class="rating"><span class="stars" aria-hidden="true">★★★★★</span><strong>${esc(content.rating)}</strong><span>${content.reviews ? `${esc(content.reviews)} ${w.reviews}` : w.reviews}</span></div>` : ""}
-  </div>
-  <span class="cue" aria-hidden="true"></span>
-</section>
+${heroFor(layout)}
+${content.services.length >= 3 ? `<div class="ticker" aria-hidden="true"><div class="track">${[0, 1].map(() => content.services.map(sv => `<span>${esc(sv.title)}</span>`).join("")).join("")}</div></div>` : ""}
 <section id="leistungen"><div class="wrap">
   <div class="head reveal"><span class="kicker">01 · ${w.services}</span><h2>${esc(content.tagline || w.services)}</h2></div>
-  <ol class="index">${content.services.map((s, i) => `<li class="reveal" style="--d:${i}"><span class="n">${String(i + 1).padStart(2, "0")}</span><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></li>`).join("")}</ol>
+  <ol class="${layout === "framed" ? "cards" : "index"}">${content.services.map((s, i) => `<li class="reveal spot" style="--d:${i}"><span class="n">${String(i + 1).padStart(2, "0")}</span><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></li>`).join("")}</ol>
 </div></section>
 ${drawLine(look)}
 <section id="ueber-uns"><div class="wrap">
   <div class="split">
-    <div class="frame reveal">${about ? `<img src="${esc(about.url)}" alt="${esc(about.alt)}" loading="lazy">` : ""}</div>
+    <div class="frame reveal">${about ? `<img src="${esc(about.url)}" alt="${esc(about.alt)}" loading="lazy">` : hero && layout !== "full" ? `<img src="${esc(hero.url)}" alt="" loading="lazy" style="object-position:30% 60%">` : ""}</div>
     <div class="reveal" style="--d:1"><span class="kicker">02 · ${w.about}</span><h2 class="big">${esc(w.why.replace("{name}", content.name))}</h2><p>${esc(content.about)}</p>${callButton("btn")}</div>
   </div>
   <div class="reasons">${content.reasons.map((r, i) => `<div class="reveal" style="--d:${i}"><h3>${esc(r.title)}</h3><p>${esc(r.text)}</p></div>`).join("")}</div>
@@ -318,7 +373,7 @@ ${steps.length ? `<section class="alt"><div class="wrap">
 </div></section>` : ""}
 ${gallery.length >= 3 ? `<section><div class="wrap"><div class="head reveal"><span class="kicker">${w.gallery}</span></div><div class="gallery">${gallery.slice(0, 3).map((p, i) => `<img class="reveal" style="--d:${i}" src="${esc(p.url)}" alt="${esc(p.alt)}" loading="lazy">`).join("")}</div></div></section>` : ""}
 ${content.rating ? `<section><div class="wrap"><div class="rated reveal">
-  <div><div class="score">${esc(content.rating)}</div><span class="stars" aria-hidden="true">★★★★★</span></div>
+  <div><div class="score" data-count="${esc(content.rating)}">${esc(content.rating)}</div><span class="stars" aria-hidden="true">★★★★★</span></div>
   <div><span class="kicker">${w.rated}</span><p>${esc((content.reviews ? w.ratedText : w.rated).replace("{reviews}", content.reviews).replace("{name}", content.name))}</p>
   <a class="btn ghost" href="${esc(route)}" target="_blank" rel="noopener">${w.ratedLink}</a></div>
 </div></div></section>` : ""}
@@ -354,9 +409,14 @@ var els=document.querySelectorAll('.reveal');
 function finish(e){e.classList.add('in');setTimeout(function(){e.classList.add('done')},1400)}
 if(reduce||!('IntersectionObserver' in window)){els.forEach(function(e){e.classList.add('in','done')})}
 else{var io=new IntersectionObserver(function(list){list.forEach(function(x){if(x.isIntersecting){finish(x.target);io.unobserve(x.target)}})},{threshold:.14,rootMargin:'0px 0px -6% 0px'});els.forEach(function(e){io.observe(e)})}
-var drawn=[].slice.call(document.querySelectorAll('.sig,[data-fill]'));var last=[];var ticking=false;
+var drawn=[].slice.call(document.querySelectorAll('.sig,[data-fill]'));var par=[].slice.call(document.querySelectorAll('[data-par]'));
+if(!reduce&&window.matchMedia('(hover: hover)').matches){document.querySelectorAll('.spot').forEach(function(el){el.addEventListener('pointermove',function(ev){var r=el.getBoundingClientRect();el.style.setProperty('--mx',(ev.clientX-r.left)+'px');el.style.setProperty('--my',(ev.clientY-r.top)+'px')})})}
+var score=document.querySelector('[data-count]');
+if(score&&!reduce&&'IntersectionObserver' in window){var goal=parseFloat(score.getAttribute('data-count'));var dec=(score.getAttribute('data-count').split(/[.,]/)[1]||'').length;var sep=score.getAttribute('data-count').indexOf(',')>-1?',':'.';
+ var so=new IntersectionObserver(function(l){if(!l[0].isIntersecting)return;so.disconnect();var t0=performance.now();(function step(t){var k=Math.min(1,(t-t0)/1200);k=1-Math.pow(1-k,3);score.textContent=(goal*k).toFixed(dec).replace('.',sep);if(k<1)requestAnimationFrame(step)})(t0)},{threshold:.5});so.observe(score)}var last=[];var ticking=false;
 function frame(){ticking=false;var vh=window.innerHeight;
- header.classList.toggle('solid',window.scrollY>40);
+ header.classList.toggle('solid',header.hasAttribute('data-keep')||window.scrollY>40);
+ par.forEach(function(el){var r=el.getBoundingClientRect();var p=reduce?0:Math.min(1,Math.max(0,(vh-r.top)/(vh+r.height)));el.style.setProperty('--p',Math.round(p*300)/300)});
  drawn.forEach(function(el,i){var r=el.getBoundingClientRect();var p=reduce?1:Math.min(1,Math.max(0,(vh-r.top)/(vh*0.7)));p=Math.round(p*200)/200;if(p!==last[i]){last[i]=p;el.style.setProperty('--p',p)}});}
 function onScroll(){if(!ticking){ticking=true;requestAnimationFrame(frame)}}
 addEventListener('scroll',onScroll,{passive:true});addEventListener('resize',onScroll);frame();

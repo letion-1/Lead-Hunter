@@ -107,6 +107,9 @@ export function encodeArgs(input: string, output: string, width: number, crf: nu
     "-c:v", "libx264", "-preset", "slow", "-crf", String(crf), "-profile:v", "high", "-movflags", "+faststart", output];
 }
 
+/** Where the still is taken: most of the way through, clear of a fade at the very end. */
+export const posterAt = (seconds: number) => seconds > 1.5 ? Math.max(0, Math.min(seconds * 0.87, seconds - 0.6)) : 0;
+
 /** Worker job: make the web copy and the still, upload both, mark the video ready (or say why not). */
 export async function runDemoVideoJob(payload: Record<string, unknown>): Promise<{ id: string; status: string }> {
   const id = String(payload.id || "");
@@ -125,10 +128,13 @@ export async function runDemoVideoJob(payload: Record<string, unknown>): Promise
       await run(ffmpegPath(), encodeArgs(input, output, width, crf));
       if ((await stat(output)).size <= TARGET_BYTES) break;
     }
-    await run(ffmpegPath(), ["-y", "-ss", "0.8", "-i", output, "-frames:v", "1", "-q:v", "3", diskPath(posterRel(id))]).catch(() =>
-      run(ffmpegPath(), ["-y", "-i", output, "-frames:v", "1", "-q:v", "3", diskPath(posterRel(id))]));
     const info = JSON.parse(await run(ffprobePath(), ["-v", "error", "-show_entries", "format=duration:stream=width,height", "-of", "json", output])) as
       { format?: { duration?: string }; streams?: { width?: number; height?: number }[] };
+    // The still (phones, slow connections, before the video plays) comes from near the end, where a
+    // video arrives at its finished picture: a built house, lights on. The first frames are often a sketch.
+    const seconds = Number(info.format?.duration) || 0;
+    await run(ffmpegPath(), ["-y", "-ss", posterAt(seconds).toFixed(2), "-i", output, "-frames:v", "1", "-q:v", "2", diskPath(posterRel(id))]).catch(() =>
+      run(ffmpegPath(), ["-y", "-i", output, "-frames:v", "1", "-q:v", "2", diskPath(posterRel(id))]));
     const size = (await stat(output)).size;
     await uploadMedia(videoRel(id));
     await uploadMedia(posterRel(id));
@@ -136,7 +142,7 @@ export async function runDemoVideoJob(payload: Record<string, unknown>): Promise
     await rm(input, { force: true }).catch(() => undefined);
     await changeVideos(list => {
       const v = list.find(x => x.id === id);
-      if (v) Object.assign(v, { status: "ready", error: "", bytes: size, seconds: Math.round(Number(info.format?.duration) * 10) / 10 || 0,
+      if (v) Object.assign(v, { status: "ready", error: "", bytes: size, seconds: Math.round(seconds * 10) / 10,
         width: info.streams?.[0]?.width || 0, height: info.streams?.[0]?.height || 0 });
     });
     return { id, status: "ready" };

@@ -39,6 +39,12 @@ async function ready(id: string) {
 }
 
 describe("hero videos for real estate demos", () => {
+  test("the still comes from near the end, where the house is finished", () => {
+    assert.ok(Math.abs(videos.posterAt(12.75) - 11.09) < 0.05);
+    assert.ok(videos.posterAt(20) <= 19.4);
+    assert.equal(videos.posterAt(1), 0);
+  });
+
   test("which businesses count as real estate", () => {
     for (const c of ["Real estate agency", "Immobilienmakler", "Realtor", "Property management company", "Hausverwaltung", "Estate agents"]) assert.equal(videos.industryOf(c), "real_estate", c);
     for (const c of ["Dachdecker", "Plumber", "Hair salon", ""]) assert.equal(videos.industryOf(c), null, c);
@@ -72,6 +78,8 @@ describe("hero videos for real estate demos", () => {
     const html = renderDemo(built.content, { language: "en", agency: "X" });
     assert.match(html, new RegExp(`<img src="/s/default/${built.slug}/video/${link.id}\\.jpg"`));
     assert.match(html, new RegExp(`<video class="hero-video" data-src="/s/default/${built.slug}/video/${link.id}\\.mp4" muted loop playsinline preload="none"`));
+    assert.match(html, /\.hero\.has-video \.scrim::after/, "a deeper scrim behind the words for light video frames");
+    if (built.content.layout !== "split") assert.match(html, /class="hero[^"]* has-video"/);
     assert.match(html, /saveData/, "slow connections and data saver get the still");
     assert.match(html, /min-width: 861px/, "phones get the still");
     assert.doesNotMatch(html, /<video[^>]* src=/, "the video only loads from the script");

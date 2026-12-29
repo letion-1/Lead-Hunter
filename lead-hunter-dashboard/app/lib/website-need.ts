@@ -138,7 +138,7 @@ export type WebsiteLead = {
   lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
   google_maps: string; review_count: string; review_rating: string; created_at: string; discovery_job_id: string;
   contacted: boolean; reached: boolean; need: Need; speed: SpeedCheck | null; researched_at: string;
-  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string } | null;
+  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string; hero: "ai" | "stock" | "none"; hero_issue: string } | null;
 };
 
 const parse = <T>(text: unknown): T | null => { try { return JSON.parse(String(text)) as T; } catch { return null; } };
@@ -185,7 +185,7 @@ export async function websiteLeads(): Promise<WebsiteLead[]> {
       category: row.category || "", address: row.address || "", google_maps: row.google_maps || "", review_count: row.review_count || "",
       review_rating: row.review_rating || "", created_at: row.created_at || "", discovery_job_id: row.discovery_job_id || "",
       contacted: sent.has(row.lead_number), reached: reached.has(row.lead_number), need: websiteNeed(row, fact, speed), speed, researched_at: fact?.updated_at || "",
-      demo: demos[row.lead_number] ? (({ slug, status, source, views, last_viewed_at, updated_at }) => ({ slug, status, source, views, last_viewed_at, updated_at }))(demos[row.lead_number]) : null,
+      demo: demos[row.lead_number] ? (({ slug, status, source, views, last_viewed_at, updated_at, hero, hero_issue }) => ({ slug, status, source, views, last_viewed_at, updated_at, hero, hero_issue }))(demos[row.lead_number]) : null,
     };
   });
   const pay = { likely: 2, maybe: 1, unsure: 0 };

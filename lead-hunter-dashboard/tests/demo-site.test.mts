@@ -192,7 +192,7 @@ describe("the new look (10k-websites rules)", () => {
     assert.match(demo.heroPrompt({ category: "Dachdecker", group: "trades" }, ""), /finished pitched roof/);
     assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "full" }, ""), /left half continues the same scene edge to edge/);
     assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "split" }, ""), /dead center/);
-    assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "framed" }, ""), /panoramic/);
+    assert.match(demo.heroPrompt({ category: "x", group: "trades", layout: "framed" }, ""), /lower third/);
     assert.match(demo.heroPrompt({ category: "x", group: "trades", brand: { color: "#c0392b" } }, ""), /#c0392b/);
     // The AI's own scene for the business wins over the trade default.
     assert.match(demo.heroPrompt({ category: "Dachdecker", group: "trades", hero_scene: "a slate roof on a old villa" }, ""), /slate roof/);
@@ -227,7 +227,14 @@ describe("the new look (10k-websites rules)", () => {
     const off = await demo.buildDemo(LEAD, "", fake);
     assert.equal(pictures, 2, "switched off: no picture is made");
     assert.equal(off.content.photos.length, 0);
+    assert.match(off.content.hero_issue || "", /switched off/);
+    assert.equal((await demo.allDemos())[LEAD].hero, "none", "the Websites card sees there is no picture");
     delete process.env.DEMO_AI_PHOTO;
+    await demo.deleteDemo(LEAD);
+    const broken = (async (url: string) => url.endsWith("/images") ? new Response("busy", { status: 503 }) : new Response("nope", { status: 500 })) as unknown as typeof fetch;
+    const failed = await demo.buildDemo(LEAD, "", broken);
+    assert.match(failed.content.hero_issue || "", /could not be made \(The picture service answered 503\.\)/);
+    assert.equal((await demo.allDemos())[LEAD].hero_issue, failed.content.hero_issue);
     delete process.env.OPENROUTER_API_KEY;
     await demo.deleteDemo(LEAD);
   });
@@ -278,6 +285,29 @@ describe("the premium look", () => {
     assert.equal(brand.inkOn("#1f6f5c"), "#ffffff");
   });
 
+  test("a logo is only shown when it can be seen, on a backing that suits it", async () => {
+    const brand = await import("../app/lib/demo-brand.ts");
+    const px = (rgba: number[], n = 400) => new Uint8Array(Array.from({ length: n }, () => rgba).flat());
+    const mixed = (a: number[], b: number[]) => new Uint8Array([...px(a, 200), ...px(b, 200)]);
+    assert.equal(brand.logoTone(mixed([255, 255, 255, 255], [0, 0, 0, 0])), "light", "white logo on see-through");
+    assert.equal(brand.logoTone(mixed([20, 30, 60, 255], [0, 0, 0, 0])), "dark");
+    assert.equal(brand.logoTone(px([0, 0, 0, 0])), null, "fully see-through");
+    assert.equal(brand.logoTone(px([255, 255, 255, 255])), null, "a plain white box");
+    const image = (status = 200, type = "image/png") => (async () => new Response(new Uint8Array(200), { status, headers: { "content-type": type } })) as unknown as typeof fetch;
+    const url = "https://93.184.216.34/logo.png";
+    assert.equal(await brand.checkLogo(url, image(), async () => mixed([255, 255, 255, 255], [0, 0, 0, 0])), "light");
+    assert.equal(await brand.checkLogo(url, image(), async () => px([255, 255, 255, 255])), null);
+    assert.equal(await brand.checkLogo(url, image(404)), null, "a logo that does not load is dropped");
+    assert.equal(await brand.checkLogo(url, image(200, "text/html")), null);
+    assert.equal(await brand.checkLogo(url, image(), async () => null), "unknown", "kept when the server can't read pictures");
+    assert.equal(await brand.checkLogo("http://127.0.0.1/logo.png", image()), null, "never the local network");
+    const render = await import("../app/lib/demo-render.ts");
+    const content = demo.templateContent(demo.factsFor(lead, null));
+    const html = render.renderDemo({ ...content, brand: { logo: "https://salon-anna.de/logo.png", logo_tone: "light" } }, { language: "en", agency: "X" });
+    assert.match(html, /class="mark on-dark"/, "a white logo sits on a dark backing");
+    assert.match(html, /naturalWidth<12/, "a logo too small to see falls back to the letter");
+  });
+
   test("each business keeps one layout; old demos keep the look they had", async () => {
     const render = await import("../app/lib/demo-render.ts");
     assert.equal(demo.layoutFor("summit-roofing-1a2b3"), demo.layoutFor("summit-roofing-1a2b3"));
@@ -292,6 +322,17 @@ describe("the premium look", () => {
     assert.match(branded, /<img src="https:\/\/salon-anna\.de\/logo\.png"/);
     const unsafe = render.renderDemo({ ...content, brand: { logo: "javascript:alert(1)", color: "red" } }, { language: "de", agency: "Studio" });
     assert.doesNotMatch(unsafe, /javascript:alert/);
+  });
+
+  test("every layout shows the hero picture across the first screen", async () => {
+    const render = await import("../app/lib/demo-render.ts");
+    const content = { ...demo.templateContent(demo.factsFor(lead, null)), photos: [{ url: "/s/default/x/photo/hero-0123456789.png", alt: "", credit: "", credit_url: "", ai: true }] };
+    const framed = render.renderDemo({ ...content, layout: "framed" }, { language: "en", agency: "X" });
+    assert.match(framed, /<section class="hero framed">\s*<div class="media" data-par aria-hidden="true"><img src="\/s\/default\/x\/photo\/hero-0123456789\.png"/);
+    assert.doesNotMatch(framed, /hero-wide/);
+    assert.match(framed, /\.hero\.framed\{[^}]*min-height:min\(100svh/);
+    const split = render.renderDemo({ ...content, layout: "split" }, { language: "en", agency: "X" });
+    assert.match(split, /\.hero\.split \.hero-side\{order:-1\}/, "on phones the picture comes before the words");
   });
 
   test("generic headlines are replaced", () => {

@@ -17,7 +17,7 @@ type Speed = { method: "pagespeed" | "basic"; status: "ok" | "failed"; mobile_sc
 type Lead = {
   lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
   google_maps: string; review_count: string; review_rating: string; created_at?: string; contacted: boolean; reached?: boolean; need: Need; speed: Speed | null;
-  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string } | null;
+  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string; hero: "ai" | "stock" | "none"; hero_issue: string } | null;
 };
 type SearchState = { industry: string; city: string; state: string; found: number; added: number; message: string };
 type Hunt = { status: string; step: string; added: number; message: string; searches: SearchState[]; startedAt: string };
@@ -577,6 +577,8 @@ export default function WebsitesPage() {
                       <button type="button" className="button-quiet" onClick={() => void copyLink(lead.demo!.slug)}>{copied === lead.demo.slug ? "Copied" : "Copy link"}</button>
                       <span className="muted web-views">{lead.demo.views ? `Opened ${lead.demo.views} time${lead.demo.views === 1 ? "" : "s"}, last ${new Date(lead.demo.last_viewed_at).toLocaleString()}` : "Not opened yet"}</span>
                     </> : <button type="button" className="button-gold" onClick={() => void demoAction(lead.lead_number, "approve")}>Publish</button>}
+                    {lead.demo.hero !== "ai" && <span className="web-hero-issue">{lead.demo.hero_issue || "This demo has no AI hero picture yet."}
+                      {data?.aiPhoto && <button type="button" className="button-quiet" disabled={demoRunning} onClick={() => makeDemos([lead.lead_number], "", true)}>Make the AI picture (about $0.04)</button>}</span>}
                     <PhoneFold label="Change demo" small>
                     {lead.demo.status === "APPROVED" && <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "unpublish")}>Unpublish</button>}
                     <button type="button" className="button-quiet" disabled={demoRunning} onClick={() => { setNoteFor(noteFor === lead.lead_number ? "" : lead.lead_number); setNoteText(""); }}>Rebuild</button>

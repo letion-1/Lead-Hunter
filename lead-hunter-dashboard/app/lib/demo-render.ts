@@ -111,7 +111,7 @@ const MINE_CSS = `.mine{background:var(--dark);color:#fff;overflow:hidden}.mine 
 /** The premium extras: own logo, the split and framed layouts, the moving list of services, cards with a light that follows the pointer. */
 const LAYOUT_CSS = `.links a.btn{opacity:1}.layout-framed .logo i{background:rgba(255,255,255,.12)}
 .logo .mark{display:none;align-items:center;height:42px;padding:5px 10px;border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.12)}
-.logo .mark img{height:32px;width:auto;max-width:160px;object-fit:contain}.logo.has-mark .mark{display:inline-flex}.logo.has-mark i{display:none}
+.logo .mark.on-dark{background:#14161c;box-shadow:0 0 0 1px rgba(255,255,255,.14)}.logo .mark img{height:32px;width:auto;max-width:160px;object-fit:contain}.logo.has-mark .mark{display:inline-flex}.logo.has-mark i{display:none}
 .ticker{overflow:hidden;border-block:1px solid var(--line);padding:20px 0;background:var(--bg);-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
 .ticker .track{display:flex;width:max-content;animation:tick 46s linear infinite;font:var(--dw) clamp(20px,2.4vw,30px)/1 var(--display);text-transform:var(--dcase);letter-spacing:-.01em}
 .ticker span{display:inline-flex;align-items:center;white-space:nowrap}.ticker span::after{content:"✦";color:var(--accent);font-size:.6em;margin:0 36px}
@@ -129,20 +129,18 @@ const LAYOUT_CSS = `.links a.btn{opacity:1}.layout-framed .logo i{background:rgb
 @keyframes unveil{to{clip-path:inset(0 0 0 0)}}
 .float-card{position:absolute;left:-34px;bottom:40px;display:grid;gap:2px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px 20px;box-shadow:0 24px 60px rgba(0,0,0,.18);animation:fadeup 1s var(--ease-out) 1s both}
 .float-card strong{font:var(--dw) 34px/1 var(--display)}.float-card small{opacity:.7}
-.hero.framed{margin-top:-70px;min-height:0;display:block;padding:130px 0 0;text-align:center}
-.hero.framed .wrap{padding:0;text-shadow:none}.hero.framed h1{margin:26px auto 0;max-width:18ch;font-size:clamp(40px,5.4vw,78px)}.hero.framed p.lede{margin:24px auto 34px}
+.hero.framed{align-items:center;justify-content:center;text-align:center;min-height:min(100svh,900px)}
+.hero.framed .wrap{padding:120px 0 72px}.hero.framed h1{margin:26px auto 0;max-width:18ch;font-size:clamp(40px,5.4vw,78px)}.hero.framed p.lede{margin:24px auto 34px}
 .hero.framed .cta{justify-content:center}
-.hero.framed .media,.hero.framed .scrim{display:none}
-.hero.framed::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 60% 50% at 50% 0%,color-mix(in srgb,var(--accent) 35%,transparent),transparent 70%)}
-.hero-wide{position:relative;margin:72px auto 0;width:min(1240px,100% - 40px);aspect-ratio:21/9;border-radius:calc(var(--r) * 2) calc(var(--r) * 2) 0 0;overflow:hidden;background:linear-gradient(140deg,var(--accent),var(--dark))}
-.hero-wide img{width:100%;height:124%;object-fit:cover;transform:translate3d(0,calc(var(--p,0) * -16%),0) scale(1.02);will-change:transform}
+.hero.framed .media img{height:118%;transform:translate3d(0,calc(var(--p,0) * -12%),0) scale(1.02);animation:none;will-change:transform}
+.hero.framed .scrim{background:radial-gradient(ellipse 62% 58% at 50% 50%,color-mix(in srgb,var(--dark) 72%,transparent) 0%,color-mix(in srgb,var(--dark) 38%,transparent) 62%,rgba(0,0,0,.1) 100%),linear-gradient(180deg,color-mix(in srgb,var(--dark) 70%,transparent) 0%,transparent 26%,transparent 74%,color-mix(in srgb,var(--dark) 75%,transparent) 100%)}
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;list-style:none;margin:0;padding:0}
 .cards li{position:relative;background-color:var(--card);border:1px solid var(--line);border-radius:calc(var(--r) * 1.4);padding:30px;min-height:230px;display:flex;flex-direction:column;gap:14px;transition:transform .45s var(--ease-out),box-shadow .45s var(--ease-out),opacity .9s var(--ease-out)}
 .cards li:hover{transform:translateY(-6px);box-shadow:0 30px 60px -20px rgba(0,0,0,.2)}
 .cards .n{font:500 13px/1 var(--mono);letter-spacing:.1em;color:var(--accent)}.cards h3{font-size:clamp(22px,2.2vw,28px);margin-top:auto}.cards p{margin:0;opacity:.75}
 @media (max-width:860px){.hero.split .wrap{grid-template-columns:1fr;gap:36px}.hero.split{padding:28px 0 64px}.hero-photo{aspect-ratio:4/3}.float-card{left:auto;right:12px;top:12px;bottom:auto;padding:10px 14px;border-radius:14px}.float-card strong{font-size:24px}.hero .chip{letter-spacing:.08em}
-.hero.framed{padding:130px 0 0}.hero-wide{aspect-ratio:4/3;margin-top:48px}.cards{grid-template-columns:1fr}.cards li{min-height:0}.logo .nm{display:none}.logo:not(.has-mark) .nm{display:inline}}
-@media (prefers-reduced-motion:reduce){.hero-photo{clip-path:none}.ticker .track{transform:none}.hero-wide img{transform:none}}`;
+.hero.framed{min-height:100svh}.hero.split .hero-side{order:-1}.hero.split .hero-photo{aspect-ratio:16/11}.cards{grid-template-columns:1fr}.cards li{min-height:0}.logo .nm{display:none}.logo:not(.has-mark) .nm{display:inline}}
+@media (prefers-reduced-motion:reduce){.hero-photo{clip-path:none}.ticker .track{transform:none}.hero.framed .media img{transform:none}}`;
 
 const fontsFor = (look: Look) => {
   const families = [[look.display, `${look.displayWeight}`], [look.body, "400;500;600"], [look.mono, "400;500"]];
@@ -191,8 +189,10 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
   <div class="hero-words">${heroWords}</div>
   <div class="hero-side"><div class="hero-photo" aria-hidden="true">${heroImg}</div>
     ${content.rating ? `<div class="float-card"><span class="stars" aria-hidden="true">★★★★★</span><strong>${esc(content.rating)}</strong><small>${content.reviews ? `${esc(content.reviews)} ${w.reviews}` : w.reviews}</small></div>` : ""}</div>
-</div></section>` : kind === "framed" ? `<section class="hero framed${hero ? "" : " nophoto"}"><div class="wrap">${heroWords}${ratingPill}</div>
-  <div class="hero-wide" data-par aria-hidden="true">${heroImg}</div>
+</div></section>` : kind === "framed" ? `<section class="hero framed${hero ? "" : " nophoto"}">
+  <div class="media" data-par aria-hidden="true">${heroImg}</div>
+  <div class="scrim" aria-hidden="true"></div>
+  <div class="wrap">${heroWords}${ratingPill}</div>
 </section>` : `<section class="hero${hero ? "" : " nophoto"}">
   <div class="media" aria-hidden="true">${heroImg}</div>
   <div class="scrim" aria-hidden="true"></div>
@@ -349,7 +349,7 @@ section{padding:76px 0}.hero{min-height:88vh}.hero .wrap{padding:140px 0 84px}.r
 <div class="env" aria-hidden="true"></div><div class="grain" aria-hidden="true"></div>
 <div class="demo-bar" role="note">${esc(banner)}${options.owner ? ` <a href="#mine">${esc(w.mineLink)} →</a>` : ""}</div>
 <header id="top"${layout === "split" ? ' class="solid" data-keep' : ""}><div class="wrap nav">
-  <a class="logo${logo ? " has-mark" : ""}" href="#main">${logo ? `<span class="mark"><img src="${esc(logo)}" alt="" referrerpolicy="no-referrer" onerror="this.closest('.logo').classList.remove('has-mark')"></span>` : ""}<i aria-hidden="true">${initial}</i><span class="nm">${name}</span></a>
+  <a class="logo${logo ? " has-mark" : ""}" href="#main">${logo ? `<span class="mark${content.brand?.logo_tone === "light" ? " on-dark" : ""}"><img src="${esc(logo)}" alt="" referrerpolicy="no-referrer" onload="if(this.naturalWidth<12||this.naturalHeight<8)this.onerror()" onerror="this.closest('.logo').classList.remove('has-mark')"></span>` : ""}<i aria-hidden="true">${initial}</i><span class="nm">${name}</span></a>
   <nav class="links" aria-label="${esc(w.menu)}"><a href="#leistungen">${w.services}</a><a href="#ueber-uns">${w.about}</a>${faq.length ? `<a href="#fragen">${w.faq}</a>` : ""}<a href="#kontakt">${w.contact}</a>${callButton("btn small", tel ? w.call : content.cta_label)}</nav>
 </div></header>
 <main id="main" tabindex="-1">

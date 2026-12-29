@@ -36,6 +36,8 @@ export type DemoContent = {
   // Added with the premium look: which of the three layouts, and the business's own logo and colour.
   // Older demos have neither and keep the look they were published with ("full", the trade's colours).
   layout?: Layout; brand?: Brand;
+  // Why the demo has no AI hero picture, in plain words, for the Websites card (never shown on the page).
+  hero_issue?: string;
 };
 export type Layout = "full" | "split" | "framed";
 export const LAYOUTS: Layout[] = ["full", "split", "framed"];
@@ -467,7 +469,7 @@ const HERO_SCENES: [RegExp, string][] = [
 const HERO_FRAMING: Record<Layout, string> = {
   full: "The main subject sits in the right half of the frame. The left half continues the same scene edge to edge into soft shadow and receding depth, a calm plain region where a headline will sit.",
   split: "The main subject sits dead center, the same distance from the left edge as from the right, with all important detail in the middle third so a tall portrait crop keeps it. Both sides continue the same scene calmly.",
-  framed: "A wide panoramic view: the main subject spans the middle band of the frame, and the top and bottom continue the scene calmly so a wide strip crop keeps it.",
+  framed: "A wide establishing view: the main subject fills the lower third of the frame, and the middle and top continue the same scene calmly into open sky, a soft wall or receding depth, where a centred headline will sit.",
 };
 
 /** The AI hero picture, following the 10k-websites start-frame rules for a still. */
@@ -544,11 +546,16 @@ export async function demoBySlug(slug: string): Promise<DemoRow | null> {
   return asRow(await database().get("SELECT * FROM demo_sites WHERE slug = ?", [slug]));
 }
 
-export async function allDemos(): Promise<Record<string, Omit<DemoRow, "content">>> {
-  const out: Record<string, Omit<DemoRow, "content">> = {};
+export type DemoListing = Omit<DemoRow, "content"> & { hero: "ai" | "stock" | "none"; hero_issue: string };
+export async function allDemos(): Promise<Record<string, DemoListing>> {
+  const out: Record<string, DemoListing> = {};
   for (const row of await database().all<Record<string, unknown>>(
-    "SELECT id, lead_number, slug, status, language, source, note, approved_hash, approved_by, approved_at, views, last_viewed_at, created_at, updated_at FROM demo_sites")) {
-    out[String(row.lead_number)] = { ...(row as unknown as DemoRow), id: Number(row.id), views: Number(row.views) || 0 };
+    "SELECT id, lead_number, slug, status, language, source, note, approved_hash, approved_by, approved_at, views, last_viewed_at, created_at, updated_at, content FROM demo_sites")) {
+    let content: Partial<DemoContent> = {};
+    try { content = JSON.parse(String(row.content)) as DemoContent; } catch { /* shown as no picture */ }
+    const { content: _drop, ...rest } = row; void _drop;
+    const hero = content.photos?.find(p => p.ai) ? "ai" : content.photos?.length ? "stock" : "none";
+    out[String(row.lead_number)] = { ...(rest as unknown as DemoRow), id: Number(row.id), views: Number(row.views) || 0, hero, hero_issue: content.hero_issue || "" };
   }
   return out;
 }
@@ -580,8 +587,14 @@ export async function buildDemo(leadNumber: string, note = "", http: Fetch = fet
   // The AI hero photo (about $0.04): made once and kept on rebuilds, unless a new one is asked for.
   let hero = existing?.content.photos.find(p => p.ai) || null;
   if (aiPhotoOn() && (!hero || options.newPhoto)) {
-    try { hero = await aiHeroPhoto(content, facts.city, slug, http); } catch (error) { console.error("Demo hero photo failed, using stock photos", error); }
+    try { hero = await aiHeroPhoto(content, facts.city, slug, http); } catch (error) {
+      console.error("Demo hero photo failed, using stock photos", error);
+      content.hero_issue = `The AI picture could not be made (${plain(error instanceof Error ? error.message : String(error), 140)}).`;
+    }
+  } else if (!hero) {
+    content.hero_issue = setting("OPENROUTER_API_KEY") ? "AI pictures are switched off (DEMO_AI_PHOTO is 0 in Settings)." : "No AI picture: add your OpenRouter key in Settings.";
   }
+  if (!hero && !stock.length) content.hero_issue = `${content.hero_issue || ""} No stock photos either, so the top of the page is a colour panel.`.trim();
   content.photos = hero ? [hero, ...stock.slice(0, 4)] : stock;
   const stamp = now();
   if (existing) {

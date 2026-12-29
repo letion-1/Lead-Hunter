@@ -110,6 +110,16 @@ def normalize_name(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
 
+# Kept in step with PLATFORMS in lead-hunter-dashboard/app/lib/site-kind.ts.
+PLATFORM_HOSTS = (
+    "kw.com", "kwrealty.com", "compass.com", "remax.com", "remax.de", "coldwellbanker.com", "coldwellbankerhomes.com",
+    "century21.com", "century21.de", "exprealty.com", "sothebysrealty.com", "bhhs.com", "elliman.com", "corcoran.com",
+    "weichert.com", "realtor.com", "zillow.com", "homes.com", "redfin.com", "trulia.com", "engelvoelkers.com", "evrealestate.com",
+    "immobilienscout24.de", "immowelt.de", "lpt.com", "realbrokerage.com", "fathomrealty.com", "unitedrealestate.com",
+    "howardhanna.com", "onesothebysrealty.com",
+)
+
+
 def domain_key(url: str) -> str:
     try:
         split = urlsplit((url or "").strip())
@@ -122,6 +132,10 @@ def domain_key(url: str) -> str:
         host = host[4:]
     if any(host == item or host.endswith("." + item) for item in SHARED_HOSTS):
         return ""
+    # Agents on one brokerage (kw.com, compass.com...) are different businesses: key on their own page.
+    if any(host == item or host.endswith("." + item) for item in PLATFORM_HOSTS):
+        parts = [p for p in split.path.lower().split("/") if p][:2]
+        return f"{host}/{'/'.join(parts)}" if parts else ""
     return host
 
 

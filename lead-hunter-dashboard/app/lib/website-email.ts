@@ -50,6 +50,13 @@ export function websiteFinding(need: Pick<Need, "kind" | "problems">, siteLabel 
     de: "Ihr Eintrag verweist noch auf eine Google-Unternehmenswebsite. Google hat diese 2024 abgeschaltet, deshalb zeigt der Link Ihre Seite nicht mehr.",
   };
   const top = need.problems[0];
+  if (top?.id === "platform_page") {
+    const brand = /on (.+?)'s site/.exec(top.label)?.[1] || "your brokerage";
+    return {
+      en: `Your listing links to your profile page on ${brand}'s website, but not to a website of your own.`,
+      de: `Ihr Eintrag verweist auf Ihre Profilseite bei ${brand}, aber nicht auf eine eigene Website.`,
+    };
+  }
   const year = top?.id === "outdated" ? /\b(19|20)\d{2}\b/.exec(top.label)?.[0] : "";
   const lines: Record<string, Finding> = {
     broken: { en: "When I tried your website, it didn't open.", de: "Als ich Ihre Website aufrufen wollte, hat sie sich nicht geöffnet." },

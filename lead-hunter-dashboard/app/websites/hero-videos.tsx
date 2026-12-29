@@ -9,7 +9,8 @@ type Video = { id: string; industry: string; name: string; status: "processing" 
 type Library = { videos: Video[]; industries: { id: string; label: string }[] };
 const local = { "x-intrigue-local": "1" };
 
-export default function HeroVideos() {
+/** `wanted`: real estate is being searched or shown, so a missing video is called out. */
+export default function HeroVideos({ wanted = false }: { wanted?: boolean }) {
   const [library, setLibrary] = useState<Library | null>(null);
   const [industry, setIndustry] = useState("real_estate");
   const [busy, setBusy] = useState(false);
@@ -63,9 +64,11 @@ export default function HeroVideos() {
     catch (e) { setError((e as Error).message); }
   }
 
+  const ready = library?.videos.filter(v => v.status === "ready").length || 0;
+  const missing = wanted && library !== null && !library.videos.some(v => v.status !== "failed");
   const label = (id: string) => library?.industries.find(i => i.id === id)?.label.split(" (")[0] || id;
-  return <details className="web-hero-videos">
-    <summary>Hero videos {library?.videos.length ? `(${library.videos.filter(v => v.status === "ready").length} ready)` : ""}</summary>
+  return <details id="hero-videos" className={`web-hero-videos${missing ? " web-hero-missing" : ""}`} open={missing || undefined}>
+    <summary>{missing ? "Add your hero video: your real estate demos don't have it yet" : `Hero videos${library?.videos.length ? ` (${ready} ready)` : ""}`}</summary>
     <p className="muted">Add your own video once and every real estate demo plays it behind the headline, so those demos need no AI picture.
       Add two or three and neighbouring agents get different ones. Use footage you own or have the rights to. The homes in it are shown as
       examples, never as the agent&apos;s own listings. Phones, slow connections and people who turn off motion see a still from the video.</p>

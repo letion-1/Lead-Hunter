@@ -43,6 +43,9 @@ const LEVEL_LABEL = { high: "Needs one badly", medium: "Could use a better one",
 const SHOW_STEP = 60;
 /** A website of their own (also a free-builder or dead Google one), not nothing or only a social page. */
 const OWN_KINDS = new Set(["own", "free_builder", "google_site"]);
+/** Same words as INDUSTRIES.real_estate in app/lib/demo-videos.ts. */
+const REAL_ESTATE = /immobil|makler|hausverwalt|real ?estate|realt(or|y)|estate agen|propert(y|ies)|broker|letting/i;
+const openHeroVideos = () => { const box = document.getElementById("hero-videos") as HTMLDetailsElement | null; if (box) { box.open = true; box.scrollIntoView({ behavior: "smooth", block: "center" }); } };
 /** "Last updated 2016" alone (25 points) is enough of a reason to write. */
 const READY_SCORE = 25;
 const PAY_BONUS = { likely: 15, maybe: 7, unsure: 0 } as const;
@@ -469,7 +472,7 @@ export default function WebsitesPage() {
             {demoCandidates.length ? `Make ${Math.min(demoCount, demoCandidates.length)} demo${Math.min(demoCount, demoCandidates.length) === 1 ? "" : "s"}` : "Every top business has a demo"}
           </button>
         </div>
-        <HeroVideos/>
+        <HeroVideos wanted={[...picked, custom].some(t => REAL_ESTATE.test(t)) || leads.some(l => REAL_ESTATE.test(l.category || ""))}/>
         {data && (!data.aiConfigured || !data.photosConfigured) && <small className="muted">
           {!data.aiConfigured && "Without an OpenRouter key the words come from a template for the trade. "}
           {!data.photosConfigured && <>For photos, add a free <a href="https://unsplash.com/oauth/applications" target="_blank" rel="noreferrer">Unsplash Access Key</a> in <a href="/settings">Settings</a> (Unsplash Access Key). Without it the demos use {data.aiPhoto ? "the AI hero photo and colour panels" : "colour panels"} instead of photos.</>}
@@ -579,7 +582,8 @@ export default function WebsitesPage() {
                       <button type="button" className="button-quiet" onClick={() => void copyLink(lead.demo!.slug)}>{copied === lead.demo.slug ? "Copied" : "Copy link"}</button>
                       <span className="muted web-views">{lead.demo.views ? `Opened ${lead.demo.views} time${lead.demo.views === 1 ? "" : "s"}, last ${new Date(lead.demo.last_viewed_at).toLocaleString()}` : "Not opened yet"}</span>
                     </> : <button type="button" className="button-gold" onClick={() => void demoAction(lead.lead_number, "approve")}>Publish</button>}
-                    {lead.demo.hero !== "ai" && lead.demo.hero !== "video" && <span className="web-hero-issue">{lead.demo.hero_issue || "This demo has no AI hero picture yet."}
+                    {lead.demo.hero !== "video" && (lead.demo.hero !== "ai" || lead.demo.hero_issue) && <span className="web-hero-issue">{lead.demo.hero_issue || "This demo has no AI hero picture yet."}
+                      {REAL_ESTATE.test(lead.category || "") && <a className="button-quiet" href="#hero-videos" onClick={() => openHeroVideos()}>Add your hero video</a>}
                       {data?.aiPhoto && <button type="button" className="button-quiet" disabled={demoRunning} onClick={() => makeDemos([lead.lead_number], "", true)}>Make the AI picture (about $0.04)</button>}</span>}
                     <PhoneFold label="Change demo" small>
                     {lead.demo.status === "APPROVED" && <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "unpublish")}>Unpublish</button>}

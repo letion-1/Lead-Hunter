@@ -1,5 +1,6 @@
 // Normalised identity keys used for duplicate detection.
 // Kept in step with lead_db.py (domain_key, phone_key, normalize_name).
+import { platformPageKey } from "./site-kind";
 
 const SHARED_HOSTS = [
   "mobile.de", "home.mobile.de", "facebook.com", "instagram.com",
@@ -25,6 +26,10 @@ export function domainKey(value: string): string {
     if (!["https:", "http:"].includes(url.protocol)) return "";
     const host = url.hostname.toLowerCase().replace(/^www\./, "");
     if (SHARED_HOSTS.some(item => host === item || host.endsWith("." + item))) return "";
+    // Agents on one brokerage (kw.com, compass.com...) are different businesses: key on their own page.
+    const platform = platformPageKey(url.toString());
+    if (platform) return platform;
+    if (platformPageKey(`https://${host}/x/y`)) return "";
     return host;
   } catch {
     return "";

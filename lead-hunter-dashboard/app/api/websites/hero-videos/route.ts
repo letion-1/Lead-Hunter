@@ -2,7 +2,7 @@
 // GET lists them. POST JSON { size } gives an upload link; { id, industry, name } adds what
 // arrived; { action: "remove", id } removes one. Locally the file itself is posted as a form.
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../../lib/local-request";
-import { addVideo, heroVideos, INDUSTRIES, MAX_UPLOAD, removeVideo, videoUploadLink } from "../../../lib/demo-videos";
+import { addVideo, INDUSTRIES, refreshVideos, MAX_UPLOAD, removeVideo, videoUploadLink } from "../../../lib/demo-videos";
 import { allDemos, demoBySlug } from "../../../lib/demo-site";
 
 export const maxDuration = 60;
@@ -21,7 +21,7 @@ async function usage(): Promise<Record<string, number>> {
 
 async function list() {
   const used = await usage();
-  return Response.json({ videos: (await heroVideos()).filter(v => !v.hidden).map(v => ({ ...v, used: used[v.id] || 0 })),
+  return Response.json({ videos: (await refreshVideos()).filter(v => !v.hidden).map(v => ({ ...v, used: used[v.id] || 0 })),
     industries: Object.entries(INDUSTRIES).map(([id, i]) => ({ id, label: i.label })) }, { headers: noStore });
 }
 

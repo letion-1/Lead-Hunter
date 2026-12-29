@@ -2,7 +2,7 @@
 // Nothing here sends an email or contacts the business.
 import { currentTenant } from "../../../lib/tenant";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../../lib/local-request";
-import { agencyName, approveDemo, buildDemo, contentHash, deleteDemo, demoFor, unpublishDemo } from "../../../lib/demo-site";
+import { agencyName, approveDemo, buildDemo, contentHash, deleteDemo, demoFor, liveContent, unpublishDemo } from "../../../lib/demo-site";
 import { renderDemo } from "../../../lib/demo-render";
 import { setting } from "../../../lib/settings";
 import { bookingLink } from "../../../lib/website-email";
@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   if (!LEAD.test(lead)) return Response.json({ error: "Choose a business." }, { status: 400 });
   const demo = await demoFor(lead);
   if (!demo) return new Response("No demo yet.", { status: 404 });
-  return new Response(renderDemo(demo.content, { language: demo.language, agency: await agencyName(), preview: demo.status !== "APPROVED",
+  return new Response(renderDemo(await liveContent(demo.content, demo.slug), { language: demo.language, agency: await agencyName(), preview: demo.status !== "APPROVED",
     owner: { action: "#", booking: bookingLink(setting("BOOKING_URL")), disabled: true } }), {
     headers: { "Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex", ...noStore } });
 }

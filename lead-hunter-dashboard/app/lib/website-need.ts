@@ -7,7 +7,7 @@
 // reasons, and a "can they pay?" hint. Nothing contacts the business.
 import { database, now } from "./db";
 import { allDemos } from "./demo-site";
-import { requestedMarket } from "./hunt";
+import { isFranchiseOffice, requestedMarket } from "./hunt";
 import { setting } from "./settings";
 import { platformOf, siteKind, type SiteKind } from "./site-kind";
 
@@ -178,7 +178,8 @@ export async function websiteLeads(): Promise<WebsiteLead[]> {
   }));
   const sent = new Set(contacted.map(r => r.lead_number));
   const reached = new Set(deals.map(r => r.lead_number));
-  const leads = rows.map(row => {
+  // Offices of big real estate franchises can't replace the corporate website: left out (unless you already emailed them).
+  const leads = rows.filter(row => sent.has(row.lead_number) || !isFranchiseOffice(row, row.address || "")).map(row => {
     const stored = facts.get(row.lead_number) ?? null;
     // Research of an older address does not count (the business changed its website since).
     const fact = stored && (stored.website === undefined || (stored.website || "") === (row.website || "")) ? stored : null;

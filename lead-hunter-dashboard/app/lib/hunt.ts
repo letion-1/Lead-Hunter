@@ -17,7 +17,8 @@ import { readJob, startJob, usesWorker } from "./jobs";
 import { SERVICE_IDS, type ServiceId } from "./outreach";
 import { isRunning, readResearchJob, runResearchBatch } from "./research-runner";
 import { setting } from "./settings";
-import { siteKind } from "./site-kind";
+import { franchiseOffice, siteKind } from "./site-kind";
+import { industryOf } from "./demo-videos";
 
 type Fetch = typeof fetch;
 
@@ -40,6 +41,9 @@ export const PER_SEARCH = [10, 20, 30, 50, 100] as const;
 export const HUNT_VERSION = 6;
 
 /** A website of the business's own (also an old free-builder one), not nothing or only a Facebook page. */
+/** A real estate franchise's office or company listing (not one of its agents). */
+export const isFranchiseOffice = (row: { company?: string; website?: string; category?: string }, city = "") =>
+  industryOf(row.category || "") === "real_estate" && Boolean(franchiseOffice(row.company || "", row.website || "", city));
 export const hasOwnSite = (website: string) => ["own", "free_builder", "google_site"].includes(siteKind(website || "").kind);
 export const MAX_SEARCHES = 6;
 const SERVICE_NAMES: Record<ServiceId, string> = {
@@ -351,7 +355,9 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
         const fresh = candidates.filter(c => c.import_status === "NEW").map(c => prospectRow(c, job.id));
         const withEmail = hunt.plan.emailOnly === false ? fresh : fresh.filter(row => row.email);
         const kept = hunt.plan.ownSiteOnly ? withEmail.filter(row => hasOwnSite(row.website)) : withEmail;
-        const rows = kept.slice(0, hunt.plan.perSearch);
+        // For websites: offices of big franchises (Coldwell Banker, RE/MAX…) can't replace the corporate site; their agents can.
+        const agents = hunt.plan.purpose === "websites" ? kept.filter(row => !isFranchiseOffice(row, search.city)) : kept;
+        const rows = agents.slice(0, hunt.plan.perSearch);
         noEmail += fresh.length - withEmail.length;
         noSite += withEmail.length - kept.length;
         if (rows.length) await insertImportedProspects(rows);
@@ -359,7 +365,8 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
         // Say in the worker window why so few were kept (most often: no email on their website).
         const left = [candidates.length > fresh.length ? `${candidates.length - fresh.length} already in your list` : "",
           fresh.length > withEmail.length ? `${fresh.length - withEmail.length} without an email` : "",
-          withEmail.length > kept.length ? `${withEmail.length - kept.length} without a website of their own` : ""].filter(Boolean);
+          withEmail.length > kept.length ? `${withEmail.length - kept.length} without a website of their own` : "",
+          kept.length > agents.length ? `${kept.length - agents.length} franchise ${kept.length - agents.length === 1 ? "office" : "offices"} such as Coldwell Banker or RE/MAX` : ""].filter(Boolean);
         await update({ step: `${where}: kept ${rows.length} of ${candidates.length}${left.length ? ` (left out: ${left.join(", ")})` : ""}` });
         // Check this city's businesses now, so they show up (on Websites, under Old website + email) while the next city runs.
         if (rows.length && await update({ step: `${where}: checking the websites of ${rows.length} new ${rows.length === 1 ? "business" : "businesses"}` })) {
@@ -371,6 +378,7 @@ export async function runHunt(input: Record<string, unknown>): Promise<{ added: 
           message: [candidates.length > fresh.length ? `${candidates.length - fresh.length} already in your list` : "",
             fresh.length > withEmail.length ? `${fresh.length - withEmail.length} skipped, no email` : "",
             withEmail.length > kept.length ? `${withEmail.length - kept.length} skipped, no website of their own` : "",
+            kept.length > agents.length ? `${kept.length - agents.length} franchise offices left out` : "",
             // Say so when the email lookup itself broke, so "no email" is not mistaken for the businesses having none.
             /email (enrichment|worker)|enrichment output/i.test(result.message || "") ? "the email lookup did not run (see emails.log)" : ""].filter(Boolean).join(" · ") }) });
       } catch (error) {

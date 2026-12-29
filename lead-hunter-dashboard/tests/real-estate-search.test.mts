@@ -9,6 +9,20 @@ const web = await import("../app/lib/website-need.ts");
 const mail = await import("../app/lib/website-email.ts");
 
 describe("real estate searches", () => {
+  test("franchise offices are left out, their agents stay", async () => {
+    const office = (name: string, website = "", city = "") => kind.franchiseOffice(name, website, city);
+    for (const [name, website, city] of [["Coldwell Banker Realty", "https://www.coldwellbankerhomes.com/tx/dallas/offices/", "Dallas"],
+      ["Keller Williams Realty Dallas Preston", "", "Dallas"], ["RE/MAX Premier", "", ""], ["Compass", "compass.com", ""], ["RE/MAX of Dallas", "", ""],
+      ["Century 21 Judge Fite", "", ""], ["Engel & Völkers Düsseldorf", "", "Düsseldorf"], ["Douglas Elliman Real Estate", "", ""]])
+      assert.ok(office(name, website, city), `${name} is an office`);
+    for (const [name, website] of [["Jane Doe - Keller Williams Realty", ""], ["Federico Fernández | Compass", ""], ["Sarah Lee, eXp Realty", ""],
+      ["The Smith Team at Keller Williams", ""], ["Jane Doe Keller Williams", ""], ["KW Realty", "kw.com/agent/jane"], ["John Smith Realtor", ""], ["Sunrise Homes", ""]])
+      assert.equal(office(name, website), "", `${name} stays`);
+    const { isFranchiseOffice } = await import("../app/lib/hunt.ts");
+    assert.equal(isFranchiseOffice({ company: "Compass", category: "Real estate agency" }), true);
+    assert.equal(isFranchiseOffice({ company: "Compass Plumbing", category: "Plumber" }), false, "only real estate");
+  });
+
   test("agents on one brokerage are not duplicates of each other", () => {
     assert.equal(identity.domainKey("https://www.kw.com/agent/jane-doe?ref=maps"), "kw.com/agent/jane-doe");
     assert.notEqual(identity.domainKey("https://www.compass.com/agents/jane-doe/"), identity.domainKey("https://www.compass.com/agents/john-roe/"));

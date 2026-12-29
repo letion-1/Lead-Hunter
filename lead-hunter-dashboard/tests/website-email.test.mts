@@ -127,7 +127,7 @@ describe("drafting, approval and the demo", () => {
 });
 
 describe("Make this website mine", () => {
-  test("the published demo shows the form and the booking link; the preview's form is switched off", () => {
+  test("the published demo shows the form and the booking link; the preview's form can be tried but sends nothing", () => {
     const content = demo.templateContent(demo.factsFor(lead, null));
     const page = renderDemo(content, { language: "de", agency: "INTRIGUE Studios", owner: { action: "/s/default/x-1", booking: "https://calendly.com/example/intro" } });
     assert.match(page, /id="mine"/);
@@ -136,7 +136,11 @@ describe("Make this website mine", () => {
     assert.match(page, /calendly\.com\/example\/intro/);
     assert.match(page, /name="company_site"/, "the hidden bot trap");
     const off = renderDemo(content, { language: "en", agency: "X", owner: { action: "/s/default/x-1", disabled: true } });
-    assert.match(off, /<button class="btn" type="submit" disabled>/);
+    assert.match(off, /<button class="btn" type="submit">/, "in the preview everything can be clicked");
+    assert.doesNotMatch(off, /<input[^>]* disabled/);
+    assert.match(off, /<form class="mine-form"[^>]* data-preview="[^"]*Nothing was sent or saved/);
+    assert.match(off, /preventDefault/, "the preview's form never posts");
+    assert.doesNotMatch(page, /<form[^>]* data-preview/, "the published form really sends");
     const thanks = renderDemo(content, { language: "en", agency: "X", owner: { action: "/s/default/x-1", result: "sent" } });
     assert.match(thanks, /Thank you/);
     assert.doesNotMatch(thanks, /<form/);

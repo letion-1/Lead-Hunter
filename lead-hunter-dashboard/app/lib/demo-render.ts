@@ -191,8 +191,8 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
     <h1>${splitWords(content.headline)}</h1>
     <p class="lede">${esc(content.intro)}</p>
     <div class="cta">${callButton("btn")}<a class="btn ghost" href="${esc(route)}" target="_blank" rel="noopener">${w.route}</a></div>`;
-  // Your own hero video: its still shows at once (and stays on phones, slow connections and
-  // reduced motion); the video only loads on bigger screens and fades in once it plays.
+  // Your own hero video: its still shows at once (and stays for data saver, slow connections,
+  // reduced motion and blocked autoplay); the video fades in once it plays, on phones too, and pauses off screen.
   const heroImg = hero ? `<img src="${esc(hero.url)}" alt="" fetchpriority="high">${video ? `<video class="hero-video" data-src="${esc(video)}" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true" tabindex="-1"></video>` : ""}` : "";
   // Three layouts, so two roofers in one city don't get the same page.
   const heroFor = (kind: typeof layout) => kind === "split" ? `<section class="hero split${hero ? "" : " nophoto"}"><div class="wrap">
@@ -416,8 +416,9 @@ ${callButton("btn mobile-call")}
 var pf=document.querySelector('form[data-preview]');if(pf)pf.addEventListener('submit',function(e){e.preventDefault();var n=document.createElement('p');n.className='form-note ok';n.setAttribute('role','status');n.textContent=pf.getAttribute('data-preview');pf.replaceWith(n)});
 var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 (function(){var v=document.querySelector('video[data-src]');if(!v)return;var c=navigator.connection||{};
- if(reduce||c.saveData||/(^|-)(2g|3g)$/.test(c.effectiveType||'')||!window.matchMedia('(min-width: 861px)').matches)return;
- v.addEventListener('playing',function(){v.classList.add('playing')});v.src=v.getAttribute('data-src');var p=v.play();if(p&&p.catch)p.catch(function(){});})();
+ if(reduce||c.saveData||/(^|-)(2g|3g)$/.test(c.effectiveType||''))return;
+ v.addEventListener('playing',function(){v.classList.add('playing')});v.src=v.getAttribute('data-src');var p=v.play();if(p&&p.catch)p.catch(function(){});
+ if('IntersectionObserver' in window)new IntersectionObserver(function(l){if(l[0].isIntersecting){var q=v.play();if(q&&q.catch)q.catch(function(){})}else v.pause()}).observe(v);})();
 var header=document.querySelector('header');
 var els=document.querySelectorAll('.reveal');
 function finish(e){e.classList.add('in');setTimeout(function(){e.classList.add('done')},1400)}

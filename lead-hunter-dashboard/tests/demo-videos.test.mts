@@ -85,7 +85,8 @@ describe("hero videos for real estate demos", () => {
     assert.match(html, /class="hero[^"]* has-video"/, "full screen in every layout");
     assert.doesNotMatch(html, /class="hero split/, "a video never sits in the narrow split box");
     assert.match(html, /saveData/, "slow connections and data saver get the still");
-    assert.match(html, /min-width: 861px/, "phones get the still");
+    assert.doesNotMatch(html, /min-width: 861px/, "phones and tablets play it too");
+    assert.match(html, /v\.pause\(\)/, "paused when scrolled away");
     assert.doesNotMatch(html, /<video[^>]* src=/, "the video only loads from the script");
 
     assert.equal(await demo.demoVideoFile(built.slug, `${link.id}.mp4`), videos.videoRel(link.id));

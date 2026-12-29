@@ -38,7 +38,7 @@ const FILE = "hunt_jobs/latest.json";
 export const PER_SEARCH = [10, 20, 30, 50, 100] as const;
 // Bumped when the worker's part of a client search changes. The worker writes it into the
 // search it runs, so the dashboard can tell when the PC worker still runs older code.
-export const HUNT_VERSION = 6;
+export const HUNT_VERSION = 7;
 
 /** A website of the business's own (also an old free-builder one), not nothing or only a Facebook page. */
 /** A real estate franchise's office or company listing (not one of its agents). */

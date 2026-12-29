@@ -8,6 +8,7 @@
 // A demo is a DRAFT until a person approves this exact content; only then does its public
 // link (/s/<workspace>/<slug>) show it. Any rebuild drops it back to DRAFT. Nothing here
 // contacts the business.
+import { findVideo, industryOf, INDUSTRIES, pickVideo, posterRel, videoRel } from "./demo-videos";
 import { createHash, randomBytes } from "node:crypto";
 import { database, getProspect, getResearchData, now, reviewerName, type Lead } from "./db";
 import { readProfile } from "./business-profile";
@@ -24,7 +25,7 @@ import { currentTenant } from "./tenant";
 type Fetch = typeof fetch;
 export type Language = "en" | "de";
 export type Group = "beauty" | "trades" | "food" | "health" | "auto" | "general";
-export type Photo = { url: string; alt: string; credit: string; credit_url: string; ai?: boolean; source?: "pexels" | "unsplash" }; // "pexels": demos made before Pexels was removed
+export type Photo = { url: string; alt: string; credit: string; credit_url: string; ai?: boolean; poster?: boolean; source?: "pexels" | "unsplash" }; // "pexels": demos made before Pexels was removed
 export type Card = { title: string; text: string };
 export type DemoContent = {
   name: string; category: string; group: Group;
@@ -38,6 +39,8 @@ export type DemoContent = {
   layout?: Layout; brand?: Brand;
   // Why the demo has no AI hero picture, in plain words, for the Websites card (never shown on the page).
   hero_issue?: string;
+  // Your own hero video (real estate): played behind the headline; its still is photos[0].
+  hero_video?: { id: string; src: string };
 };
 export type Layout = "full" | "split" | "framed";
 export const LAYOUTS: Layout[] = ["full", "split", "framed"];
@@ -246,6 +249,8 @@ const CLAIMS: RegExp[] = [
   /\b(licensed|insured|certified|accredited|award[- ]winning|awards?\b|zertifiziert\w*|meisterbetrieb\w*|versichert\w*|ausgezeichnet\w*)/i,
   /\b(free (estimate|quote|inspection|consultation)s?|no[- ]obligation|kostenlos\w*|gratis|unverbindlich\w*)/i,
   /\b(same[- ]day|within \d+ (hours?|minutes)|am selben tag|innerhalb von \d+ (stunden|minuten))/i,
+  // Real estate: the pictures and hero video are examples, never this agent's own listings or sales.
+  /\b(our (current |latest |featured |exclusive )?(listings?|propert(y|ies)|homes)|featured (listings?|propert(y|ies))|just sold|recently sold|sold (over|more than) \d+|unsere (aktuellen |exklusiven )?(objekte|immobilien|angebote)|verkauft\w* über \d+)/i,
 ];
 
 /** The claims this text makes that the business's own site text does not. */
@@ -297,7 +302,7 @@ const INSTRUCTIONS = "You write the words for a one-page website for a small loc
   "Write like the business's customers talk, not like an agency. Never use long dashes. Never use these words: leverage, seamless, empower, unlock, robust, " +
   "solutions, elevate, testament, landscape, delve. No 'not just X, it's Y' sentences and no big-finish slogans. " +
   "STRICT: use only facts in the input. Never invent prices, opening hours, years in business, awards, certificates, team or owner names, " +
-  "customer quotes, numbers or guarantees. Unless site_text says so, never claim: warranties or guarantees, emergency or 24/7 service, " +
+  "customer quotes, numbers or guarantees. Never present any home in the photos as this business's own listing or sale. Unless site_text says so, never claim: warranties or guarantees, emergency or 24/7 service, " +
   "years of experience or 'since', family-owned, licensed, insured or certified, awards, 'high-quality' or 'the best' materials, free quotes or " +
   "inspections, same-day or fast response. Describe the work itself instead (what is done and how a visit goes). If site_text lists real services or specialities, use those (in your own words); otherwise describe " +
   "what this kind of business usually offers, in general terms. Do not mention ratings or reviews (they are shown separately). " +
@@ -518,6 +523,15 @@ export async function aiHeroPhoto(content: DemoContent, city: string, slug: stri
   return { url: `/s/${workspace}/${slug}/photo/${file}`, alt: content.hero_scene || content.category || content.name, credit: "", credit_url: "", ai: true };
 }
 
+/** The stored hero video file (or its still) of a demo, only when the demo really uses that video. */
+export async function demoVideoFile(slug: string, file: string): Promise<string | null> {
+  const match = /^(v[a-f0-9]{10})\.(mp4|jpg)$/.exec(file);
+  if (!match) return null;
+  const demo = await demoBySlug(slug);
+  if (demo?.content.hero_video?.id !== match[1]) return null;
+  return match[2] === "mp4" ? videoRel(match[1]) : posterRel(match[1]);
+}
+
 /** The bytes of a demo's hero photo, only when the demo really uses that file. */
 export async function demoPhoto(slug: string, file: string): Promise<Buffer | null> {
   if (!isPhotoFile(file)) return null;
@@ -546,7 +560,7 @@ export async function demoBySlug(slug: string): Promise<DemoRow | null> {
   return asRow(await database().get("SELECT * FROM demo_sites WHERE slug = ?", [slug]));
 }
 
-export type DemoListing = Omit<DemoRow, "content"> & { hero: "ai" | "stock" | "none"; hero_issue: string };
+export type DemoListing = Omit<DemoRow, "content"> & { hero: "video" | "ai" | "stock" | "none"; hero_issue: string };
 export async function allDemos(): Promise<Record<string, DemoListing>> {
   const out: Record<string, DemoListing> = {};
   for (const row of await database().all<Record<string, unknown>>(
@@ -554,7 +568,7 @@ export async function allDemos(): Promise<Record<string, DemoListing>> {
     let content: Partial<DemoContent> = {};
     try { content = JSON.parse(String(row.content)) as DemoContent; } catch { /* shown as no picture */ }
     const { content: _drop, ...rest } = row; void _drop;
-    const hero = content.photos?.find(p => p.ai) ? "ai" : content.photos?.length ? "stock" : "none";
+    const hero = content.hero_video ? "video" : content.photos?.find(p => p.ai) ? "ai" : content.photos?.length ? "stock" : "none";
     out[String(row.lead_number)] = { ...(rest as unknown as DemoRow), id: Number(row.id), views: Number(row.views) || 0, hero, hero_issue: content.hero_issue || "" };
   }
   return out;
@@ -584,13 +598,23 @@ export async function buildDemo(leadNumber: string, note = "", http: Fetch = fet
   const own = ["own", "free_builder"].includes(siteKind(lead.website || "").kind);
   const brand = own ? await siteBrand(lead.website || "", http) : {};
   if (brand.logo || brand.color) content.brand = brand;
+  // Real estate (and later other industries): your own hero video instead of an AI picture, at no cost.
+  const industry = industryOf(`${facts.category} ${lead.category || ""}`);
+  const had = existing?.content.hero_video ? await findVideo(existing.content.hero_video.id) : null;
+  const video = industry ? (had?.status === "ready" ? had : await pickVideo(industry, slug)) : null;
   // The AI hero photo (about $0.04): made once and kept on rebuilds, unless a new one is asked for.
   let hero = existing?.content.photos.find(p => p.ai) || null;
-  if (aiPhotoOn() && (!hero || options.newPhoto)) {
+  if (video) {
+    const base = `/s/${currentTenant()?.slug || "default"}/${slug}/video/${video.id}`;
+    content.hero_video = { id: video.id, src: `${base}.mp4` };
+    hero = { url: `${base}.jpg`, alt: "", credit: "", credit_url: "", poster: true };
+  } else if (aiPhotoOn() && (!hero || options.newPhoto)) {
     try { hero = await aiHeroPhoto(content, facts.city, slug, http); } catch (error) {
       console.error("Demo hero photo failed, using stock photos", error);
       content.hero_issue = `The AI picture could not be made (${plain(error instanceof Error ? error.message : String(error), 140)}).`;
     }
+  } else if (!hero && industry) {
+    content.hero_issue = `No ${INDUSTRIES[industry].label.split(" (")[0].toLowerCase()} hero video is ready yet, and ${setting("OPENROUTER_API_KEY") ? "AI pictures are switched off" : "there is no OpenRouter key for an AI picture"}. Add a video under Hero videos.`;
   } else if (!hero) {
     content.hero_issue = setting("OPENROUTER_API_KEY") ? "AI pictures are switched off (DEMO_AI_PHOTO is 0 in Settings)." : "No AI picture: add your OpenRouter key in Settings.";
   }

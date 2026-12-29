@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import PhoneFold from "../components/phone-fold";
+import HeroVideos from "./hero-videos";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 
 type Problem = { id: string; label: string; points: number };
@@ -17,7 +18,7 @@ type Speed = { method: "pagespeed" | "basic"; status: "ok" | "failed"; mobile_sc
 type Lead = {
   lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
   google_maps: string; review_count: string; review_rating: string; created_at?: string; contacted: boolean; reached?: boolean; need: Need; speed: Speed | null;
-  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string; hero: "ai" | "stock" | "none"; hero_issue: string } | null;
+  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string; hero: "video" | "ai" | "stock" | "none"; hero_issue: string } | null;
 };
 type SearchState = { industry: string; city: string; state: string; found: number; added: number; message: string };
 type Hunt = { status: string; step: string; added: number; message: string; searches: SearchState[]; startedAt: string };
@@ -468,6 +469,7 @@ export default function WebsitesPage() {
             {demoCandidates.length ? `Make ${Math.min(demoCount, demoCandidates.length)} demo${Math.min(demoCount, demoCandidates.length) === 1 ? "" : "s"}` : "Every top business has a demo"}
           </button>
         </div>
+        <HeroVideos/>
         {data && (!data.aiConfigured || !data.photosConfigured) && <small className="muted">
           {!data.aiConfigured && "Without an OpenRouter key the words come from a template for the trade. "}
           {!data.photosConfigured && <>For photos, add a free <a href="https://unsplash.com/oauth/applications" target="_blank" rel="noreferrer">Unsplash Access Key</a> in <a href="/settings">Settings</a> (Unsplash Access Key). Without it the demos use {data.aiPhoto ? "the AI hero photo and colour panels" : "colour panels"} instead of photos.</>}
@@ -577,7 +579,7 @@ export default function WebsitesPage() {
                       <button type="button" className="button-quiet" onClick={() => void copyLink(lead.demo!.slug)}>{copied === lead.demo.slug ? "Copied" : "Copy link"}</button>
                       <span className="muted web-views">{lead.demo.views ? `Opened ${lead.demo.views} time${lead.demo.views === 1 ? "" : "s"}, last ${new Date(lead.demo.last_viewed_at).toLocaleString()}` : "Not opened yet"}</span>
                     </> : <button type="button" className="button-gold" onClick={() => void demoAction(lead.lead_number, "approve")}>Publish</button>}
-                    {lead.demo.hero !== "ai" && <span className="web-hero-issue">{lead.demo.hero_issue || "This demo has no AI hero picture yet."}
+                    {lead.demo.hero !== "ai" && lead.demo.hero !== "video" && <span className="web-hero-issue">{lead.demo.hero_issue || "This demo has no AI hero picture yet."}
                       {data?.aiPhoto && <button type="button" className="button-quiet" disabled={demoRunning} onClick={() => makeDemos([lead.lead_number], "", true)}>Make the AI picture (about $0.04)</button>}</span>}
                     <PhoneFold label="Change demo" small>
                     {lead.demo.status === "APPROVED" && <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "unpublish")}>Unpublish</button>}

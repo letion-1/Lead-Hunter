@@ -31,6 +31,10 @@ const LINES: Record<Look["line"], string> = {
 };
 
 const CALLISH = /\b(call|ring|phone|anruf|anrufen|rufen|telefon)/i;
+// A button text in the other language ("Jetzt anrufen" on an English page) is replaced by the page's own.
+const GERMAN = /[äöüß]|\b(jetzt|anrufen|rufen|anruf|termin|vereinbaren|kontakt|uns|sie|heute)\b/i;
+const ENGLISH = /\b(call|now|today|us|book|ring|phone)\b/i;
+const inLanguage = (text: string, language: Language) => language === "de" ? !ENGLISH.test(text) || GERMAN.test(text) : !GERMAN.test(text);
 
 const WORDS = {
   de: { services: "Leistungen", about: "Über uns", contact: "Kontakt", why: "Warum {name}", call: "Anrufen", callNow: "Jetzt anrufen", route: "Route planen", write: "E-Mail schreiben",
@@ -138,7 +142,7 @@ const LAYOUT_CSS = `.links a.btn{opacity:1}.layout-framed .logo i{background:rgb
 .hero.framed .media img{height:118%;transform:translate3d(0,calc(var(--p,0) * -12%),0) scale(1.02);animation:none;will-change:transform}
 .hero.framed .scrim{background:radial-gradient(ellipse 62% 58% at 50% 50%,color-mix(in srgb,var(--dark) 72%,transparent) 0%,color-mix(in srgb,var(--dark) 38%,transparent) 62%,rgba(0,0,0,.1) 100%),linear-gradient(180deg,color-mix(in srgb,var(--dark) 70%,transparent) 0%,transparent 26%,transparent 74%,color-mix(in srgb,var(--dark) 75%,transparent) 100%)}
 .hero-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 1.2s var(--ease-out);pointer-events:none}.hero-video.playing{opacity:1}
-.hero.has-video .scrim::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--dark) 24%,transparent)}.hero.has-video h1,.hero.has-video p.lede{text-shadow:0 2px 24px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.35)}
+.hero.has-video .media img{animation:none;transform:none}.hero.has-video .scrim::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--dark) 24%,transparent)}.hero.has-video h1,.hero.has-video p.lede{text-shadow:0 2px 24px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.35)}
 .hero.framed .media video{height:118%;transform:translate3d(0,calc(var(--p,0) * -12%),0) scale(1.02)}
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;list-style:none;margin:0;padding:0}
 .cards li{position:relative;background-color:var(--card);border:1px solid var(--line);border-radius:calc(var(--r) * 1.4);padding:30px;min-height:230px;display:flex;flex-direction:column;gap:14px;transition:transform .45s var(--ease-out),box-shadow .45s var(--ease-out),opacity .9s var(--ease-out)}
@@ -179,7 +183,7 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
   const banner = (options.preview ? w.preview + " " : "") + w.demo.replace("{agency}", options.agency).replace("{name}", content.name);
   // The button only calls (or scrolls to the contact details), so its words must say that: never
   // "Order now" or "Book online" for a business that may have no online ordering or booking.
-  const ctaText = tel ? (CALLISH.test(content.cta_label) ? content.cta_label : w.callNow) : w.contact;
+  const ctaText = tel ? (CALLISH.test(content.cta_label) && inLanguage(content.cta_label, options.language) ? content.cta_label : w.callNow) : w.contact;
   const callButton = (cls: string, label = ctaText) => tel ? `<a class="${cls}" href="tel:${esc(tel)}">${esc(label)}</a>` : `<a class="${cls}" href="#kontakt">${esc(label)}</a>`;
   const initial = esc((content.name.match(/\p{L}|\p{N}/u)?.[0] || "•").toUpperCase());
   const favicon = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${look.dark}"/><text x="32" y="43" font-family="Georgia,serif" font-size="34" text-anchor="middle" fill="${look.accent}">${initial}</text></svg>`)}`;
@@ -416,9 +420,12 @@ ${callButton("btn mobile-call")}
 var pf=document.querySelector('form[data-preview]');if(pf)pf.addEventListener('submit',function(e){e.preventDefault();var n=document.createElement('p');n.className='form-note ok';n.setAttribute('role','status');n.textContent=pf.getAttribute('data-preview');pf.replaceWith(n)});
 var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 (function(){var v=document.querySelector('video[data-src]');if(!v)return;var c=navigator.connection||{};
- if(reduce||c.saveData||/(^|-)(2g|3g)$/.test(c.effectiveType||''))return;
- v.addEventListener('playing',function(){v.classList.add('playing')});v.src=v.getAttribute('data-src');var p=v.play();if(p&&p.catch)p.catch(function(){});
- if('IntersectionObserver' in window)new IntersectionObserver(function(l){if(l[0].isIntersecting){var q=v.play();if(q&&q.catch)q.catch(function(){})}else v.pause()}).observe(v);})();
+ if(reduce||c.saveData||c.effectiveType==='slow-2g'||c.effectiveType==='2g')return;
+ var seen=true;function go(){if(!seen)return;var q=v.play();if(q&&q.catch)q.catch(function(){})}
+ v.addEventListener('playing',function(){v.classList.add('playing')});v.addEventListener('canplay',go);
+ v.src=v.getAttribute('data-src');v.load();go();
+ ['pointerdown','touchstart','keydown','scroll'].forEach(function(t){window.addEventListener(t,function(){if(v.paused)go()},{once:true,passive:true})});
+ if('IntersectionObserver' in window)new IntersectionObserver(function(l){seen=l[0].isIntersecting;if(seen)go();else v.pause()}).observe(v);})();
 var header=document.querySelector('header');
 var els=document.querySelectorAll('.reveal');
 function finish(e){e.classList.add('in');setTimeout(function(){e.classList.add('done')},1400)}

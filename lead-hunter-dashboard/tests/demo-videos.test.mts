@@ -87,6 +87,14 @@ describe("hero videos for real estate demos", () => {
     assert.match(html, /saveData/, "slow connections and data saver get the still");
     assert.doesNotMatch(html, /min-width: 861px/, "phones and tablets play it too");
     assert.match(html, /v\.pause\(\)/, "paused when scrolled away");
+    assert.doesNotMatch(html, /3g/, "an ordinary slower connection (Chrome calls it 3g) still plays the video");
+    assert.match(html, /'canplay',go/, "tries again once it can play");
+    assert.match(html, /\.hero\.has-video \.media img\{animation:none;transform:none\}/, "the still is not zoomed, so it matches the video");
+    const german = renderDemo({ ...built.content, cta_label: "Jetzt anrufen" }, { language: "en", agency: "X" });
+    assert.doesNotMatch(german, /Jetzt anrufen/, "no German button on an English page");
+    assert.match(german, />Call now</);
+    assert.match(renderDemo({ ...built.content, cta_label: "Jetzt anrufen" }, { language: "de", agency: "X" }), /Jetzt anrufen/);
+    assert.match(renderDemo({ ...built.content, cta_label: "Call to book" }, { language: "en", agency: "X" }), />Call to book</);
     assert.doesNotMatch(html, /<video[^>]* src=/, "the video only loads from the script");
 
     assert.equal(await demo.demoVideoFile(built.slug, `${link.id}.mp4`), videos.videoRel(link.id));

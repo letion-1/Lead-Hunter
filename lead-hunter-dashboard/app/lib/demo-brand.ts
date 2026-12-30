@@ -10,7 +10,7 @@ type Fetch = typeof fetch;
  * logo_tone: whether the logo itself is light (needs a dark backing) or dark (a white backing).
  * logo_opaque: the logo has its own background (a JPG or a filled box), so it is shown as it is, with no backing.
  */
-export type Brand = { logo?: string; color?: string; logo_tone?: "light" | "dark"; logo_opaque?: boolean };
+export type Brand = { logo?: string; color?: string; logo_tone?: "light" | "dark"; logo_opaque?: boolean; logo_source?: string };
 
 // The website builder's own icon, which a site shows until its owner uploads one (Wix, Squarespace,
 // GoDaddy, WordPress…): never the business's logo. Same for a favicon file (tiny, blurry when large).
@@ -37,8 +37,8 @@ function imageUrl(raw: string, base: URL): string {
   if (!value || /^(data|javascript|blob):/i.test(value)) return "";
   try {
     const url = new URL(value, base);
-    if (url.protocol === "http:" && url.hostname === base.hostname) url.protocol = "https:";
-    if (url.protocol !== "https:" || url.username || url.password) return "";
+    // http is fine: a copy is stored and served from the demo itself (many small sites have no https).
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return "";
     if (!/\.(png|jpe?g|webp|svg|gif)(\?|$)/i.test(url.pathname + url.search) && !/logo|brand|icon/i.test(url.pathname)) return "";
     return url.toString();
   } catch {
@@ -77,12 +77,22 @@ export function brandFromHtml(html: string, base: URL): Brand {
   const tags = (name: string) => head.match(new RegExp(`<${name}\\b[^>]*>`, "gi")) || [];
   // Logo: an <img> that calls itself a logo (by file name, alt, class or id), first one wins (usually the header).
   let logo = "";
+  // The first <img> inside a link to the home page in the header is the logo on most sites, also
+  // when nothing calls it a logo; its name or class may also say brand, site title or company name.
+  const name = base.hostname.replace(/^www\./, "").split(".")[0].toLowerCase();
+  const homeImgs = new Set<string>();
+  for (const link of head.match(/<a\b[^>]*href\s*=\s*["']?(\/|\.\/|https?:\/\/(www\.)?[^"'\/>]+\/?)(index\.\w+)?["' >][^>]*>\s*(<[^>]+>\s*){0,3}<img\b[^>]*>/gi) || []) {
+    const img = link.match(/<img\b[^>]*>/i)?.[0];
+    const href = attr(link.match(/<a\b[^>]*>/i)?.[0] || "", "href");
+    try { if (img && new URL(href, base).hostname.replace(/^www\./, "") === base.hostname.replace(/^www\./, "")) homeImgs.add(img); } catch { /* not a link */ }
+  }
   for (const tag of tags("img")) {
-    const hint = `${attr(tag, "src")} ${attr(tag, "alt")} ${attr(tag, "class")} ${attr(tag, "id")}`;
+    const src = attr(tag, "src") || attr(tag, "data-src");
+    const hint = `${src} ${attr(tag, "alt")} ${attr(tag, "class")} ${attr(tag, "id")}${homeImgs.has(tag) ? " logo" : ""}${/brand|site-?title|custom-logo/i.test(attr(tag, "class")) ? " logo" : ""}${name.length > 3 && src.toLowerCase().includes(name) ? " logo" : ""}`;
     if (!/logo/i.test(hint) || /\b(wix|squarespace|godaddy|weebly|wordpress|powered by)\b/i.test(attr(tag, "alt"))) continue;
     // Badges real estate sites carry next to their own logo: REALTOR®, Equal Housing, MLS, the brokerage's mark.
     if (/realtor|equal.?housing|\bmls\b|keller.?williams|\bkw[-_ ]|re.?max|coldwell|century.?21|exp.?realty|sotheby|berkshire|compass|bbb|zillow|trulia/i.test(hint)) continue;
-    logo = imageUrl(attr(tag, "src") || attr(tag, "data-src"), base);
+    logo = imageUrl(src, base);
     if (logo && builderIcon(logo)) logo = "";
     if (logo) break;
   }
@@ -146,6 +156,13 @@ export async function checkLogo(address: string, get: Fetch = fetch, decode: Dec
 
 /** How the logo looks: its tone and whether it has its own background; null when it can't be seen. */
 export async function logoLook(address: string, get: Fetch = fetch, decode: Decode = sharpDecode): Promise<{ tone: "light" | "dark"; opaque: boolean } | null | "unknown"> {
+  const found = await logoImage(address, get, decode);
+  return found === null || found === "unknown" ? found : { tone: found.tone, opaque: found.opaque };
+}
+
+type LogoImage = { tone: "light" | "dark"; opaque: boolean; data: Buffer; type: string };
+/** The logo's bytes and look (public addresses only); null when it can't be seen, "unknown" when it can't be read here. */
+export async function logoImage(address: string, get: Fetch = fetch, decode: Decode = sharpDecode): Promise<LogoImage | null | "unknown"> {
   if (builderIcon(address)) return null;
   try {
     let url = await publicUrl(address);
@@ -158,7 +175,7 @@ export async function logoLook(address: string, get: Fetch = fetch, decode: Deco
       const pixels = await decode(data);
       if (!pixels) return "unknown";
       const tone = logoTone(pixels);
-      return tone ? { tone, opaque: logoOpaque(pixels) } : null;
+      return tone ? { tone, opaque: logoOpaque(pixels), data, type: String(response.headers.get("content-type")).split(";")[0].trim().toLowerCase() } : null;
     }
     return null;
   } catch {
@@ -166,18 +183,34 @@ export async function logoLook(address: string, get: Fetch = fetch, decode: Deco
   }
 }
 
-/** Reads the business's homepage (public addresses only) for its logo and colour. Never throws. */
-export async function siteBrand(website: string, get: Fetch = fetch, decode?: Decode): Promise<Brand> {
+/** Where a stored copy of the logo is served from, given its bytes and type ("" when it can't be kept). */
+export type StoreLogo = (data: Buffer, type: string) => Promise<string>;
+
+/**
+ * Reads the business's homepage (public addresses only) for its logo and colour. Never throws.
+ * A site without working https is read over http. With `store`, the logo is kept as a copy that
+ * the demo serves itself, so it shows even when their site is http only or blocks other sites.
+ */
+export async function siteBrand(website: string, get: Fetch = fetch, decode?: Decode, store?: StoreLogo): Promise<Brand> {
   if (!website) return {};
   try {
-    const page = await getPage(website, get);
+    let page = await getPage(website, get).catch(() => null);
+    if (!page && !/^http:\/\//i.test(website)) page = await getPage(`http://${website.replace(/^https?:\/\//i, "")}`, get).catch(() => null);
     const brand = page ? brandFromHtml(page.html, page.url) : {};
     if (brand.logo) {
       // Only keep a logo that loads and can be seen; otherwise the page shows the letter badge.
-      const look = await logoLook(brand.logo, get, decode);
-      if (!look) delete brand.logo;
-      else if (look !== "unknown") { brand.logo_tone = look.tone; brand.logo_opaque = look.opaque; }
+      let found = await logoImage(brand.logo, get, decode);
+      if (!found && /^https:/i.test(brand.logo) && page?.url.protocol === "http:") found = await logoImage(brand.logo.replace(/^https:/i, "http:"), get, decode);
+      if (!found) delete brand.logo;
+      else if (found !== "unknown") {
+        Object.assign(brand, { logo_tone: found.tone, logo_opaque: found.opaque });
+        const kept = store ? await store(found.data, found.type).catch(() => "") : "";
+        if (kept) Object.assign(brand, { logo_source: brand.logo, logo: kept });
+        else if (!/^https:/i.test(brand.logo)) delete brand.logo; // an http logo can't be shown on the demo's https page
+      }
+      if (brand.logo && !brand.logo_tone) { if (!/^https:/i.test(brand.logo)) delete brand.logo; }
     }
+    if (!brand.logo) { delete brand.logo_tone; delete brand.logo_opaque; }
     return brand;
   } catch {
     return {};

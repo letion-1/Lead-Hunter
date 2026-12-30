@@ -330,6 +330,32 @@ describe("the premium look", () => {
       "https://vondamitchell.com/vm-logo.png", "the REALTOR and Equal Housing badges are skipped");
   });
 
+  test("an http-only site's logo is found and kept as a copy the demo serves itself", async () => {
+    const brand = await import("../app/lib/demo-brand.ts");
+    const html = `<header><a href="/"><img src="/wp-content/uploads/hk-white.png" alt=""></a></header>`;
+    assert.equal(brand.brandFromHtml(html, new URL("http://homekeyrealtysa.com/")).logo, "http://homekeyrealtysa.com/wp-content/uploads/hk-white.png",
+      "the image in the link to the home page is the logo, also over http");
+    const pixels = new Uint8Array([...Array(200)].flatMap(() => [255, 255, 255, 255]).concat([...Array(200)].flatMap(() => [0, 0, 0, 0])));
+    const seen: string[] = [];
+    const site = (async (url: URL | string) => {
+      const u = String(url); seen.push(u);
+      if (u.startsWith("https://93.184.216.34")) throw new Error("no https");
+      if (u === "http://93.184.216.34/") return new Response(html, { headers: { "content-type": "text/html" } });
+      if (u.endsWith("hk-white.png")) return new Response(new Uint8Array(500), { headers: { "content-type": "image/png" } });
+      return new Response("", { status: 404 });
+    }) as unknown as typeof fetch;
+    const stored: string[] = [];
+    const found = await brand.siteBrand("93.184.216.34", site, async () => pixels, async (data, type) => { stored.push(type); return "/s/default/home-key-realty-ab12c/logo/logo-0123456789.png"; });
+    assert.equal(found.logo, "/s/default/home-key-realty-ab12c/logo/logo-0123456789.png");
+    assert.equal(found.logo_source, "http://93.184.216.34/wp-content/uploads/hk-white.png");
+    assert.equal(found.logo_tone, "light", "a white logo: shown on a dark backing");
+    assert.deepEqual(stored, ["image/png"]);
+    const render = await import("../app/lib/demo-render.ts");
+    const content = demo.templateContent(demo.factsFor(lead, null));
+    assert.match(render.renderDemo({ ...content, brand: found }, { language: "en", agency: "X" }), /<img src="\/s\/default\/home-key-realty-ab12c\/logo\/logo-0123456789\.png"/);
+    assert.doesNotMatch(render.renderDemo({ ...content, brand: { logo: "http://a.com/logo.png" } }, { language: "en", agency: "X" }), /http:\/\/a\.com/, "never an http image on the page");
+  });
+
   test("demos already made get the fixes without a Rebuild", async () => {
     const content = demo.templateContent(demo.factsFor(lead, null));
     const wix = await demo.liveLook({ ...content, name: "Vonda Mitchell-", brand: { logo: "https://www.wix.com/favicon.ico", logo_tone: "dark", color: "#1f6f5c" } });

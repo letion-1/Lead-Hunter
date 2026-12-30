@@ -14,7 +14,7 @@ import { database, getProspect, getResearchData, now, reviewerName, type Lead } 
 import { readProfile } from "./business-profile";
 import { defaultLanguage, displayName } from "./outreach";
 import { setting } from "./settings";
-import { builderIcon, logoLook, siteBrand, type Brand } from "./demo-brand";
+import { builderIcon, siteBrand, type Brand } from "./demo-brand";
 import { platformOf, siteKind } from "./site-kind";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -534,8 +534,8 @@ export async function aiHeroPhoto(content: DemoContent, city: string, slug: stri
  * video it has while that one is still in your list. Nothing is saved, so an approved demo's
  * pinned content, and the link already emailed, stay valid.
  */
-export async function liveContent(original: DemoContent, slug: string, videos?: HeroVideo[], look = true): Promise<DemoContent> {
-  const content = look ? await liveLook(original) : original;
+export async function liveContent(original: DemoContent, slug: string, videos?: HeroVideo[], look: false | { lead?: string } = {}): Promise<DemoContent> {
+  const content = look ? await liveLook(original, slug, look.lead || "") : original;
   const industry = content.industry || industryOf(content.category || "");
   if (!industry) return content;
   const list = videos || await heroVideos();
@@ -549,43 +549,74 @@ export async function liveContent(original: DemoContent, slug: string, videos?: 
     photos: [{ url: `${base}.jpg${v}`, alt: "", credit: "", credit_url: "", poster: true }, ...content.photos.filter(p => !p.ai && !p.poster)] };
 }
 
-// How each logo looks, checked once per logo address (for demos made before the check existed).
-const LOGO_LOOKS = "demos/logo-looks.json";
-type LogoLooks = Record<string, { tone: "light" | "dark"; opaque: boolean } | "none">;
-let looksCache: { at: number; data: LogoLooks } | null = null;
-async function logoLooks(): Promise<LogoLooks> {
-  if (looksCache && Date.now() - looksCache.at < 60_000) return looksCache.data;
-  let data: LogoLooks = {};
-  try { data = JSON.parse(await readStored(LOGO_LOOKS) || "{}") as LogoLooks; } catch { /* starts empty */ }
-  looksCache = { at: Date.now(), data };
-  return data;
+// The logo (and colour) read again for demos made before logos were kept as a copy: once per demo,
+// remembered next to it (never in the demo itself, so an approved demo's pinned content stays valid).
+const brandRel = (slug: string) => `demos/brand/${slug}.json`;
+const BRAND_CHECK = 2;
+const brandRuns = new Map<string, Promise<Brand>>();
+export const LOGO_FILE = /^logo-[a-f0-9]{10}\.(png|jpg|webp|svg|gif)$/;
+const LOGO_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/svg+xml": "svg", "image/gif": "gif" };
+
+/** Keeps a copy of the business's logo with the demo; the demo shows it from there. */
+export function logoStore(slug: string) {
+  return async (data: Buffer, type: string): Promise<string> => {
+    const ext = LOGO_TYPES[type];
+    if (!ext || data.length > 3 * 1024 * 1024) return "";
+    const file = `logo-${createHash("sha256").update(data).digest("hex").slice(0, 10)}.${ext}`;
+    const rel = photoRel(slug, file);
+    await mkdir(path.dirname(diskPath(rel)), { recursive: true });
+    await writeFile(diskPath(rel), data);
+    await uploadMedia(rel);
+    return `/s/${currentTenant()?.slug || "default"}/${slug}/logo/${file}`;
+  };
+}
+
+/** The stored logo copy of a demo, only for a file of that demo. */
+export async function demoLogo(slug: string, file: string): Promise<Buffer | null> {
+  if (!LOGO_FILE.test(file) || !/^[a-z0-9-]{3,60}$/.test(slug)) return null;
+  return readMedia(photoRel(slug, file));
+}
+
+const withoutLogo = (brand: Brand | undefined): Brand | undefined => {
+  if (!brand) return brand;
+  const { logo: _l, logo_tone: _t, logo_opaque: _o, logo_source: _s, ...rest } = brand; void _l; void _t; void _o; void _s;
+  return rest;
+};
+
+async function brandAgain(slug: string, lead: string, get: typeof fetch): Promise<Brand | null> {
+  try {
+    const saved = JSON.parse(await readStored(brandRel(slug)) || "null") as { v: number; brand: Brand } | null;
+    if (saved && saved.v >= BRAND_CHECK) return saved.brand;
+  } catch { /* read again */ }
+  if (!lead) return null;
+  const running = brandRuns.get(slug);
+  if (running) return running;
+  const run = (async () => {
+    const prospect = await getProspect(lead);
+    const website = prospect?.website || "";
+    const own = ["own", "free_builder"].includes(siteKind(website).kind) && !platformOf(website);
+    const brand = own ? await siteBrand(website, get, undefined, logoStore(slug)) : {};
+    await writeStored(brandRel(slug), JSON.stringify({ v: BRAND_CHECK, brand, at: now() }));
+    return brand;
+  })().finally(() => brandRuns.delete(slug));
+  brandRuns.set(slug, run);
+  return run;
 }
 
 /**
  * Fixes that reach demos already made (and published) without a Rebuild: the name without a stray
- * dash ("Vonda Mitchell-"), no website builder icon (Wix…) as the logo, and the logo shown as it
- * looks on their site (one with its own background gets no extra box). Nothing is saved to the demo.
+ * dash ("Vonda Mitchell-"), never a website builder icon (Wix…) as the logo, and the business's real
+ * logo, read again once and kept as a copy (so http-only sites and sites that block others show it too).
  */
-export async function liveLook(content: DemoContent, get: typeof fetch = fetch): Promise<DemoContent> {
+export async function liveLook(content: DemoContent, slug = "", lead = "", get: typeof fetch = fetch): Promise<DemoContent> {
   const name = (content.name || "").replace(/[\s,;:|·•\-–—/&]+$/u, "").trim() || content.name;
   let brand = content.brand;
-  if (brand?.logo && builderIcon(brand.logo)) {
-    const { logo: _l, logo_tone: _t, logo_opaque: _o, ...rest } = brand; void _l; void _t; void _o;
-    brand = rest;
-  } else if (brand?.logo && brand.logo_opaque === undefined) {
-    const looks = await logoLooks();
-    let look = looks[brand.logo];
-    if (!look) {
-      const found = await logoLook(brand.logo, get).catch(() => "unknown" as const);
-      if (found !== "unknown") {
-        look = found || "none";
-        looks[brand.logo] = look;
-        await writeStored(LOGO_LOOKS, JSON.stringify(looks)).catch(() => undefined);
-      }
-    }
-    if (look === "none") { const { logo: _l, logo_tone: _t, ...rest } = brand; void _l; void _t; brand = rest; }
-    else if (look) brand = { ...brand, logo_tone: look.tone, logo_opaque: look.opaque };
+  const kept = brand?.logo && /^\/s\//.test(brand.logo);
+  if (!kept && slug) {
+    const again = await brandAgain(slug, lead, get).catch(() => null);
+    if (again) brand = { ...withoutLogo(brand), ...(again.color ? { color: again.color } : {}), ...(again.logo ? again : {}) };
   }
+  if (brand?.logo && !/^\/s\//.test(brand.logo) && builderIcon(brand.logo)) brand = withoutLogo(brand);
   return name === content.name && brand === content.brand ? content : { ...content, name, brand };
 }
 
@@ -667,7 +698,7 @@ export async function buildDemo(leadNumber: string, note = "", http: Fetch = fet
   content.layout = existing?.content.layout || layoutFor(slug);
   // Not from a brokerage or portal page: that logo and colour are the brokerage's, not the agent's.
   const own = ["own", "free_builder"].includes(siteKind(lead.website || "").kind) && !platformOf(lead.website || "");
-  const brand = own ? await siteBrand(lead.website || "", http) : {};
+  const brand = own ? await siteBrand(lead.website || "", http, undefined, logoStore(slug)) : {};
   if (brand.logo || brand.color) content.brand = brand;
   // Real estate (and later other industries): your own hero video instead of an AI picture, at no cost.
   const industry = industryOf(`${facts.category} ${lead.category || ""}`);

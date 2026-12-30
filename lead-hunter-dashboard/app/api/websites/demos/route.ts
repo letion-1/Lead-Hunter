@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   if (!LEAD.test(lead)) return Response.json({ error: "Choose a business." }, { status: 400 });
   const demo = await demoFor(lead);
   if (!demo) return new Response("No demo yet.", { status: 404 });
-  return new Response(renderDemo(await liveContent(demo.content, demo.slug), { language: demo.language, agency: await agencyName(), preview: demo.status !== "APPROVED",
+  return new Response(renderDemo(await liveContent(demo.content, demo.slug, undefined, { lead: demo.lead_number }), { language: demo.language, agency: await agencyName(), preview: demo.status !== "APPROVED",
     owner: { action: "#", booking: bookingLink(setting("BOOKING_URL")), disabled: true } }), {
     headers: { "Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex", ...noStore } });
 }

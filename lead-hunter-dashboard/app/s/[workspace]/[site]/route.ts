@@ -40,7 +40,7 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
     const result = new URL(request.url).searchParams.get("r") || "";
     const demo = await publicDemo(site, !RESULTS.has(result));
     if (!demo) return html(NOT_FOUND, 404);
-    return html(renderDemo(await liveContent(demo.content, demo.slug), { language: demo.language, agency: await agencyName(), owner: {
+    return html(renderDemo(await liveContent(demo.content, demo.slug, undefined, { lead: demo.lead_number }), { language: demo.language, agency: await agencyName(), owner: {
       action: `/s/${workspace}/${demo.slug}`, booking: bookingLink(setting("BOOKING_URL")),
       result: RESULTS.has(result) ? result as "sent" | "invalid" | "busy" : undefined,
     } }));

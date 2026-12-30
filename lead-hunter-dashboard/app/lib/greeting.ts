@@ -34,7 +34,7 @@ yasmin yusuf zoe`.trim().split(/\s+/));
 
 // Legal forms and professional suffixes that are not part of anyone's name.
 const LEGAL = /^(gmbh|mbh|ug|ag|kg|ohg|e\.?k\.?|e\.?v\.?|ltd\.?|limited|inc\.?|llc|l\.l\.c\.|corp\.?|co\.?|p\.?a\.?|pa|pllc|plc|sarl|sas|srl|s\.r\.l\.|bv|b\.v\.|realtor®?|realtors?|broker|esq\.?)$/i;
-const SEPARATORS = /\s+[-–—|:·•]\s+|\s*\|\s*|\s*[(]/;
+const SEPARATORS = /\s+[-–—|:·•]\s+|\s*[-–—]\s+|\s*\|\s*|\s*[(]/;
 
 /** The business name people use: no legal form, no slogan after a dash, no extras after "Inc.". */
 export function shortName(company: string): string {
@@ -44,7 +44,7 @@ export function shortName(company: string): string {
   const legalAt = words.findIndex((word, i) => i > 0 && LEGAL.test(word.replace(/,$/, "")));
   if (legalAt > 0) name = words.slice(0, legalAt).join(" ");
   name = name.replace(/[\s,]+(gmbh\s*&\s*co\.?\s*kg|gmbh|mbh|ug( \(haftungsbeschränkt\))?|ag|kg|ohg|e\.\s?k\.|e\.\s?v\.|ltd\.?|limited|inc\.?|llc|p\.?a\.?|sarl|sas)$/i, "")
-    .replace(/[\s,]+$/, "").trim();
+    .replace(/[\s,;:|·•\-–—/&]+$/u, "").trim(); // "Vonda Mitchell- Realtor" -> "Vonda Mitchell"
   return name || (company || "").trim();
 }
 

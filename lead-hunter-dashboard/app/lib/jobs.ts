@@ -90,10 +90,11 @@ export async function lastWorkerSeen(): Promise<string> {
 
 // ------------------------------------------------------------------ worker side
 /** Take the oldest queued job (safe with several workers). */
-export async function claimJob(worker: string): Promise<JobRow | null> {
+export async function claimJob(worker: string, only?: JobKind): Promise<JobRow | null> {
   const db = await controlDb();
   const row = await db.get<JobRow>(`UPDATE jobs SET status = 'running', worker = ?, started_at = ?
-    WHERE id = (SELECT id FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`, [worker, now()]);
+    WHERE id = (SELECT id FROM jobs WHERE status = 'queued'${only ? " AND kind = ?" : ""} ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,
+    only ? [worker, now(), only] : [worker, now()]);
   return row ? { ...row, id: Number(row.id), workspace_id: Number(row.workspace_id) } : null;
 }
 

@@ -44,7 +44,7 @@ const SHOW_STEP = 60;
 /** A website of their own (also a free-builder or dead Google one), not nothing or only a social page. */
 const OWN_KINDS = new Set(["own", "free_builder", "google_site"]);
 /** Same words as INDUSTRIES.real_estate in app/lib/demo-videos.ts. */
-const REAL_ESTATE = /immobil|makler|hausverwalt|real ?estate|realt(or|y)|estate agen|propert(y|ies)|broker|letting/i;
+const REAL_ESTATE = /immobil|makler|hausverwalt|real ?estate|realt(or|y)|estate agen|propert(y|ies)|broker|letting|architekt|architect|home ?builder|custom homes?/i;
 const openHeroVideos = () => { const box = document.getElementById("hero-videos") as HTMLDetailsElement | null; if (box) { box.open = true; box.scrollIntoView({ behavior: "smooth", block: "center" }); } };
 /** "Last updated 2016" alone (25 points) is enough of a reason to write. */
 const READY_SCORE = 25;

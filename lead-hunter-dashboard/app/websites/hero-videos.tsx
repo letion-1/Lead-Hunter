@@ -75,7 +75,7 @@ export default function HeroVideos({ wanted = false }: { wanted?: boolean }) {
   const label = (id: string) => library?.industries.find(i => i.id === id)?.label.split(" (")[0] || id;
   return <details id="hero-videos" className={`web-hero-videos${missing ? " web-hero-missing" : ""}`} open={missing || undefined}>
     <summary>{missing ? "Add your hero video: your real estate demos don't have it yet" : `Hero videos${library?.videos.length ? ` (${ready} ready)` : ""}`}</summary>
-    <p className="muted">Add your own video once and every real estate demo plays it full screen behind the headline, straight away, with no
+    <p className="muted">Add your own video once and every real estate demo plays it full screen behind the headline (architects and home builders use your real estate video too, until you add one just for them), straight away, with no
       Rebuild and no AI picture. Add two or three and neighbouring agents get different ones. A logo or fade at the end of your video is cut off
       by itself. Remove a video and its demos switch to another of yours. Use footage you own or have the rights to. The homes in it are shown as
       examples, never as the agent&apos;s own listings. Phones, slow connections and people who turn off motion see a still from the video.</p>

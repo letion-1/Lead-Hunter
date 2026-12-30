@@ -174,7 +174,7 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
   const video = content.hero_video && /^\/s\/[a-z0-9-]+\/[a-z0-9-]+\/video\/v[a-f0-9]{10}\.mp4(\?v=\d{1,16})?$/.test(content.hero_video.src) ? content.hero_video.src : "";
   // A hero video fills the whole first screen: the split layout's narrow box would crop a wide video.
   const layout = content.layout === "framed" ? "framed" : content.layout === "split" && !video ? "split" : "full";
-  const logo = content.brand?.logo && /^https:\/\//.test(content.brand.logo) ? content.brand.logo : "";
+  const logo = content.brand?.logo && (/^https:\/\//.test(content.brand.logo) || /^\/s\/[a-z0-9-]+\/[a-z0-9-]+\/logo\/logo-[a-f0-9]{10}\.(png|jpg|webp|svg|gif)$/.test(content.brand.logo)) ? content.brand.logo : "";
   const w = WORDS[options.language] || WORDS.en;
   const name = esc(content.name);
   const tel = telOf(content.phone);

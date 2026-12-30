@@ -90,18 +90,8 @@ const background = once ? null : setInterval(() => {
   }
 }, 5000);
 
-while (!stopping) {
-  if (Date.now() - lastCleanup > 10 * 60_000) {
-    const stale = await requeueStale().catch(() => 0);
-    if (stale) console.log(`Marked ${stale} stuck job(s) as failed.`);
-    lastCleanup = Date.now();
-  }
-  const job = await claimJob(name).catch(error => { console.error("Could not read the queue:", error instanceof Error ? error.message : error); return null; });
-  if (!job) {
-    if (once) break;
-    await sleep(3000);
-    continue;
-  }
+/** One job from start to finish (its result or error goes back to the dashboard). */
+async function runJob(job: NonNullable<Awaited<ReturnType<typeof claimJob>>>): Promise<void> {
   const started = Date.now();
   console.log(`Job ${job.id}: ${job.kind} for workspace ${job.workspace_id}...`);
   // A long job tells the queue it is still alive, so it is never mistaken for a stopped one.
@@ -122,9 +112,37 @@ while (!stopping) {
   } finally {
     clearInterval(alive);
   }
+}
+
+// Hero videos take a minute or two, so they get their own lane: a long client search
+// (often over an hour) no longer keeps a just-uploaded video "being made smaller".
+let quickBusy = false;
+const quick = once ? null : setInterval(() => {
+  if (stopping || quickBusy) return;
+  quickBusy = true;
+  void claimJob(name, "demo_video").then(job => job ? runJob(job) : undefined)
+    .catch(error => console.error("Hero video lane:", error instanceof Error ? error.message : error))
+    .finally(() => { quickBusy = false; });
+}, 5000);
+
+while (!stopping) {
+  if (Date.now() - lastCleanup > 10 * 60_000) {
+    const stale = await requeueStale().catch(() => 0);
+    if (stale) console.log(`Marked ${stale} stuck job(s) as failed.`);
+    lastCleanup = Date.now();
+  }
+  const job = await claimJob(name).catch(error => { console.error("Could not read the queue:", error instanceof Error ? error.message : error); return null; });
+  if (!job) {
+    if (once) break;
+    await sleep(3000);
+    continue;
+  }
+  await runJob(job);
   if (once) break;
 }
 if (background) clearInterval(background);
+if (quick) clearInterval(quick);
+for (let n = 0; n < 300 && quickBusy; n++) await sleep(1000);
 // Let an email that is being sent right now finish before the worker exits.
 for (let n = 0; n < 60 && (queueBusy || sweepBusy); n++) await sleep(1000);
 process.exit(0);

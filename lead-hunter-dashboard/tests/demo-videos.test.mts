@@ -182,6 +182,20 @@ describe("hero videos for real estate demos", () => {
     assert.equal((await videos.pickVideo("real_estate", "a-1"))!.id, (await videos.pickVideo("real_estate", "a-1"))!.id);
   });
 
+  test("architects use the real estate video until they have their own, also demos made before", async () => {
+    assert.equal(videos.industryOf("Architect"), "architecture");
+    assert.equal(videos.industryOf("Custom home builder"), "architecture");
+    assert.equal(videos.industryOf("Roofer"), null);
+    assert.ok(["va000000000", "vb000000000"].includes((await videos.pickVideo("architecture", "smith-architects-1a2b3"))!.id));
+    const old = { ...demo.templateContent(demo.factsFor({ lead_number: "9", company: "Smith Architects", category: "Architect", address: "", phone: "", email: "", website: "", google_maps: "", review_count: "", review_rating: "" } as never, null)) };
+    assert.match((await demo.liveContent(old, "smith-architects-1a2b3", undefined, false)).hero_video?.src || "", /\/video\/v[ab]0+\.mp4/, "no Rebuild needed");
+    const base = { industry: "architecture" as const, status: "ready" as const, error: "", width: 1, height: 1, seconds: 1, bytes: 1, added_at: "" };
+    const { readStored, writeStored } = await import("../app/lib/files.ts");
+    const list = JSON.parse(await readStored("demos/hero-videos.json") || "[]");
+    await writeStored("demos/hero-videos.json", JSON.stringify([...list, { ...base, id: "vd000000000", name: "D" }]));
+    assert.equal((await videos.pickVideo("architecture", "smith-architects-1a2b3"))!.id, "vd000000000", "their own video wins");
+  });
+
   test("the words never call the homes the agent's own listings", () => {
     assert.ok(demo.unsupportedClaims("Browse our current listings in Austin.", "").length);
     assert.ok(demo.unsupportedClaims("Unsere exklusiven Objekte in Köln.", "").length);

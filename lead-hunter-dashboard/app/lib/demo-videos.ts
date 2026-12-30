@@ -11,10 +11,13 @@ import { diskPath, mediaExists, mediaToDisk, readStored, removeMedia, signedUplo
 import { ffmpegPath, ffprobePath } from "./video-edit";
 import { readJob, startJob } from "./jobs";
 
-export type Industry = "real_estate";
-export const INDUSTRIES: Record<Industry, { label: string; match: RegExp }> = {
+export type Industry = "real_estate" | "architecture";
+/** also: when an industry has no video of its own, it uses the videos of this one (one upload serves both). */
+export const INDUSTRIES: Record<Industry, { label: string; match: RegExp; also?: Industry }> = {
   real_estate: { label: "Real estate (agents, brokers, property managers)",
     match: /immobil|makler|hausverwalt|real ?estate|realt(or|y)|estate agen|propert(y|ies)|broker|letting|lettings/i },
+  architecture: { label: "Architects and home builders (uses your real estate video until you add one)",
+    match: /architekt|architect|innenarchitekt|interior design|home ?builder|custom homes?|house builder|bauunternehm|hausbau|fertighaus/i, also: "real_estate" },
 };
 export const industryOf = (category: string): Industry | null =>
   (Object.keys(INDUSTRIES) as Industry[]).find(key => INDUSTRIES[key].match.test(category || "")) || null;
@@ -102,7 +105,8 @@ export async function remakeOldVideos(): Promise<void> {
 
 /** Why a demo of this industry has to wait for its video (one is being made), or "" when none is coming. */
 export async function videoComing(industry: Industry): Promise<string> {
-  const mine = (await refreshVideos()).filter(v => v.industry === industry && !v.hidden);
+  const also = INDUSTRIES[industry]?.also;
+  const mine = (await refreshVideos()).filter(v => (v.industry === industry || v.industry === also) && !v.hidden);
   if (mine.some(v => v.status === "processing" && !v.bytes)) return "Your hero video is still being made smaller on your PC worker. Rebuild this demo in a minute or two to use it (no AI picture was paid for).";
   return "";
 }
@@ -112,7 +116,10 @@ export const playable = (v: HeroVideo | null | undefined): v is HeroVideo => !!v
 
 /** The video a new demo of this industry gets: the same one for the same business, spread over the ready ones. */
 export async function pickVideo(industry: Industry, slug: string, list?: HeroVideo[]): Promise<HeroVideo | null> {
-  const ready = (list || await heroVideos()).filter(v => v.industry === industry && playable(v) && !v.hidden);
+  const all = list || await heroVideos();
+  const of = (kind: Industry) => all.filter(v => v.industry === kind && playable(v) && !v.hidden);
+  const also = INDUSTRIES[industry]?.also;
+  const ready = of(industry).length ? of(industry) : also ? of(also) : [];
   if (!ready.length) return null;
   const n = parseInt(createHash("sha256").update(slug).digest("hex").slice(0, 8), 16);
   return ready[n % ready.length];

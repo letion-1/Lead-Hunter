@@ -17,7 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from intrigue_email_enrichment import scan  # existing SSRF-safe scanner; website only
+import agent_sites
+from intrigue_email_enrichment import host_key, scan  # existing SSRF-safe scanner; website only
 
 MAX_LEADS = 200
 # A whole lookup never runs longer than this. A website that keeps a connection open
@@ -51,9 +52,10 @@ def atomic_csv(file: Path, fields: list[str], rows: list[dict[str, str]]) -> Non
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print("Usage: intrigue_discovery_emails.py <absolute-job-leads.csv>", file=sys.stderr)
+    if len(sys.argv) not in (2, 3):
+        print("Usage: intrigue_discovery_emails.py <absolute-job-leads.csv> [city]", file=sys.stderr)
         return 2
+    city = sys.argv[2] if len(sys.argv) == 3 else ""
     file = Path(sys.argv[1]).resolve()
     data_root = (Path(os.environ.get("LEAD_HUNTER_DATA") or ROOT / "lead_data") / "discovery_jobs").resolve()
     # The local job folder is the only allowed target for this worker.
@@ -75,11 +77,34 @@ def main() -> int:
         if col not in headings:
             headings.append(col)
 
+    # Paid (Brave Search), so only when switched on in Settings.
+    key = os.environ.get("BRAVE_SEARCH_API_KEY", "").strip()
+    finder = agent_sites.SiteFinder(key, city, MAX_LEADS) \
+        if key and city and os.environ.get("AGENT_SITE_SEARCH", "").strip() == "1" else None
+    own_sites: dict[int, str] = {}
+
+    def own_site(index: int, item: dict[str, str], row: dict[str, str]):
+        """The emails on the agent's own website, when the listing only has a brokerage page or none."""
+        site, proof = finder.find(item)
+        if not site:
+            return None
+        results, ok = scan({**row, "website": site})
+        name = agent_sites.person_name(item.get("company", ""))
+        results = [r for r in results if not r.get("email") or agent_sites.email_is_theirs(r["email"], host_key(site), name)]
+        for r in results:
+            r["notes"] = f"Agent's own website, matched by {proof}. {r.get('notes', '')}".strip()
+        own_sites[index] = site
+        return results, ok
+
     def work(index: int, item: dict[str, str]):
         row = {"lead_number": f"discovery-{index}", "company": item.get("company", ""),
                "website": item.get("website", "")}
         try:
             results, ok = scan(row)
+            if finder and not any(r.get("email") for r in results) and agent_sites.needs_own_site(item):
+                own = own_site(index, item, row)
+                if own:
+                    results, ok = own
             return index, results, ok
         except Exception as error:
             return index, [], False
@@ -100,6 +125,8 @@ def main() -> int:
     executor.shutdown(wait=False, cancel_futures=True)
     for i, results, ok in finished:
         lead = leads[i]
+        if i in own_sites:
+            lead["website"] = own_sites[i]
         valid = [r for r in results if r.get("email")]
         valid.sort(key=lambda r: (r.get("contact_type") != "generic",
                                   r.get("status") != "published_unverified", r.get("email", "")))
@@ -124,6 +151,8 @@ def main() -> int:
     atomic_csv(file.with_name("email_sources.csv"),
                ["company", "website", "email", "source_url", "status", "notes"], detail_rows)
     print(f"SUCCESS: {found}/{len(leads)} businesses with published emails; saved {file}", flush=True)
+    if finder:
+        print(f"Own websites found for {len(own_sites)} agents with {finder.searches} paid searches.", flush=True)
     if timed_out:
         # Threads still stuck on a silent website must not keep the process alive.
         sys.stdout.flush()

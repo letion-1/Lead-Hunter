@@ -166,7 +166,7 @@ export async function runDiscoveryJob(input: Record<string, unknown>): Promise<D
       }
       return new Promise(resolve => {
         const logFd = openSync(path.join(folder, "emails.log"), "a");
-        const proc = track(spawn(python, [worker, path.join(folder, "leads.csv")], {
+        const proc = track(spawn(python, [worker, path.join(folder, "leads.csv"), searchCity], {
           cwd: root, windowsHide: true, stdio: ["ignore", logFd, logFd], env: workerEnv(),
         }));
         closeSync(logFd);

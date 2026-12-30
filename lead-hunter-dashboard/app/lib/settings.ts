@@ -32,6 +32,7 @@ export const SETTINGS: Spec[] = [
   { key: "OPENROUTER_MODEL", label: "OpenRouter model", group: "AI", shared: true, advanced: true },
   { key: "DEMO_AI_PHOTO", label: "AI hero photo on demo websites (about $0.04 each, uses the Ads picture model; 0 = off)", group: "AI", advanced: true },
   { key: "BRAVE_SEARCH_API_KEY", label: "Brave Search API key", group: "Lead sources", secret: true, advanced: true },
+  { key: "AGENT_SITE_SEARCH", label: "Look for real estate agents' own websites when their listing has none (Brave Search, about $0.005 per agent; 1 = on)", group: "Lead sources", advanced: true },
   { key: "BRAVE_STORAGE_RIGHTS_CONFIRMED", label: "Brave storage rights confirmed (1)", group: "Lead sources", advanced: true },
   { key: "X_BEARER_TOKEN", label: "X API bearer token (read)", group: "Lead sources", secret: true, advanced: true },
   { key: "MS_CLIENT_ID", label: "Microsoft app (client) id (optional: leave empty to use Lead Hunter's shared app)", group: "Outlook", shared: true, advanced: true },

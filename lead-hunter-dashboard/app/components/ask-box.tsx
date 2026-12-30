@@ -20,7 +20,7 @@ const EXAMPLES = [
 ];
 const STATE_LABEL: Record<SearchState["state"], string> = { waiting: "Waiting", searching: "Searching…", done: "Done", failed: "Failed", skipped: "Skipped" };
 // Keep in step with HUNT_VERSION in app/lib/hunt.ts (that file is server-only).
-const CURRENT_HUNT = 2;
+const CURRENT_HUNT = 8;
 
 /** Prospects showing only the businesses this search added. */
 export function batchHref(hunt: { startedAt: string; finishedAt: string; plan: { question: string } }): string {

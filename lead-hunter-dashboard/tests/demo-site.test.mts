@@ -356,6 +356,28 @@ describe("the premium look", () => {
     assert.doesNotMatch(render.renderDemo({ ...content, brand: { logo: "http://a.com/logo.png" } }, { language: "en", agency: "X" }), /http:\/\/a\.com/, "never an http image on the page");
   });
 
+  test("the demo's words come from the business's own site: slogan, about and services", async () => {
+    const { siteWords, pageWords } = await import("../app/lib/demo-words.ts");
+    const home = `<html><head><title>Home Key Realty</title><meta name="description" content="San Antonio homes for sale."></head><body>
+      <nav><a href="/">Home</a><a href="/about-us/">About</a><a href="/sellers/">Selling</a><a href="/privacy">Privacy</a></nav>
+      <h1>The Key To Your Dream Home</h1><p>We help families in Stone Oak and Alamo Heights find the right home.</p>
+      <div class="cookie-banner"><p>We use cookies to improve your experience here.</p></div><script>var x = "no";</script>
+      <footer><p>Copyright 2026 all rights reserved by us</p></footer></body></html>`;
+    assert.match(pageWords(home), /Main heading: The Key To Your Dream Home/);
+    assert.doesNotMatch(pageWords(home), /cookies|Copyright|var x/);
+    const site = (async (url: URL | string) => {
+      const u = String(url);
+      if (u.startsWith("https://")) throw new Error("no https");
+      const page = u.endsWith("/about-us/") ? "<h2>Our mission</h2><p>Honest advice for first-time buyers and sellers across Bexar County.</p>"
+        : u.endsWith("/sellers/") ? "<h2>Selling your home</h2><p>We price, stage and market your home on every major site.</p>" : home;
+      return new Response(page, { headers: { "content-type": "text/html" } });
+    }) as unknown as typeof fetch;
+    const words = await siteWords("93.184.216.34", site);
+    assert.match(words, /HOME PAGE[\s\S]*The Key To Your Dream Home/);
+    assert.match(words, /ABOUT PAGE[\s\S]*first-time buyers and sellers across Bexar County/);
+    assert.match(words, /SERVICES PAGE[\s\S]*stage and market your home/);
+  });
+
   test("demos already made get the fixes without a Rebuild", async () => {
     const content = demo.templateContent(demo.factsFor(lead, null));
     const wix = await demo.liveLook({ ...content, name: "Vonda Mitchell-", brand: { logo: "https://www.wix.com/favicon.ico", logo_tone: "dark", color: "#1f6f5c" } });

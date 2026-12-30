@@ -117,8 +117,9 @@ const MINE_CSS = `.mine{background:var(--dark);color:#fff;overflow:hidden}.mine 
 
 /** The premium extras: own logo, the split and framed layouts, the moving list of services, cards with a light that follows the pointer. */
 const LAYOUT_CSS = `.links a.btn{opacity:1}.layout-framed .logo i{background:rgba(255,255,255,.12)}
-.logo .mark{display:none;align-items:center;height:42px;padding:5px 10px;border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.12)}
-.logo .mark.on-dark{background:#14161c;box-shadow:0 0 0 1px rgba(255,255,255,.14)}.logo .mark img{height:32px;width:auto;max-width:160px;object-fit:contain}.logo.has-mark .mark{display:inline-flex}.logo.has-mark i{display:none}
+.logo .mark{display:none;align-items:center;height:50px;padding:6px 12px;border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.logo .mark.on-dark{background:#14161c;box-shadow:0 0 0 1px rgba(255,255,255,.14)}.logo .mark img{height:38px;width:auto;max-width:200px;object-fit:contain}
+.logo .mark.plain{padding:0;background:none;box-shadow:none;border-radius:8px;overflow:hidden}.logo .mark.plain img{height:50px;max-width:220px;display:block}.logo.has-mark .mark{display:inline-flex}.logo.has-mark i{display:none}
 .ticker{overflow:hidden;border-block:1px solid var(--line);padding:20px 0;background:var(--bg);-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
 .ticker .track{display:flex;width:max-content;animation:tick 46s linear infinite;font:var(--dw) clamp(20px,2.4vw,30px)/1 var(--display);text-transform:var(--dcase);letter-spacing:-.01em}
 .ticker span{display:inline-flex;align-items:center;white-space:nowrap}.ticker span::after{content:"✦";color:var(--accent);font-size:.6em;margin:0 36px}
@@ -363,7 +364,7 @@ section{padding:76px 0}.hero{min-height:88vh}.hero .wrap{padding:140px 0 84px}.r
 <div class="env" aria-hidden="true"></div><div class="grain" aria-hidden="true"></div>
 <div class="demo-bar" role="note">${esc(banner)}${options.owner ? ` <a href="#mine">${esc(w.mineLink)} →</a>` : ""}</div>
 <header id="top"${layout === "split" ? ' class="solid" data-keep' : ""}><div class="wrap nav">
-  <a class="logo${logo ? " has-mark" : ""}" href="#main">${logo ? `<span class="mark${content.brand?.logo_tone === "light" ? " on-dark" : ""}"><img src="${esc(logo)}" alt="" referrerpolicy="no-referrer" onload="if(this.naturalWidth<12||this.naturalHeight<8)this.onerror()" onerror="this.closest('.logo').classList.remove('has-mark')"></span>` : ""}<i aria-hidden="true">${initial}</i><span class="nm">${name}</span></a>
+  <a class="logo${logo ? " has-mark" : ""}" href="#main">${logo ? `<span class="mark${content.brand?.logo_opaque ? " plain" : content.brand?.logo_tone === "light" ? " on-dark" : ""}"><img src="${esc(logo)}" alt="" referrerpolicy="no-referrer" onload="if(this.naturalWidth<12||this.naturalHeight<8)this.onerror()" onerror="this.closest('.logo').classList.remove('has-mark')"></span>` : ""}<i aria-hidden="true">${initial}</i><span class="nm">${name}</span></a>
   <nav class="links" aria-label="${esc(w.menu)}"><a href="#leistungen">${w.services}</a><a href="#ueber-uns">${w.about}</a>${faq.length ? `<a href="#fragen">${w.faq}</a>` : ""}<a href="#kontakt">${w.contact}</a>${callButton("btn small", tel ? w.call : content.cta_label)}</nav>
 </div></header>
 <main id="main" tabindex="-1">

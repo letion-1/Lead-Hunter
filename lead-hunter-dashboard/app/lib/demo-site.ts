@@ -14,12 +14,12 @@ import { database, getProspect, getResearchData, now, reviewerName, type Lead } 
 import { readProfile } from "./business-profile";
 import { defaultLanguage, displayName } from "./outreach";
 import { setting } from "./settings";
-import { siteBrand, type Brand } from "./demo-brand";
+import { builderIcon, logoLook, siteBrand, type Brand } from "./demo-brand";
 import { platformOf, siteKind } from "./site-kind";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { imageKind, imageModel } from "./ads-ai";
-import { diskPath, readMedia, removeMedia, uploadMedia } from "./files";
+import { diskPath, readMedia, readStored, removeMedia, uploadMedia, writeStored } from "./files";
 import { currentTenant } from "./tenant";
 
 type Fetch = typeof fetch;
@@ -534,7 +534,8 @@ export async function aiHeroPhoto(content: DemoContent, city: string, slug: stri
  * video it has while that one is still in your list. Nothing is saved, so an approved demo's
  * pinned content, and the link already emailed, stay valid.
  */
-export async function liveContent(content: DemoContent, slug: string, videos?: HeroVideo[]): Promise<DemoContent> {
+export async function liveContent(original: DemoContent, slug: string, videos?: HeroVideo[], look = true): Promise<DemoContent> {
+  const content = look ? await liveLook(original) : original;
   const industry = content.industry || industryOf(content.category || "");
   if (!industry) return content;
   const list = videos || await heroVideos();
@@ -548,13 +549,53 @@ export async function liveContent(content: DemoContent, slug: string, videos?: H
     photos: [{ url: `${base}.jpg${v}`, alt: "", credit: "", credit_url: "", poster: true }, ...content.photos.filter(p => !p.ai && !p.poster)] };
 }
 
+// How each logo looks, checked once per logo address (for demos made before the check existed).
+const LOGO_LOOKS = "demos/logo-looks.json";
+type LogoLooks = Record<string, { tone: "light" | "dark"; opaque: boolean } | "none">;
+let looksCache: { at: number; data: LogoLooks } | null = null;
+async function logoLooks(): Promise<LogoLooks> {
+  if (looksCache && Date.now() - looksCache.at < 60_000) return looksCache.data;
+  let data: LogoLooks = {};
+  try { data = JSON.parse(await readStored(LOGO_LOOKS) || "{}") as LogoLooks; } catch { /* starts empty */ }
+  looksCache = { at: Date.now(), data };
+  return data;
+}
+
+/**
+ * Fixes that reach demos already made (and published) without a Rebuild: the name without a stray
+ * dash ("Vonda Mitchell-"), no website builder icon (Wix…) as the logo, and the logo shown as it
+ * looks on their site (one with its own background gets no extra box). Nothing is saved to the demo.
+ */
+export async function liveLook(content: DemoContent, get: typeof fetch = fetch): Promise<DemoContent> {
+  const name = (content.name || "").replace(/[\s,;:|·•\-–—/&]+$/u, "").trim() || content.name;
+  let brand = content.brand;
+  if (brand?.logo && builderIcon(brand.logo)) {
+    const { logo: _l, logo_tone: _t, logo_opaque: _o, ...rest } = brand; void _l; void _t; void _o;
+    brand = rest;
+  } else if (brand?.logo && brand.logo_opaque === undefined) {
+    const looks = await logoLooks();
+    let look = looks[brand.logo];
+    if (!look) {
+      const found = await logoLook(brand.logo, get).catch(() => "unknown" as const);
+      if (found !== "unknown") {
+        look = found || "none";
+        looks[brand.logo] = look;
+        await writeStored(LOGO_LOOKS, JSON.stringify(looks)).catch(() => undefined);
+      }
+    }
+    if (look === "none") { const { logo: _l, logo_tone: _t, ...rest } = brand; void _l; void _t; brand = rest; }
+    else if (look) brand = { ...brand, logo_tone: look.tone, logo_opaque: look.opaque };
+  }
+  return name === content.name && brand === content.brand ? content : { ...content, name, brand };
+}
+
 /** The stored hero video file (or its still) of a demo, only when the demo really uses that video. */
 export async function demoVideoFile(slug: string, file: string): Promise<string | null> {
   const match = /^(v[a-f0-9]{10})\.(mp4|jpg)$/.exec(file);
   if (!match) return null;
   const demo = await demoBySlug(slug);
   if (!demo) return null;
-  if (demo.content.hero_video?.id !== match[1] && (await liveContent(demo.content, demo.slug)).hero_video?.id !== match[1]) return null;
+  if (demo.content.hero_video?.id !== match[1] && (await liveContent(demo.content, demo.slug, undefined, false)).hero_video?.id !== match[1]) return null;
   return match[2] === "mp4" ? videoRel(match[1]) : posterRel(match[1]);
 }
 
@@ -595,7 +636,7 @@ export async function allDemos(): Promise<Record<string, DemoListing>> {
     let content: Partial<DemoContent> = {};
     try { content = JSON.parse(String(row.content)) as DemoContent; } catch { /* shown as no picture */ }
     const { content: _drop, ...rest } = row; void _drop;
-    if (content.photos) content = await liveContent(content as DemoContent, String(row.slug), videos);
+    if (content.photos) content = await liveContent(content as DemoContent, String(row.slug), videos, false);
     const hero = content.hero_video ? "video" : content.photos?.find(p => p.ai) ? "ai" : content.photos?.length ? "stock" : "none";
     out[String(row.lead_number)] = { ...(rest as unknown as DemoRow), id: Number(row.id), views: Number(row.views) || 0, hero, hero_issue: content.hero_issue || "",
       video: content.hero_video?.id || "" };

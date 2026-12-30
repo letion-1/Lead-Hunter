@@ -6,8 +6,28 @@ import { getPage, publicUrl } from "./business-profile";
 
 type Fetch = typeof fetch;
 
-/** logo_tone: whether the logo itself is light (needs a dark backing) or dark (a white backing). */
-export type Brand = { logo?: string; color?: string; logo_tone?: "light" | "dark" };
+/**
+ * logo_tone: whether the logo itself is light (needs a dark backing) or dark (a white backing).
+ * logo_opaque: the logo has its own background (a JPG or a filled box), so it is shown as it is, with no backing.
+ */
+export type Brand = { logo?: string; color?: string; logo_tone?: "light" | "dark"; logo_opaque?: boolean };
+
+// The website builder's own icon, which a site shows until its owner uploads one (Wix, Squarespace,
+// GoDaddy, WordPress…): never the business's logo. Same for a favicon file (tiny, blurry when large).
+const BUILDER_HOSTS = /(^|\.)(wix\.com|parastorage\.com|squarespace\.com|godaddy\.com|secureserver\.net|wordpress\.com|wordpress\.org|w\.org|weebly\.com|editmysite\.com|webflow\.com|jimdo\.com|jimdofree\.com|jimcdn\.com|strikingly\.com|duda\.co|multiscreensite\.com|site123\.me|ionos\.com|wsimg\.com\/(?!isteam\/ip))/i;
+const BUILDER_FILE = /(wix|squarespace|godaddy|weebly|webflow|wordpress|jimdo|strikingly|site123|ionos|duda)[^/]*\.(png|svg|ico|jpe?g|webp|gif)/i;
+/** A builder's default icon or a favicon, not a real logo. */
+export function builderIcon(address: string): boolean {
+  try {
+    const url = new URL(address);
+    const where = `${url.hostname}${url.pathname}`;
+    if (/\.ico$/i.test(url.pathname) || /\/favicon[^/]*$/i.test(url.pathname)) return true;
+    if (/(^|\.)wsimg\.com$/i.test(url.hostname)) return !/\/isteam\/ip\//i.test(url.pathname); // GoDaddy: only uploads under /isteam/ip/ are the owner's
+    return BUILDER_HOSTS.test(url.hostname) || BUILDER_FILE.test(where);
+  } catch {
+    return true;
+  }
+}
 
 const attr = (tag: string, name: string) => tag.match(new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"))?.slice(2).find(v => v !== undefined) || "";
 
@@ -59,13 +79,16 @@ export function brandFromHtml(html: string, base: URL): Brand {
   let logo = "";
   for (const tag of tags("img")) {
     const hint = `${attr(tag, "src")} ${attr(tag, "alt")} ${attr(tag, "class")} ${attr(tag, "id")}`;
-    if (!/logo/i.test(hint)) continue;
+    if (!/logo/i.test(hint) || /\b(wix|squarespace|godaddy|weebly|wordpress|powered by)\b/i.test(attr(tag, "alt"))) continue;
+    // Badges real estate sites carry next to their own logo: REALTOR®, Equal Housing, MLS, the brokerage's mark.
+    if (/realtor|equal.?housing|\bmls\b|keller.?williams|\bkw[-_ ]|re.?max|coldwell|century.?21|exp.?realty|sotheby|berkshire|compass|bbb|zillow|trulia/i.test(hint)) continue;
     logo = imageUrl(attr(tag, "src") || attr(tag, "data-src"), base);
+    if (logo && builderIcon(logo)) logo = "";
     if (logo) break;
   }
-  // Else the touch icon a site gives phones: a square logo at a good size.
+  // Else the touch icon a site gives phones: a square logo at a good size (not the builder's own icon).
   if (!logo) for (const tag of tags("link")) {
-    if (/apple-touch-icon/i.test(attr(tag, "rel"))) { logo = imageUrl(attr(tag, "href"), base); if (logo) break; }
+    if (/apple-touch-icon/i.test(attr(tag, "rel"))) { logo = imageUrl(attr(tag, "href"), base); if (logo && builderIcon(logo)) logo = ""; if (logo) break; }
   }
   let color = "";
   for (const tag of tags("meta")) {
@@ -96,6 +119,14 @@ export function logoTone(pixels: Uint8Array | Buffer): "light" | "dark" | null {
   return mean > 0.62 ? "light" : "dark";
 }
 
+/** True when nearly every pixel is solid: the logo brings its own background (a JPG, a filled box). */
+export function logoOpaque(pixels: Uint8Array | Buffer): boolean {
+  let solid = 0;
+  const total = Math.floor(pixels.length / 4);
+  for (let i = 3; i < pixels.length; i += 4) if (pixels[i] >= 250) solid++;
+  return total > 0 && solid / total > 0.97;
+}
+
 type Decode = (data: Buffer) => Promise<Uint8Array | null>;
 /** Small RGBA sample of an image, with sharp when the server has it; null when it can't be read. */
 const sharpDecode: Decode = async data => {
@@ -109,6 +140,13 @@ const sharpDecode: Decode = async data => {
 
 /** Downloads the logo (public addresses only) and checks that it can really be seen. */
 export async function checkLogo(address: string, get: Fetch = fetch, decode: Decode = sharpDecode): Promise<"light" | "dark" | null | "unknown"> {
+  const look = await logoLook(address, get, decode);
+  return look === null || look === "unknown" ? look : look.tone;
+}
+
+/** How the logo looks: its tone and whether it has its own background; null when it can't be seen. */
+export async function logoLook(address: string, get: Fetch = fetch, decode: Decode = sharpDecode): Promise<{ tone: "light" | "dark"; opaque: boolean } | null | "unknown"> {
+  if (builderIcon(address)) return null;
   try {
     let url = await publicUrl(address);
     for (let hop = 0; hop < 3; hop++) {
@@ -118,7 +156,9 @@ export async function checkLogo(address: string, get: Fetch = fetch, decode: Dec
       const data = Buffer.from(await response.arrayBuffer());
       if (data.length < 60 || data.length > 5 * 1024 * 1024) return null;
       const pixels = await decode(data);
-      return pixels ? logoTone(pixels) : "unknown";
+      if (!pixels) return "unknown";
+      const tone = logoTone(pixels);
+      return tone ? { tone, opaque: logoOpaque(pixels) } : null;
     }
     return null;
   } catch {
@@ -134,9 +174,9 @@ export async function siteBrand(website: string, get: Fetch = fetch, decode?: De
     const brand = page ? brandFromHtml(page.html, page.url) : {};
     if (brand.logo) {
       // Only keep a logo that loads and can be seen; otherwise the page shows the letter badge.
-      const tone = await checkLogo(brand.logo, get, decode);
-      if (!tone) delete brand.logo;
-      else if (tone !== "unknown") brand.logo_tone = tone;
+      const look = await logoLook(brand.logo, get, decode);
+      if (!look) delete brand.logo;
+      else if (look !== "unknown") { brand.logo_tone = look.tone; brand.logo_opaque = look.opaque; }
     }
     return brand;
   } catch {

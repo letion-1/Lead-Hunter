@@ -310,6 +310,35 @@ describe("the premium look", () => {
     const html = render.renderDemo({ ...content, brand: { logo: "https://salon-anna.de/logo.png", logo_tone: "light" } }, { language: "en", agency: "X" });
     assert.match(html, /class="mark on-dark"/, "a white logo sits on a dark backing");
     assert.match(html, /naturalWidth<12/, "a logo too small to see falls back to the letter");
+    const own = render.renderDemo({ ...content, brand: { logo: "https://bre.com/logo.jpg", logo_tone: "light", logo_opaque: true } }, { language: "en", agency: "X" });
+    assert.match(own, /class="mark plain"/, "a logo with its own background is shown as it is, no box");
+    assert.equal(brand.logoOpaque(px([255, 255, 255, 255])), true);
+    assert.equal(brand.logoOpaque(mixed([20, 30, 60, 255], [0, 0, 0, 0])), false);
+    const look = await brand.logoLook(url, image(), async () => new Uint8Array([...px([255, 255, 255, 255], 300), ...px([20, 90, 200, 255], 100)]));
+    assert.deepEqual(look, { tone: "light", opaque: true });
+  });
+
+  test("never the website builder's icon or a badge as the business's logo", async () => {
+    const brand = await import("../app/lib/demo-brand.ts");
+    for (const u of ["https://www.wix.com/favicon.ico", "https://static.parastorage.com/client/pfavico.ico", "https://a.com/favicon.png", "https://static1.squarespace.com/static/ta/5134/default-favicon.png",
+      "https://img1.wsimg.com/isteam/getty/123", "https://s.w.org/images/core/emoji/wp-logo.png", "https://a.com/images/wix-logo.png"]) assert.equal(brand.builderIcon(u), true, u);
+    for (const u of ["https://static.wixstatic.com/media/abc_logo.png", "https://images.squarespace-cdn.com/content/v1/x/logo.png", "https://img1.wsimg.com/isteam/ip/abc/logo.png", "https://bhayanirealestate.com/images/logo.jpg"])
+      assert.equal(brand.builderIcon(u), false, u);
+    const base = new URL("https://vondamitchell.com/");
+    assert.deepEqual(brand.brandFromHtml('<link rel="apple-touch-icon" href="https://www.wix.com/favicon.ico">', base), {}, "Wix's own icon: the letter badge instead");
+    assert.equal(brand.brandFromHtml('<img src="/realtor-logo.png" alt="REALTOR logo"><img src="/eho-logo.png" alt="Equal Housing logo"><img src="/vm-logo.png" alt="Vonda Mitchell logo">', base).logo,
+      "https://vondamitchell.com/vm-logo.png", "the REALTOR and Equal Housing badges are skipped");
+  });
+
+  test("demos already made get the fixes without a Rebuild", async () => {
+    const content = demo.templateContent(demo.factsFor(lead, null));
+    const wix = await demo.liveLook({ ...content, name: "Vonda Mitchell-", brand: { logo: "https://www.wix.com/favicon.ico", logo_tone: "dark", color: "#1f6f5c" } });
+    assert.equal(wix.name, "Vonda Mitchell");
+    assert.equal(wix.brand?.logo, undefined, "the Wix icon goes, the letter badge shows");
+    assert.equal(wix.brand?.color, "#1f6f5c");
+    const { shortName } = await import("../app/lib/greeting.ts");
+    assert.equal(shortName("Vonda Mitchell- Realtor"), "Vonda Mitchell");
+    assert.equal(shortName("Mary Smith-Jones"), "Mary Smith-Jones", "hyphenated names stay");
   });
 
   test("each business keeps one layout; old demos keep the look they had", async () => {

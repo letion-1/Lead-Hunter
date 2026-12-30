@@ -45,6 +45,8 @@ AT_WORDS = re.compile(r"\s*(?:\[\s*at\s*\]|\(\s*at\s*\)|\{\s*at\s*\}|\[@\]|\(@\)
 # Japanese sites often write info★example.co.jp ("replace ★ with @"); only directly between address parts.
 AT_STARS = re.compile(r"(?<=[A-Za-z0-9._-])[★☆◎●](?=[A-Za-z0-9-]+\.[A-Za-z])")
 DOT_WORDS = re.compile(r"\s*(?:\[\s*dot\s*\]|\(\s*dot\s*\))\s*", re.I)
+# Brokerages whose terms forbid automated reading of their pages: never opened for emails.
+NO_READ_HOSTS = ("compass.com", "kw.com", "kwrealty.com")
 BAD_ENDINGS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".js", ".css", ".woff", ".pdf")
 
 
@@ -252,6 +254,8 @@ def scan(lead: dict[str, str]) -> tuple[list[dict[str, str]], bool]:
     if not url:
         return [{**base, "status": "no_public_website", "notes": "No usable public company website"}], True
     domain = host_key(url)
+    if any(domain == host or domain.endswith("." + host) for host in NO_READ_HOSTS):
+        return [{**base, "status": "not_found", "notes": "Brokerage page not opened: its terms forbid automated reading"}], True
     targets = [url]
     # Prioritize contact/legal links, avoiding full-site crawling.
     discovered: list[str] = []

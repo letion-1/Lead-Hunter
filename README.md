@@ -360,6 +360,7 @@ Markets: North Rhine-Westphalia first, then the rest of Europe, then the US.
 | `OPENROUTER_MODEL` | same | Defaults to `openai/gpt-4o-mini` in `lead_research_one.py` |
 | `X_BEARER_TOKEN` | X lead search through the official X API (paid per post read, about $0.005 each; a run reads at most its target) | Optional |
 | `BRAVE_SEARCH_API_KEY` | Keyword discovery for niche searches | Optional |
+| `AGENT_SITE_SEARCH` | `1` looks for a real estate agent's own website when their listing has none or only a brokerage page (one Brave search per agent, about $0.005; off by default) | Optional |
 | `BRAVE_STORAGE_RIGHTS_CONFIRMED` | Keyword discovery | Set to `1` only if your Brave plan permits storing results |
 
 Never commit `.env`, `.env.local` or `config.json`. They are in `.gitignore`.

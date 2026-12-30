@@ -10,6 +10,7 @@ import { readProfile, signatureWebsite } from "./lib/business-profile";
 import { agencyName, contentHash as demoHash, demoFor, type DemoRow } from "./lib/demo-site";
 import { setting } from "./lib/settings";
 import { usableEmails } from "./lib/email-quality";
+import { platformOf } from "./lib/site-kind";
 import { siteKind, websiteNeed, readSpeedChecks, type ResearchFacts } from "./lib/website-need";
 import { composeWebsiteEmail, contactKit, senderKey, type ContactKit } from "./lib/website-email";
 import { readDraft, saveNewDraft, senderName, type Proposal } from "./proposal-store";
@@ -194,6 +195,7 @@ export async function findLeadEmail(leadNumber: string, get: typeof fetch = fetc
   if (!site) return { email: "", note: "This business lists no page to look on. Call them and ask where to send the link." };
   let host = "";
   try { host = new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`).hostname.toLowerCase(); } catch { /* bad address */ }
+  if (["Compass", "Keller Williams"].includes(platformOf(site))) return { email: "", note: "Compass and Keller Williams don't allow apps to read their pages. Open their page yourself, or look for the agent's own website." };
   if (SOCIAL.test(host)) return { email: "", note: "Instagram and Facebook hide email addresses from apps. Open their page and look for an Email button, or message them there." };
   const page = await getPage(site, get).catch(() => null);
   if (!page) return { email: "", note: "Their page could not be read. Open it yourself, or call them." };

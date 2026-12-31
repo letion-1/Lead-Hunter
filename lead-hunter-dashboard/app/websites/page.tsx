@@ -18,7 +18,7 @@ type Speed = { method: "pagespeed" | "basic"; status: "ok" | "failed"; mobile_sc
 type Lead = {
   franchise?: boolean; lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
   google_maps: string; review_count: string; review_rating: string; created_at?: string; contacted: boolean; reached?: boolean; need: Need; speed: Speed | null;
-  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string; hero: "video" | "ai" | "stock" | "none"; hero_issue: string } | null;
+  demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string; hero: "video" | "ai" | "stock" | "none"; hero_issue: string; logo?: boolean | null } | null;
 };
 type SearchState = { industry: string; city: string; state: string; found: number; added: number; message: string };
 type Hunt = { status: string; step: string; added: number; message: string; searches: SearchState[]; startedAt: string };
@@ -298,6 +298,19 @@ export default function WebsitesPage() {
     try {
       await post({ action, lead }, "/api/websites/demos");
       if (action === "approve") setNote("Published. Copy the link to use it; nothing was sent to the business.");
+      setTick(value => value + 1);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
+  async function uploadLogo(lead: string, file: File | undefined) {
+    if (!file) return;
+    setError(""); setNote("");
+    try {
+      const form = new FormData();
+      form.set("lead", lead); form.set("file", file);
+      const response = await fetch("/api/websites/demos/logo", { method: "POST", body: form });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(body.error || "The logo could not be added.");
+      setNote("Logo added. The demo shows it now, also if it is published (no Rebuild needed).");
       setTick(value => value + 1);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
@@ -621,9 +634,12 @@ export default function WebsitesPage() {
                     {lead.demo.hero !== "video" && (lead.demo.hero !== "ai" || lead.demo.hero_issue) && <span className="web-hero-issue">{lead.demo.hero_issue || "This demo has no AI hero picture yet."}
                       {REAL_ESTATE.test(lead.category || "") && <a className="button-quiet" href="#hero-videos" onClick={() => openHeroVideos()}>Add your hero video</a>}
                       {data?.aiPhoto && <button type="button" className="button-quiet" disabled={demoRunning} onClick={() => makeDemos([lead.lead_number], "", true)}>Make the AI picture (about $0.04)</button>}</span>}
+                    {lead.demo.logo === false && <span className="web-hero-issue">No logo found on their website, so the demo shows their first letter.
+                      <label className="button-quiet">Upload their logo<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={e => { void uploadLogo(lead.lead_number, e.target.files?.[0]); e.target.value = ""; }}/></label></span>}
                     <PhoneFold label="Change demo" small>
                     {lead.demo.status === "APPROVED" && <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "unpublish")}>Unpublish</button>}
                     <button type="button" className="button-quiet" disabled={demoRunning} onClick={() => { setNoteFor(noteFor === lead.lead_number ? "" : lead.lead_number); setNoteText(""); }}>Rebuild</button>
+                    {lead.demo.logo !== false && <label className="button-quiet">Change logo<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={e => { void uploadLogo(lead.lead_number, e.target.files?.[0]); e.target.value = ""; }}/></label>}
                     <button type="button" className="button-quiet" onClick={() => void demoAction(lead.lead_number, "delete")}>Delete demo</button>
                     </PhoneFold>
                   </>}

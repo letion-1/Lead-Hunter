@@ -384,6 +384,10 @@ describe("the premium look", () => {
     const css = `<style>${"x{color:red}".repeat(30000)}</style>`;
     const lazy = `<head>${css}</head><header><a href="https://doumithomes.com.au/"><img src="data:image/svg+xml,%3Csvg%3E" data-lazy-src="/wp-content/uploads/2020/05/dh-white.png" alt=""></a></header>`;
     assert.deepEqual(brand.logoCandidates(lazy, base), ["https://doumithomes.com.au/wp-content/uploads/2020/05/dh-white.png"], "the real image behind the placeholder, after 360 KB of CSS");
+    // Doumit Homes: the theme writes its header into a script first (escaped quotes), then the real <img>.
+    const escaped = `<script>var h = "<img class=\\"my_svg_logo preload-me\\"src=\\"https:\\/\\/doumithomes.com.au\\/wp-content\\/uploads\\/2020\\/02\\/logo.png\\" alt=\\"Doumit Homes\\">";</script>
+      <a href="https://doumithomes.com.au/"><img class="my_svg_logo  preload-me"src="https://doumithomes.com.au/wp-content/uploads/2020/02/logo.png" alt="Doumit Homes"></a>`;
+    assert.deepEqual(brand.logoCandidates(escaped, base), ["https://doumithomes.com.au/wp-content/uploads/2020/02/logo.png"]);
     const srcset = `<a href="/"><img srcset="/img/a-300.png 300w, /img/a-600.png 600w" alt="Doumit Homes"></a>`;
     assert.deepEqual(brand.logoCandidates(srcset, base), ["https://doumithomes.com.au/img/a-600.png"]);
     const svg = `<a class="brand" href="/"><svg viewBox="0 0 200 50"><path d="M0 0h100v50H0z" fill="#fff"/><path d="M120 10h60v30h-60z" fill="#f7941d"/>${"<path d='M1 1h1v1z'/>".repeat(10)}</svg></a>`;

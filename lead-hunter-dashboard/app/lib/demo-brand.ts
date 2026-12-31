@@ -34,7 +34,8 @@ const attr = (tag: string, name: string) => tag.match(new RegExp(`\\b${name}\\s*
 /** An absolute https address for an image on the page, or "". */
 function imageUrl(raw: string, base: URL): string {
   const value = raw.trim().replace(/&amp;/g, "&");
-  if (!value || /^(data|javascript|blob):/i.test(value)) return "";
+  // A backslash or quote means it was read out of a script (escaped), not a real address.
+  if (!value || /^(data|javascript|blob):/i.test(value) || /[\\"]/.test(value)) return "";
   try {
     const url = new URL(value, base);
     // http is fine: a copy is stored and served from the demo itself (many small sites have no https).

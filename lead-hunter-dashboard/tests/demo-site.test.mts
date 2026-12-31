@@ -378,6 +378,33 @@ describe("the premium look", () => {
     assert.match(words, /SERVICES PAGE[\s\S]*stage and market your home/);
   });
 
+  test("logos on lazy-loading, page-builder and inline-SVG sites are found", async () => {
+    const brand = await import("../app/lib/demo-brand.ts");
+    const base = new URL("https://doumithomes.com.au/");
+    const css = `<style>${"x{color:red}".repeat(30000)}</style>`;
+    const lazy = `<head>${css}</head><header><a href="https://doumithomes.com.au/"><img src="data:image/svg+xml,%3Csvg%3E" data-lazy-src="/wp-content/uploads/2020/05/dh-white.png" alt=""></a></header>`;
+    assert.deepEqual(brand.logoCandidates(lazy, base), ["https://doumithomes.com.au/wp-content/uploads/2020/05/dh-white.png"], "the real image behind the placeholder, after 360 KB of CSS");
+    const srcset = `<a href="/"><img srcset="/img/a-300.png 300w, /img/a-600.png 600w" alt="Doumit Homes"></a>`;
+    assert.deepEqual(brand.logoCandidates(srcset, base), ["https://doumithomes.com.au/img/a-600.png"]);
+    const svg = `<a class="brand" href="/"><svg viewBox="0 0 200 50"><path d="M0 0h100v50H0z" fill="#fff"/><path d="M120 10h60v30h-60z" fill="#f7941d"/>${"<path d='M1 1h1v1z'/>".repeat(10)}</svg></a>`;
+    assert.match(brand.logoCandidates(svg, base)[0], /^<svg/);
+    // The first logo is broken: the next one is used. An SVG sent as text/xml still counts.
+    const two = `<header><a href="/"><img src="/broken-logo.png"></a><img class="logo" src="/logo.svg"></header>`;
+    const site = (async (url: URL | string) => {
+      const u = String(url);
+      if (u.endsWith("/")) return new Response(two, { headers: { "content-type": "text/html" } });
+      if (u.endsWith("broken-logo.png")) return new Response("", { status: 404 });
+      return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="80"><rect width="300" height="40" fill="#fff"/><rect y="40" width="300" height="40" fill="#f7941d"/></svg>`, { headers: { "content-type": "text/xml" } });
+    }) as unknown as typeof fetch;
+    const types: string[] = [];
+    const found = await brand.siteBrand("93.184.216.34", site, undefined, async (_d, type) => { types.push(type); return "/s/default/doumit-homes-ab12c/logo/logo-0123456789.svg"; });
+    assert.equal(found.logo, "/s/default/doumit-homes-ab12c/logo/logo-0123456789.svg");
+    assert.deepEqual(types, ["image/svg+xml"]);
+    const inline = (async () => new Response(`<header>${svg}</header>`, { headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+    const fromSvg = await brand.siteBrand("93.184.216.34", inline, undefined, async () => "/s/default/d-ab12c/logo/logo-0123456789.svg");
+    assert.equal(fromSvg.logo, "/s/default/d-ab12c/logo/logo-0123456789.svg", "an inline SVG logo is kept as a file");
+  });
+
   test("demos already made get the fixes without a Rebuild", async () => {
     const content = demo.templateContent(demo.factsFor(lead, null));
     const wix = await demo.liveLook({ ...content, name: "Vonda Mitchell-", brand: { logo: "https://www.wix.com/favicon.ico", logo_tone: "dark", color: "#1f6f5c" } });
@@ -387,6 +414,22 @@ describe("the premium look", () => {
     const { shortName } = await import("../app/lib/greeting.ts");
     assert.equal(shortName("Vonda Mitchell- Realtor"), "Vonda Mitchell");
     assert.equal(shortName("Mary Smith-Jones"), "Mary Smith-Jones", "hyphenated names stay");
+  });
+
+  test("a logo you upload shows on the demo at once, and the card says when none was found", async () => {
+    const sharp = (await import("sharp")).default;
+    const built = await demo.buildDemo(LEAD, "", (() => { throw new Error("no network"); }) as unknown as typeof fetch);
+    const png = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><rect width="100" height="60" fill="#fff"/><rect x="100" width="60" height="60" fill="#f7941d"/></svg>`)).png().toBuffer();
+    await assert.rejects(demo.setDemoLogo(LEAD, await sharp({ create: { width: 50, height: 50, channels: 4, background: "#ffffff" } }).png().toBuffer(), "image/png"), /plain box/);
+    const brand = await demo.setDemoLogo(LEAD, png, "image/png");
+    assert.match(brand.logo || "", new RegExp(`^/s/default/${built.slug}/logo/logo-[a-f0-9]{10}\\.png$`));
+    const shown = await demo.liveLook({ ...built.content, brand: { color: "#f7941d" } }, built.slug, LEAD);
+    assert.equal(shown.brand?.logo, brand.logo);
+    assert.equal(await demo.demoHasLogo(built.slug, built.content), true);
+    const file = brand.logo!.split("/").pop()!;
+    assert.ok((await demo.demoLogo(built.slug, file))?.equals(png), "served from the demo's own address");
+    assert.equal(await demo.demoHasLogo("never-seen-1a2b3", {}), null, "not checked yet: nothing said");
+    await demo.deleteDemo(LEAD);
   });
 
   test("each business keeps one layout; old demos keep the look they had", async () => {

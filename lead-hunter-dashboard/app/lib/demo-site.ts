@@ -14,7 +14,7 @@ import { database, getProspect, getResearchData, now, reviewerName, type Lead } 
 import { readProfile } from "./business-profile";
 import { defaultLanguage, displayName } from "./outreach";
 import { setting } from "./settings";
-import { builderIcon, siteBrand, type Brand } from "./demo-brand";
+import { builderIcon, judgeLogo, siteBrand, type Brand } from "./demo-brand";
 import { platformOf, siteKind } from "./site-kind";
 import { siteWords } from "./demo-words";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -557,7 +557,7 @@ export async function liveContent(original: DemoContent, slug: string, videos?: 
 // The logo (and colour) read again for demos made before logos were kept as a copy: once per demo,
 // remembered next to it (never in the demo itself, so an approved demo's pinned content stays valid).
 const brandRel = (slug: string) => `demos/brand/${slug}.json`;
-const BRAND_CHECK = 2;
+const BRAND_CHECK = 3;
 const brandRuns = new Map<string, Promise<Brand>>();
 export const LOGO_FILE = /^logo-[a-f0-9]{10}\.(png|jpg|webp|svg|gif)$/;
 const LOGO_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/svg+xml": "svg", "image/gif": "gif" };
@@ -580,6 +580,36 @@ export function logoStore(slug: string) {
 export async function demoLogo(slug: string, file: string): Promise<Buffer | null> {
   if (!LOGO_FILE.test(file) || !/^[a-z0-9-]{3,60}$/.test(slug)) return null;
   return readMedia(photoRel(slug, file));
+}
+
+// A logo you uploaded for a demo (when their site's logo could not be found): it wins over the site's.
+const ownRel = (slug: string) => `demos/brand/own-${slug}.json`;
+async function ownLogo(slug: string): Promise<Brand | null> {
+  try { return (JSON.parse(await readStored(ownRel(slug)) || "null") as { brand: Brand } | null)?.brand || null; } catch { return null; }
+}
+
+/** Your own copy of the business's logo for its demo. Shown at once, on published demos too (no Rebuild). */
+export async function setDemoLogo(leadNumber: string, data: Buffer, type: string): Promise<Brand> {
+  const demo = await demoFor(leadNumber);
+  if (!demo) throw new Error("Make the demo first.");
+  const look = await judgeLogo(data, type, undefined);
+  if (!look) throw new Error("This picture is empty or a plain box. Use the logo file itself (PNG, SVG, JPG or WebP).");
+  const logo = await logoStore(demo.slug)(data, type);
+  if (!logo) throw new Error("Use a PNG, SVG, JPG or WebP file up to 3 MB.");
+  const brand: Brand = look === "unknown" ? { logo } : { logo, logo_tone: look.tone, logo_opaque: look.opaque };
+  await writeStored(ownRel(demo.slug), JSON.stringify({ brand, at: now() }));
+  return brand;
+}
+
+/** Whether a demo shows a real logo: true, false (none found on their site), or null (not checked yet). */
+export async function demoHasLogo(slug: string, content: Partial<DemoContent>): Promise<boolean | null> {
+  if (await ownLogo(slug)) return true;
+  if (content.brand?.logo && /^\/s\//.test(content.brand.logo)) return true;
+  try {
+    const saved = JSON.parse(await readStored(brandRel(slug)) || "null") as { v: number; brand: Brand } | null;
+    if (saved && saved.v >= BRAND_CHECK) return Boolean(saved.brand.logo || content.brand?.logo);
+  } catch { /* not checked */ }
+  return null;
 }
 
 const withoutLogo = (brand: Brand | undefined): Brand | undefined => {
@@ -616,10 +646,13 @@ async function brandAgain(slug: string, lead: string, get: typeof fetch): Promis
 export async function liveLook(content: DemoContent, slug = "", lead = "", get: typeof fetch = fetch): Promise<DemoContent> {
   const name = (content.name || "").replace(/[\s,;:|·•\-–—/&]+$/u, "").trim() || content.name;
   let brand = content.brand;
+  const mine = slug ? await ownLogo(slug) : null;
   const kept = brand?.logo && /^\/s\//.test(brand.logo);
-  if (!kept && slug) {
+  if (mine) brand = { ...withoutLogo(brand), ...mine };
+  else if (!kept && slug) {
     const again = await brandAgain(slug, lead, get).catch(() => null);
-    if (again) brand = { ...withoutLogo(brand), ...(again.color ? { color: again.color } : {}), ...(again.logo ? again : {}) };
+    if (again?.logo) brand = { ...withoutLogo(brand), ...again };
+    else if (again?.color && !brand?.color) brand = { ...brand, color: again.color };
   }
   if (brand?.logo && !/^\/s\//.test(brand.logo) && builderIcon(brand.logo)) brand = withoutLogo(brand);
   return name === content.name && brand === content.brand ? content : { ...content, name, brand };
@@ -663,7 +696,7 @@ export async function demoBySlug(slug: string): Promise<DemoRow | null> {
   return asRow(await database().get("SELECT * FROM demo_sites WHERE slug = ?", [slug]));
 }
 
-export type DemoListing = Omit<DemoRow, "content"> & { hero: "video" | "ai" | "stock" | "none"; hero_issue: string; video: string };
+export type DemoListing = Omit<DemoRow, "content"> & { hero: "video" | "ai" | "stock" | "none"; hero_issue: string; video: string; logo: boolean | null };
 export async function allDemos(): Promise<Record<string, DemoListing>> {
   const out: Record<string, DemoListing> = {};
   const videos = await heroVideos();
@@ -675,7 +708,7 @@ export async function allDemos(): Promise<Record<string, DemoListing>> {
     if (content.photos) content = await liveContent(content as DemoContent, String(row.slug), videos, false);
     const hero = content.hero_video ? "video" : content.photos?.find(p => p.ai) ? "ai" : content.photos?.length ? "stock" : "none";
     out[String(row.lead_number)] = { ...(rest as unknown as DemoRow), id: Number(row.id), views: Number(row.views) || 0, hero, hero_issue: content.hero_issue || "",
-      video: content.hero_video?.id || "" };
+      video: content.hero_video?.id || "", logo: await demoHasLogo(String(row.slug), content) };
   }
   return out;
 }

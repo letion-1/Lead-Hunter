@@ -72,34 +72,59 @@ export const usableAccent = (hex: string) => Boolean(hex) && luminance(hex) > 0.
 export const inkOn = (hex: string) => luminance(hex) > 0.4 ? "#111318" : "#ffffff";
 
 /** The logo and brand colour a page shows. Pure: easy to test. */
-export function brandFromHtml(html: string, base: URL): Brand {
-  const head = html.slice(0, 200_000);
+/** The address an <img> really shows: lazy-loading sites put a placeholder in src and the image in data-*. */
+function realSrc(tag: string, base: URL): string {
+  const srcset = (name: string) => attr(tag, name).split(",").map(part => part.trim().split(/\s+/)[0]).filter(Boolean).pop() || "";
+  for (const raw of [attr(tag, "data-lazy-src"), attr(tag, "data-src"), attr(tag, "data-original"), attr(tag, "data-lazy"), attr(tag, "src"), srcset("data-lazy-srcset"), srcset("data-srcset"), srcset("srcset")]) {
+    const url = imageUrl(raw, base);
+    if (url) return url;
+  }
+  return "";
+}
+
+/**
+ * Every likely logo on the page, best first: <img>s that call themselves a logo or sit in the link to
+ * the home page, then an inline <svg> logo (returned as its markup), then the phone touch icon.
+ * Scripts and styles are left out first: big page builders put 200 KB of CSS before the header.
+ */
+export function logoCandidates(html: string, base: URL): string[] {
+  const head = html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<!--[\s\S]*?-->/g, " ").slice(0, 300_000);
   const tags = (name: string) => head.match(new RegExp(`<${name}\\b[^>]*>`, "gi")) || [];
-  // Logo: an <img> that calls itself a logo (by file name, alt, class or id), first one wins (usually the header).
-  let logo = "";
+  const found: string[] = [];
+  const add = (url: string) => { if (url && !builderIcon(url) && !found.includes(url)) found.push(url); };
   // The first <img> inside a link to the home page in the header is the logo on most sites, also
   // when nothing calls it a logo; its name or class may also say brand, site title or company name.
   const name = base.hostname.replace(/^www\./, "").split(".")[0].toLowerCase();
+  const home = (href: string) => { try { return new URL(href, base).hostname.replace(/^www\./, "") === base.hostname.replace(/^www\./, "") && /^\/?(index\.\w+)?$/.test(new URL(href, base).pathname); } catch { return false; } };
   const homeImgs = new Set<string>();
-  for (const link of head.match(/<a\b[^>]*href\s*=\s*["']?(\/|\.\/|https?:\/\/(www\.)?[^"'\/>]+\/?)(index\.\w+)?["' >][^>]*>\s*(<[^>]+>\s*){0,3}<img\b[^>]*>/gi) || []) {
+  const homeSvgs: string[] = [];
+  for (const link of head.match(/<a\b[^>]*>[\s\S]{0,4000}?<\/a>/gi) || []) {
+    if (!home(attr(link.match(/<a\b[^>]*>/i)?.[0] || "", "href"))) continue;
     const img = link.match(/<img\b[^>]*>/i)?.[0];
-    const href = attr(link.match(/<a\b[^>]*>/i)?.[0] || "", "href");
-    try { if (img && new URL(href, base).hostname.replace(/^www\./, "") === base.hostname.replace(/^www\./, "")) homeImgs.add(img); } catch { /* not a link */ }
+    if (img) homeImgs.add(img);
+    const svg = link.match(/<svg\b[\s\S]*?<\/svg>/i)?.[0];
+    if (svg && svg.length > 200 && svg.length < 200_000) homeSvgs.push(svg);
   }
   for (const tag of tags("img")) {
-    const src = attr(tag, "src") || attr(tag, "data-src");
-    const hint = `${src} ${attr(tag, "alt")} ${attr(tag, "class")} ${attr(tag, "id")}${homeImgs.has(tag) ? " logo" : ""}${/brand|site-?title|custom-logo/i.test(attr(tag, "class")) ? " logo" : ""}${name.length > 3 && src.toLowerCase().includes(name) ? " logo" : ""}`;
+    const src = realSrc(tag, base);
+    const raw = `${attr(tag, "src")} ${attr(tag, "data-src")} ${attr(tag, "data-lazy-src")} ${attr(tag, "srcset")}`;
+    const where = (() => { try { const u = new URL(src); return u.hostname === base.hostname ? u.pathname : u.toString(); } catch { return src; } })();
+    const hint = `${where} ${raw.replace(/https?:\/\/[^/\s]+/gi, "")} ${attr(tag, "alt")} ${attr(tag, "class")} ${attr(tag, "id")}${homeImgs.has(tag) ? " logo" : ""}${/brand|site-?title|custom-logo|navbar-brand/i.test(attr(tag, "class")) ? " logo" : ""}${name.length > 3 && (() => { try { return new URL(src).pathname.toLowerCase().includes(name); } catch { return false; } })() ? " logo" : ""}`;
     if (!/logo/i.test(hint) || /\b(wix|squarespace|godaddy|weebly|wordpress|powered by)\b/i.test(attr(tag, "alt"))) continue;
     // Badges real estate sites carry next to their own logo: REALTOR®, Equal Housing, MLS, the brokerage's mark.
-    if (/realtor|equal.?housing|\bmls\b|keller.?williams|\bkw[-_ ]|re.?max|coldwell|century.?21|exp.?realty|sotheby|berkshire|compass|bbb|zillow|trulia/i.test(hint)) continue;
-    logo = imageUrl(src, base);
-    if (logo && builderIcon(logo)) logo = "";
-    if (logo) break;
+    if (/realtor|equal.?housing|\bmls\b|keller.?williams|\bkw[-_ ]|re.?max|coldwell|century.?21|exp.?realty|sotheby|berkshire|compass|bbb|zillow|trulia|houzz|hia\b|master.?builders/i.test(hint)) continue;
+    add(src);
+    if (found.length >= 4) break;
   }
-  // Else the touch icon a site gives phones: a square logo at a good size (not the builder's own icon).
-  if (!logo) for (const tag of tags("link")) {
-    if (/apple-touch-icon/i.test(attr(tag, "rel"))) { logo = imageUrl(attr(tag, "href"), base); if (logo && builderIcon(logo)) logo = ""; if (logo) break; }
-  }
+  for (const svg of homeSvgs.slice(0, 1)) found.push(svg);
+  for (const tag of tags("link")) if (/apple-touch-icon/i.test(attr(tag, "rel"))) { add(imageUrl(attr(tag, "href"), base)); break; }
+  return found;
+}
+
+export function brandFromHtml(html: string, base: URL): Brand {
+  const head = html.slice(0, 600_000);
+  const tags = (name: string) => head.match(new RegExp(`<${name}\\b[^>]*>`, "gi")) || [];
+  const logo = logoCandidates(html, base).find(c => !c.startsWith("<")) || "";
   let color = "";
   for (const tag of tags("meta")) {
     if (/^(theme-color|msapplication-tilecolor)$/i.test(attr(tag, "name"))) {
@@ -162,20 +187,44 @@ export async function logoLook(address: string, get: Fetch = fetch, decode: Deco
 
 type LogoImage = { tone: "light" | "dark"; opaque: boolean; data: Buffer; type: string };
 /** The logo's bytes and look (public addresses only); null when it can't be seen, "unknown" when it can't be read here. */
-export async function logoImage(address: string, get: Fetch = fetch, decode: Decode = sharpDecode): Promise<LogoImage | null | "unknown"> {
+const TYPE_BY_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", svg: "image/svg+xml", gif: "image/gif" };
+
+/** What the bytes are, from the server's type or else the file itself (many servers send SVG as text/xml). */
+function imageType(header: string, data: Buffer, address: string): string {
+  const said = header.split(";")[0].trim().toLowerCase();
+  if (Object.values(TYPE_BY_EXT).includes(said)) return said;
+  if (said === "image/jpg") return "image/jpeg";
+  const start = data.subarray(0, 300).toString("latin1");
+  if (start.startsWith("\x89PNG")) return "image/png";
+  if (start.startsWith("\xff\xd8")) return "image/jpeg";
+  if (start.startsWith("RIFF") && start.slice(8, 12) === "WEBP") return "image/webp";
+  if (start.startsWith("GIF8")) return "image/gif";
+  if (/<svg\b/i.test(data.subarray(0, 4000).toString("utf8"))) return "image/svg+xml";
+  return TYPE_BY_EXT[(address.match(/\.(png|jpe?g|webp|svg|gif)(\?|$)/i)?.[1] || "").toLowerCase()] && /^image\//.test(said) ? TYPE_BY_EXT[address.match(/\.(png|jpe?g|webp|svg|gif)(\?|$)/i)![1].toLowerCase()] : "";
+}
+
+/** How a logo's own bytes look (an inline <svg> logo comes as its markup). */
+export async function judgeLogo(data: Buffer, type: string, decode: Decode = sharpDecode): Promise<LogoImage | null | "unknown"> {
+  if (data.length < 60 || data.length > 5 * 1024 * 1024 || !type) return null;
+  const pixels = await decode(data);
+  if (!pixels) return "unknown";
+  const tone = logoTone(pixels);
+  return tone ? { tone, opaque: logoOpaque(pixels), data, type } : null;
+}
+
+export async function logoImage(address: string, get: Fetch = fetch, decode: Decode = sharpDecode, page?: string): Promise<LogoImage | null | "unknown"> {
   if (builderIcon(address)) return null;
   try {
     let url = await publicUrl(address);
     for (let hop = 0; hop < 3; hop++) {
-      const response = await get(url, { redirect: "manual", signal: AbortSignal.timeout(10000), headers: { "User-Agent": "LeadHunter/1.0 (demo logo)", Accept: "image/*" } });
+      // Like a browser showing their page: some sites refuse images to other sites or to unknown programs.
+      const response = await get(url, { redirect: "manual", signal: AbortSignal.timeout(10000), headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 LeadHunter/1.0",
+        Accept: "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", ...(page ? { Referer: page } : {}) } });
       if (response.status >= 300 && response.status < 400 && response.headers.get("location")) { url = await publicUrl(new URL(String(response.headers.get("location")), url).toString()); continue; }
-      if (!response.ok || !/^image\//.test(String(response.headers.get("content-type")))) return null;
+      if (!response.ok || /text\/html/i.test(String(response.headers.get("content-type")))) return null;
       const data = Buffer.from(await response.arrayBuffer());
-      if (data.length < 60 || data.length > 5 * 1024 * 1024) return null;
-      const pixels = await decode(data);
-      if (!pixels) return "unknown";
-      const tone = logoTone(pixels);
-      return tone ? { tone, opaque: logoOpaque(pixels), data, type: String(response.headers.get("content-type")).split(";")[0].trim().toLowerCase() } : null;
+      return judgeLogo(data, imageType(String(response.headers.get("content-type") || ""), data, url.toString()), decode);
     }
     return null;
   } catch {
@@ -196,19 +245,29 @@ export async function siteBrand(website: string, get: Fetch = fetch, decode?: De
   try {
     let page = await getPage(website, get).catch(() => null);
     if (!page && !/^http:\/\//i.test(website)) page = await getPage(`http://${website.replace(/^https?:\/\//i, "")}`, get).catch(() => null);
-    const brand = page ? brandFromHtml(page.html, page.url) : {};
-    if (brand.logo) {
-      // Only keep a logo that loads and can be seen; otherwise the page shows the letter badge.
-      let found = await logoImage(brand.logo, get, decode);
-      if (!found && /^https:/i.test(brand.logo) && page?.url.protocol === "http:") found = await logoImage(brand.logo.replace(/^https:/i, "http:"), get, decode);
-      if (!found) delete brand.logo;
-      else if (found !== "unknown") {
-        Object.assign(brand, { logo_tone: found.tone, logo_opaque: found.opaque });
-        const kept = store ? await store(found.data, found.type).catch(() => "") : "";
-        if (kept) Object.assign(brand, { logo_source: brand.logo, logo: kept });
-        else if (!/^https:/i.test(brand.logo)) delete brand.logo; // an http logo can't be shown on the demo's https page
+    const brand: Brand = page ? brandFromHtml(page.html, page.url) : {};
+    delete brand.logo;
+    // Try each likely logo in turn (the first may be a tiny or broken copy); keep the first that shows.
+    for (const candidate of page ? logoCandidates(page.html, page.url) : []) {
+      let found: LogoImage | null | "unknown";
+      if (candidate.startsWith("<")) {
+        const svg = candidate.includes("xmlns") ? candidate : candidate.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+        found = await judgeLogo(Buffer.from(svg), "image/svg+xml", decode || sharpDecode);
+        if (found === "unknown") found = null; // markup we can't check: never shown blind
+      } else {
+        found = await logoImage(candidate, get, decode, page!.url.toString());
+        if (!found && /^https:/i.test(candidate) && page!.url.protocol === "http:") found = await logoImage(candidate.replace(/^https:/i, "http:"), get, decode, page!.url.toString());
       }
-      if (brand.logo && !brand.logo_tone) { if (!/^https:/i.test(brand.logo)) delete brand.logo; }
+      if (!found) continue;
+      if (found === "unknown") {
+        if (/^https:/i.test(candidate)) { brand.logo = candidate; break; } // shown as is; the page falls back to the letter if it breaks
+        continue;
+      }
+      const kept = store ? await store(found.data, found.type).catch(() => "") : "";
+      const shown = kept || (/^https:/i.test(candidate) ? candidate : "");
+      if (!shown) continue; // an http logo can't be shown on the demo's https page without a copy
+      Object.assign(brand, { logo: shown, logo_tone: found.tone, logo_opaque: found.opaque, ...(kept && !candidate.startsWith("<") ? { logo_source: candidate } : {}) });
+      break;
     }
     if (!brand.logo) { delete brand.logo_tone; delete brand.logo_opaque; }
     return brand;

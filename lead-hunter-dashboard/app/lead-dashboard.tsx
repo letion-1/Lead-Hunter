@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import LeadReviewControls from "./lead-review-controls";
+import { DemoLine, DemoPanel, useDemos } from "./components/make-demo";
 import WorkspaceSidebar from "./components/workspace-sidebar";
 import { statusLabel, statusTone } from "./components/status-labels";
 import { isJunkEmail, matchesWebsite, usableEmails } from "./lib/email-quality";
@@ -170,6 +171,7 @@ function deriveNextStep(lead: Lead): { label: string; href: string } {
 
 export default function Dashboard({ leads: allLeads, error }: Props) {
   const router = useRouter();
+  const demos = useDemos();
   // One search's batch: ?from=&to= (a client search's start and end) or ?job= (one Discover import).
   const params = useSearchParams();
   const batch = useMemo(() => {
@@ -427,7 +429,8 @@ export default function Dashboard({ leads: allLeads, error }: Props) {
                       : <button type="button" className="table-company pros-find-email" onClick={() => { selectLead(lead.lead_number); setTab("contacts"); }}>Find email</button>}
                       {emails.length > 0 && <span className="table-subline">{isVerifiedEmail(emails[0]) ? <span className="email-verified-note">✓ on their own website</span> : "check this address"}</span>}</td>
                     <td><span className={`status-pill status-${st.tone}`}>{st.label}</span></td>
-                    <td className="pros-next"><a href={next.href} className="table-next" aria-label={`${next.label} for ${lead.company}`}>{next.label} →</a></td>
+                    <td className="pros-next"><a href={next.href} className="table-next" aria-label={`${next.label} for ${lead.company}`}>{next.label} →</a>
+                      {!isRejected(lead) && <DemoLine lead={lead.lead_number} company={lead.company} state={demos} />}</td>
                   </tr>;
                 })}</tbody>
               </table>}
@@ -460,6 +463,7 @@ export default function Dashboard({ leads: allLeads, error }: Props) {
           <a className="button-primary" href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Open AI Research →</a>
           <a className="button-secondary" href={`/proposals?lead=${encodeURIComponent(selected.lead_number)}`}>Proposal Studio</a>
         </div>
+        {!isRejected(selected) && <div className="drawer-demo"><DemoPanel lead={selected.lead_number} state={demos} /></div>}
         <div className="drawer-summary">
           <div><span>Research stage</span><strong>{statusLabel(selected.review_status)}</strong></div>
           <div><span>Decision</span><strong>{statusLabel(selected.human_decision || "PENDING")}</strong></div>

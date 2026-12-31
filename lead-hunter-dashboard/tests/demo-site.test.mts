@@ -113,9 +113,20 @@ describe("making, approving and showing a demo", () => {
 
     const listed = (await web.websiteLeads()).find(l => l.lead_number === LEAD)!;
     assert.equal(listed.demo?.status, "DRAFT");
+    assert.deepEqual(await demo.demoStatuses(), { [LEAD]: { slug: built.slug, status: "DRAFT" } }, "what Prospects and Outreach show");
 
     await demo.deleteDemo(LEAD);
     assert.equal(await demo.demoFor(LEAD), null);
+  });
+
+  test("a franchise office is on Websites only once you made a demo for it", async () => {
+    const office = { ...lead, lead_number: "FRANCHISE-1", company: "Compass", website: "https://www.compass.com/", category: "Real estate agency", phone: "", email: "" };
+    await db.insertImportedProspects([office]);
+    const find = async () => (await web.websiteLeads()).find(l => l.lead_number === "FRANCHISE-1");
+    assert.equal(await find(), undefined);
+    await demo.buildDemo("FRANCHISE-1", "", (() => { throw new Error("no network"); }) as unknown as typeof fetch);
+    assert.equal((await find())?.franchise, true, "flagged, so the page shows it in a search and not in the lists");
+    await demo.deleteDemo("FRANCHISE-1");
   });
 
   test("Unsplash photos: their image server only, credited, use counted", async () => {

@@ -192,8 +192,8 @@ export function renderDemo(content: DemoContent, options: { language: Language; 
   const faq = content.faq || [];
   const credits = content.photos.filter(p => p.credit);
   const ratingPill = content.rating ? `<div class="rating"><span class="stars" aria-hidden="true">★★★★★</span><strong>${esc(content.rating)}</strong><span>${content.reviews ? `${esc(content.reviews)} ${w.reviews}` : w.reviews}</span></div>` : "";
-  const heroWords = `<span class="chip"><b aria-hidden="true"></b>${esc(content.tagline)}</span>
-    <h1>${splitWords(content.headline)}</h1>
+  // No small label above the headline (you asked to drop it): the headline opens the page.
+  const heroWords = `<h1>${splitWords(content.headline)}</h1>
     <p class="lede">${esc(content.intro)}</p>
     <div class="cta">${callButton("btn")}<a class="btn ghost" href="${esc(route)}" target="_blank" rel="noopener">${w.route}</a></div>`;
   // Your own hero video: its still shows at once (and stays for data saver, slow connections,

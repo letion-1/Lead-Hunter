@@ -2,7 +2,7 @@
 // Nothing here sends an email or contacts the business.
 import { currentTenant } from "../../../lib/tenant";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../../lib/local-request";
-import { agencyName, approveDemo, buildDemo, contentHash, deleteDemo, demoFor, liveContent, unpublishDemo } from "../../../lib/demo-site";
+import { agencyName, approveDemo, buildDemo, contentHash, deleteDemo, demoFor, demoStatuses, liveContent, unpublishDemo } from "../../../lib/demo-site";
 import { renderDemo } from "../../../lib/demo-render";
 import { setting } from "../../../lib/settings";
 import { bookingLink } from "../../../lib/website-email";
@@ -11,10 +11,14 @@ export const maxDuration = 60;
 const LEAD = /^[A-Za-z0-9-]{1,40}$/;
 const noStore = { "Cache-Control": "no-store" };
 
-/** ?preview=<lead>: the draft as the owner would see it, for the signed-in person only. */
+/** ?preview=<lead>: the draft as the owner would see it, for the signed-in person only. Without it: which leads have a demo. */
 export async function GET(request: Request) {
   if (!(await isLocalRequest(request))) return localOnly();
-  const lead = new URL(request.url).searchParams.get("preview") || "";
+  const lead = new URL(request.url).searchParams.get("preview");
+  if (lead === null) {
+    try { return Response.json({ demos: await demoStatuses() }, { headers: noStore }); }
+    catch (error) { console.error("Demo list failed", error); return Response.json({ error: "Could not load the demo websites." }, { status: 500 }); }
+  }
   if (!LEAD.test(lead)) return Response.json({ error: "Choose a business." }, { status: 400 });
   const demo = await demoFor(lead);
   if (!demo) return new Response("No demo yet.", { status: 404 });

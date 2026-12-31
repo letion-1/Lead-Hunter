@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { showOnPhone } from "../components/show-on-phone";
+import { DemoPanel, useDemos } from "../components/make-demo";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { statusLabel, statusTone } from "../components/status-labels";
 import SendPanel from "../components/send-panel";
@@ -86,6 +87,7 @@ export default function ProposalPage() {
   const [focusMode, setFocusMode] = useState(false);
   const [approvalHistory, setApprovalHistory] = useState<ApprovalEvent[]>([]);
   const firstLoad = useRef(true);
+  const demos = useDemos();
   // Several leads ticked: write, approve and send them in one go.
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [confirmStep, setConfirmStep] = useState<"" | "approve" | "send">("");
@@ -453,6 +455,8 @@ export default function ProposalPage() {
             </div>
             <h2>{selected.company}</h2>
             <div className="profile-actions"><a className="button-secondary" href={`/research?lead=${encodeURIComponent(selected.lead_number)}`}>Inspect source research</a><a className="button-quiet" href={`/?lead=${encodeURIComponent(selected.lead_number)}`}>Prospect profile</a></div>
+            {selected.human_decision !== "REJECTED" && <DemoPanel lead={selected.lead_number} state={demos}
+              note={selected.draft?.evidence_hash?.startsWith("demo:") ? "" : "The email with the demo link is written on Websites. The one below does not mention the demo."} />}
             {websiteMatches.length > 0 && <div className="proposal-warning" role="note">
               <strong>Possible matching record on the same website</strong>
               <p>This prospect may be listed more than once. Each record keeps its own research, decisions and proposal. Nothing has been merged.</p>

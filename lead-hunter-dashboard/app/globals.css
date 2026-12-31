@@ -845,7 +845,7 @@ blockquote{margin:0;border-left:3px solid var(--accent);padding:14px 16px;backgr
 .pros-caret{display:inline-block;width:12px;transition:transform .15s;color:var(--text-2)}.pros-caret.open{transform:rotate(90deg)}
 .pros-table{table-layout:fixed}
 .pros-table td:first-child{width:auto;min-width:0}
-.pros-table .c-check{width:50px}.pros-table .c-name{width:30%}.pros-table .c-site{width:17%}.pros-table .c-mail{width:22%}.pros-table .c-status{width:14%}
+.pros-table .c-check{width:50px}.pros-table .c-name{width:27%}.pros-table .c-site{width:17%}.pros-table .c-mail{width:22%}.pros-table .c-status{width:14%}
 .pros-table td{overflow-wrap:anywhere}
 .pros-table td{padding-top:12px;padding-bottom:12px}
 .pros-table .pros-check{padding-left:18px;padding-right:0}
@@ -1173,6 +1173,7 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
   .pros-table td:nth-child(4){grid-area:2/2/3/4;padding:4px 0}
   .pros-table td:nth-child(5){grid-area:4/2}
   .pros-table td:nth-child(6){grid-area:4/3}
+  .pros-table .pros-next{display:flex;flex-direction:column;align-items:flex-end}.pros-table .demo-line{margin-top:0;white-space:nowrap}
   .pros-table .table-site{max-width:100%}
   .main .pros-table .table-company{font-size:16px;min-height:32px}
   .main .pros-table .pros-find-email{font-size:15px;min-height:44px;color:var(--accent-text)}
@@ -1196,6 +1197,13 @@ a.metric-link:hover{transform:translateY(-1px);border-color:var(--accent-line)}
 .web-search-log li{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;border-top:1px solid var(--line, rgba(0,0,0,.08));padding-top:4px}
 .web-new{background:#e7f6ec;color:#1d6b3a;margin-right:6px}
 .web-fresh{margin:0 0 10px}
+.web-find{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:6px 0 12px;scroll-margin-top:16px}
+.web-find input{flex:0 1 360px;min-width:0;width:100%}
+.demo-line{display:inline-block;margin-top:6px;font-size:12.5px}
+.demo-panel{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 16px;padding:12px 14px;border:1px solid var(--hairline);border-radius:var(--r-sm);background:var(--glass-sunken)}
+.demo-panel small{flex-basis:100%}
+.drawer-demo{padding:0 24px}
+.demo-error{color:var(--danger)}
 .web-scope{margin-bottom:-6px}
 .web-scope-step{align-self:center;font-size:13px}
 .web-tick{display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}

@@ -139,6 +139,8 @@ export function websiteNeed(lead: { website?: string; review_count?: string; rev
 // ------------------------------------------------------------------ the list
 
 export type WebsiteLead = {
+  /** A big franchise's office: here only because you made a demo for it, so the page shows it in a search and not in the lists. */
+  franchise: boolean;
   lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
   google_maps: string; review_count: string; review_rating: string; created_at: string; discovery_job_id: string;
   contacted: boolean; reached: boolean; need: Need; speed: SpeedCheck | null; researched_at: string;
@@ -178,15 +180,17 @@ export async function websiteLeads(): Promise<WebsiteLead[]> {
   }));
   const sent = new Set(contacted.map(r => r.lead_number));
   const reached = new Set(deals.map(r => r.lead_number));
-  // Offices of big real estate franchises can't replace the corporate website: left out (unless you already emailed them).
-  const leads = rows.filter(row => sent.has(row.lead_number) || !isFranchiseOffice(row, row.address || "")).map(row => {
+  // Offices of big real estate franchises can't replace the corporate website: left out (unless you already emailed them
+  // or made a demo for one from Prospects or Outreach).
+  const leads = rows.map(row => ({ row, franchise: !sent.has(row.lead_number) && isFranchiseOffice(row, row.address || "") }))
+    .filter(({ row, franchise }) => !franchise || demos[row.lead_number]).map(({ row, franchise }) => {
     const stored = facts.get(row.lead_number) ?? null;
     // Research of an older address does not count (the business changed its website since).
     const fact = stored && (stored.website === undefined || (stored.website || "") === (row.website || "")) ? stored : null;
     // A speed check of an address the business no longer lists does not count.
     const speed = speeds[row.lead_number] && speeds[row.lead_number].website === (row.website || "") ? speeds[row.lead_number] : null;
     return {
-      lead_number: row.lead_number, company: row.company, website: row.website || "", phone: row.phone || "", email: row.email || "",
+      franchise, lead_number: row.lead_number, company: row.company, website: row.website || "", phone: row.phone || "", email: row.email || "",
       category: row.category || "", address: row.address || "", google_maps: row.google_maps || "", review_count: row.review_count || "",
       review_rating: row.review_rating || "", created_at: row.created_at || "", discovery_job_id: row.discovery_job_id || "",
       contacted: sent.has(row.lead_number), reached: reached.has(row.lead_number), need: websiteNeed(row, fact, speed), speed, researched_at: fact?.updated_at || "",

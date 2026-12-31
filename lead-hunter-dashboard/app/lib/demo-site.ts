@@ -680,6 +680,12 @@ export async function allDemos(): Promise<Record<string, DemoListing>> {
   return out;
 }
 
+/** Only which leads have a demo and whether it is public (allDemos also reads every demo's content). */
+export async function demoStatuses(): Promise<Record<string, Pick<DemoRow, "slug" | "status">>> {
+  const rows = await database().all<Pick<DemoRow, "lead_number" | "slug" | "status">>("SELECT lead_number, slug, status FROM demo_sites");
+  return Object.fromEntries(rows.map(({ lead_number, slug, status }) => [lead_number, { slug, status }]));
+}
+
 export function slugFor(name: string): string {
   const words = name.normalize("NFKD").replace(/\p{Mn}/gu, "").toLowerCase().replace(/ß/g, "ss").replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
   return `${words || "demo"}-${randomBytes(3).toString("hex").slice(0, 5)}`;

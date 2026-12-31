@@ -3,7 +3,7 @@
 // Websites service: find local businesses that need a new website, rank them, make a demo
 // website for each, and write the website email that links it. Separate from AI video.
 // Nothing is sent from this page: emails wait on Outreach for a person to approve them.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import PhoneFold from "../components/phone-fold";
 import HeroVideos from "./hero-videos";
@@ -16,7 +16,7 @@ type Need = {
 };
 type Speed = { method: "pagespeed" | "basic"; status: "ok" | "failed"; mobile_score: number | null; load_seconds: number | null; detail: string; checked_at: string };
 type Lead = {
-  lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
+  franchise?: boolean; lead_number: string; company: string; website: string; phone: string; email: string; category: string; address: string;
   google_maps: string; review_count: string; review_rating: string; created_at?: string; contacted: boolean; reached?: boolean; need: Need; speed: Speed | null;
   demo: { slug: string; status: "DRAFT" | "APPROVED"; source: "ai" | "template"; views: number; last_viewed_at: string; updated_at: string; hero: "video" | "ai" | "stock" | "none"; hero_issue: string } | null;
 };
@@ -66,6 +66,8 @@ function cityOf(address: string): string {
   if (state > 0) return parts[state - 1];
   return parts.length >= 2 ? parts[parts.length - 2].replace(/\b[A-Z]{2}\s*\d{5}(-\d{4})?\b/, "").replace(/\s+[A-Z0-9]{2,4}\s?[A-Z0-9]{3}$/, "").trim() : "";
 }
+/** Lower case, accents and punctuation gone, so "cafe muller" finds "Café Müller". */
+const plainText = (value: string) => value.normalize("NFKD").replace(/\p{Mn}/gu, "").toLowerCase().replace(/ß/g, "ss").replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const post = async (body: object, url = "/api/websites") => {
   const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-intrigue-local": "1" }, body: JSON.stringify(body) });
   const json = await response.json().catch(() => ({}));
@@ -85,6 +87,12 @@ export default function WebsitesPage() {
   const [ticked, setTicked] = useState<string[]>([]);
   const [shown, setShown] = useState(SHOW_STEP);
   const [industry, setIndustry] = useState("");
+  // Finding one business looks through all of them, whatever the filters say.
+  const [search, setSearch] = useState("");
+  // Opened from Prospects or Outreach (?lead=): show just that business.
+  const [only, setOnly] = useState("");
+  const linkRead = useRef(false);
+  const listTop = useRef<HTMLDivElement>(null);
 
   // Search form
   const [countries, setCountries] = useState<string[]>(["Germany"]);
@@ -127,11 +135,15 @@ export default function WebsitesPage() {
       .then(async response => {
         const json = await response.json();
         if (!response.ok) throw new Error(json.error || "Could not load the Websites list.");
-        if (active) { setData(json); setError(""); }
+        if (!active) return;
+        setData(json); setError("");
+        if (!linkRead.current) { linkRead.current = true; setOnly(new URLSearchParams(window.location.search).get("lead") || ""); }
       })
       .catch(e => { if (active) setError(e instanceof Error ? e.message : String(e)); });
     return () => { active = false; };
   }, [tick]);
+
+  useEffect(() => { if (only) listTop.current?.scrollIntoView({ block: "start" }); }, [only]);
 
   const busy = Boolean(data?.huntActive || data?.research?.status === "running");
   useEffect(() => {
@@ -192,19 +204,21 @@ export default function WebsitesPage() {
   const english = ENGLISH.test(countries[0] || "");
   const several = countries.length > 1;
   const suggestions = data ? (english ? data.trades.en : data.trades.de) : [];
+  // The lists leave out franchise offices; a search still finds the ones you made a demo for.
+  const listed = useMemo(() => (data?.leads || []).filter(lead => !lead.franchise), [data]);
   const industries = useMemo(() => {
     const count = new Map<string, number>();
-    for (const lead of data?.leads || []) if (lead.category) count.set(lead.category, (count.get(lead.category) || 0) + 1);
+    for (const lead of listed) if (lead.category) count.set(lead.category, (count.get(lead.category) || 0) + 1);
     return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  }, [data]);
+  }, [listed]);
   // "This search": only the businesses the last search added (a minute or two of slack: the PC's clock may be off).
   const since = data?.hunt?.startedAt ? new Date(Date.parse(data.hunt.startedAt) - 2 * 60_000).toISOString() : "";
   const fromSearch = (lead: Lead) => Boolean(since && lead.created_at && lead.created_at >= since);
   const searchOnly = scope === "search" && Boolean(since);
-  const leads = useMemo(() => (data?.leads || []).filter(lead => !(hideContacted && (lead.contacted || lead.reached)) && (!industry || lead.category === industry)
+  const leads = useMemo(() => listed.filter(lead => !(hideContacted && (lead.contacted || lead.reached)) && (!industry || lead.category === industry)
     && (!searchOnly || fromSearch(lead))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, hideContacted, industry, searchOnly, since]);
+    [listed, hideContacted, industry, searchOnly, since]);
   // The easiest wins to email: a website of their own with real problems, and an address to write to.
   // Ranked by how weak the site is, with a nudge for businesses that look able to pay.
   const ready = useMemo(() => leads.filter(l => OWN_KINDS.has(l.need.kind) && (l.need.score ?? 0) >= READY_SCORE && Boolean(data?.emails?.[l.lead_number]?.address))
@@ -217,7 +231,20 @@ export default function WebsitesPage() {
     low: leads.filter(l => l.need.level === "low").length,
     unknown: leads.filter(l => l.need.level === "unknown").length,
   }), [leads]);
-  const list = useMemo(() => tab === "ready" ? ready : tab === "all" ? leads : leads.filter(l => l.need.level === tab), [leads, ready, tab]);
+  const words = useMemo(() => plainText(search).split(" ").filter(Boolean), [search]);
+  const finding = Boolean(only || words.length);
+  const found = useMemo(() => {
+    if (only) return (data?.leads || []).filter(l => l.lead_number === only);
+    if (!words.length) return [];
+    const hits = (data?.leads || []).map(l => {
+      const name = plainText(l.company);
+      const all = `${name} ${plainText(l.website)} ${plainText(`${l.email} ${data?.emails?.[l.lead_number]?.address || ""}`)}`;
+      return { l, name: words.every(w => name.includes(w)), all: words.every(w => all.includes(w)) };
+    });
+    // Matches on the name first, then on the website or email address.
+    return [...hits.filter(h => h.name), ...hits.filter(h => !h.name && h.all)].map(h => h.l);
+  }, [data, only, words]);
+  const list = useMemo(() => finding ? found : tab === "ready" ? ready : tab === "all" ? leads : leads.filter(l => l.need.level === tab), [finding, found, leads, ready, tab]);
   const toResearch = useMemo(() => leads.filter(l => l.need.next === "research").map(l => l.lead_number), [leads]);
   const toSpeed = useMemo(() => leads.filter(l => l.need.next === "speed" && l.need.level !== "high").slice(0, 30).map(l => l.lead_number), [leads]);
   const speedRunning = speedQueue.length > 0;
@@ -229,11 +256,11 @@ export default function WebsitesPage() {
   const writing = mailQueue[0] || "";
   const mailOf = (lead: string): MailState => data?.emails?.[lead] || { address: "", draft: "", other: false, current: false, hash: "" };
   // Published demo, an address, not emailed, and no website email yet (or one whose demo changed since).
-  const mailCandidates = useMemo(() => leads.filter(l => {
+  const mailReady = useMemo(() => new Set((data?.leads || []).filter(l => {
     const m = data?.emails?.[l.lead_number];
     return l.demo?.status === "APPROVED" && !l.contacted && m?.address && (!m.draft || (m.draft === "DRAFT" && !m.current));
-  }).map(l => l.lead_number), [leads, data]);
-  const mailReady = useMemo(() => new Set(mailCandidates), [mailCandidates]);
+  }).map(l => l.lead_number)), [data]);
+  const mailCandidates = useMemo(() => leads.map(l => l.lead_number).filter(lead => mailReady.has(lead)), [leads, mailReady]);
   const waiting = useMemo(() => Object.values(data?.emails || {}).filter(m => m.draft && m.current).length, [data]);
   const newRequests = (data?.requests || []).filter(r => r.status === "new");
   const companyOf = (lead: string) => data?.leads.find(l => l.lead_number === lead)?.company || "A business";
@@ -315,7 +342,7 @@ export default function WebsitesPage() {
   const isNew = fromSearch;
   const listReady = list.filter(l => mailReady.has(l.lead_number)).map(l => l.lead_number);
   // Where the businesses from the last search ended up, so a short list is explained.
-  const fresh = (data?.leads || []).filter(isNew);
+  const fresh = listed.filter(isNew);
   const readySet = new Set(ready.map(l => l.lead_number));
   // Each business counted once: here, no website of their own, no email, not checked yet, or a website that looks fine.
   const freshSplit = { ready: 0, noSite: 0, noEmail: 0, unchecked: 0, fine: 0 };
@@ -500,14 +527,22 @@ export default function WebsitesPage() {
       </section>
       </PhoneFold>
 
-      {since && <div className="opp-filters web-scope" role="toolbar" aria-label="Which businesses">
+      <div className="web-find" role="search" ref={listTop}>
+        <input type="search" aria-label="Find a business by name" placeholder="Find a business by name" value={search} maxLength={120}
+          onChange={e => { setSearch(e.target.value); setOnly(""); setShown(SHOW_STEP); }}/>
+        {finding && <>
+          <span className="muted" role="status">{!data ? "" : only ? (found.length ? `Showing only ${found[0].company}` : "This business is not on the Websites list") : `${found.length} found in all your businesses`}</span>
+          <button type="button" className="button-quiet" onClick={() => { setSearch(""); setOnly(""); setShown(SHOW_STEP); }}>Show the full list</button>
+        </>}
+      </div>
+      {!finding && since && <div className="opp-filters web-scope" role="toolbar" aria-label="Which businesses">
         <button type="button" className={scope === "search" ? "active" : ""} onClick={() => { setScope("search"); setShown(SHOW_STEP); }}>
           Last search{hunt?.searches?.length ? `: ${[...new Set(hunt.searches.map(s => s.industry))].join(", ")}` : ""} ({fresh.length})
         </button>
-        <button type="button" className={scope === "all" ? "active" : ""} onClick={() => { setScope("all"); setShown(SHOW_STEP); }}>All your businesses ({data?.leads.length || 0})</button>
+        <button type="button" className={scope === "all" ? "active" : ""} onClick={() => { setScope("all"); setShown(SHOW_STEP); }}>All your businesses ({listed.length})</button>
         {data?.huntActive && hunt?.step && <span className="muted web-scope-step" role="status">Now: {hunt.step}</span>}
       </div>}
-      <div className="opp-filters" role="toolbar" aria-label="Filter">
+      {!finding && <div className="opp-filters" role="toolbar" aria-label="Filter">
         {(["ready", "high", "medium", "unknown", "all"] as Tab[]).map(value => <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => { setTab(value); setShown(SHOW_STEP); }}>
           {value === "all" ? "All" : value === "ready" ? `${READY_LABEL} (${ready.length})` : LEVEL_LABEL[value]}
         </button>)}
@@ -518,9 +553,9 @@ export default function WebsitesPage() {
           </select>
         </label>
         <label className="opp-check web-hide"><input type="checkbox" checked={hideContacted} onChange={e => setHideContacted(e.target.checked)}/> Hide businesses you already contacted</label>
-      </div>
+      </div>}
 
-      {tab === "ready" && fresh.length > 0 && <p className="muted web-fresh" role="status">
+      {!finding && tab === "ready" && fresh.length > 0 && <p className="muted web-fresh" role="status">
         The last search added {fresh.length} {fresh.length === 1 ? "business" : "businesses"}: {[
           `${freshSplit.ready} here`,
           freshSplit.unchecked ? `${freshSplit.unchecked} not checked yet` : "",
@@ -538,7 +573,8 @@ export default function WebsitesPage() {
         <small className="muted">They wait on <a href="/proposals?filter=WEBSITE">Outreach</a>, where you approve and send them.</small>
       </div>}
       {!data ? <p className="empty">Loading…</p> : list.length === 0 ? <p className="empty">
-        {searchOnly && data?.huntActive ? "The search is still running. Businesses show up here city by city, once their websites are checked."
+        {finding ? "No business found. Rejected leads and offices of big franchises (such as RE/MAX or Coldwell Banker) are not listed here; look for them on Prospects."
+          : searchOnly && data?.huntActive ? "The search is still running. Businesses show up here city by city, once their websites are checked."
           : tab === "ready" ? (readyUnchecked
           ? `No business here yet. ${readyUnchecked} with a website and an email ${readyUnchecked === 1 ? "is" : "are"} not checked yet: press "Check websites" above.`
           : "No business with an old website and an email yet. Find businesses above with \"Has a website and an email\", then check their websites.")

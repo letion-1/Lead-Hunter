@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { usePolling } from "../components/use-polling";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import AiSearchPlanner from "./ai-search-planner"; // INTRIGUE_AI_SEARCH_ROUTER_V1
 import AskBox from "../components/ask-box";
@@ -63,11 +64,10 @@ export default function DiscoveryPage() {
     }
   }, []);
 
-  useEffect(() => {
-    void load();
-    const interval = setInterval(() => { void load(); }, 4000);
-    return () => clearInterval(interval);
-  }, [load]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- first load from the server
+  useEffect(() => { void load(); }, [load]);
+  // A finished search doesn't change any more, so only a running one is looked at again.
+  usePolling(job?.status === "running", 5000, () => void load());
 
   async function cancel() {
     if (!window.confirm("Cancel this search? You can start a new one right away.")) return;

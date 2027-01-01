@@ -24,6 +24,7 @@ import path from "node:path";
 import { readCampaign } from "./ads-store";
 import { askJson, imageKind } from "./lib/ads-ai";
 import { database, now, reviewerName } from "./lib/db";
+import { cachedRows } from "./lib/row-cache";
 import { diskPath, mediaExists, mediaToDisk, mediaType, readMedia, removeMedia, signedMediaUrl, uploadMedia } from "./lib/files";
 import { openJobs, startJob, stopJob, usesWorker } from "./lib/jobs";
 import { patiently } from "./lib/retry";
@@ -128,7 +129,7 @@ export async function listProjects(limit = 30): Promise<Project[]> {
 /** For the studio page: the newest videos and, separately, the newest quick items, so many quick ones never push a video off the page. Edits too. */
 export async function studioProjects(limit = 30): Promise<Project[]> {
   const rows = await Promise.all(["source NOT LIKE 'quick:%' AND source NOT LIKE 'edit:%' AND source NOT LIKE 'voice:%'", "source LIKE 'quick:%'", "source LIKE 'edit:%'"].map(which =>
-    database().all(`SELECT * FROM video_projects WHERE ${which} ORDER BY id DESC LIMIT ?`, [limit])));
+    cachedRows("video_projects", "id", { tail: `WHERE ${which} ORDER BY id DESC LIMIT ${Math.trunc(limit)}` })));
   return rows.flat().map(asProject).sort((a, b) => b.id - a.id);
 }
 /** The videos open in the Editing studio, newest first. */

@@ -123,6 +123,12 @@ export async function sendNextQueued(post: Fetch = fetch, at = Date.now()): Prom
   return { ...due, status, detail };
 }
 
+/** Is anything waiting, and is any of it due? A tiny question the worker asks before it loads the settings. */
+export async function queueWaits(at = Date.now()): Promise<"no" | "later" | "due"> {
+  const row = await database().get<{ next: string | null }>("SELECT MIN(not_before) AS next FROM send_queue WHERE status IN ('queued', 'sending')");
+  return !row?.next ? "no" : row.next <= iso(at) ? "due" : "later";
+}
+
 /** Send everything that is due now (the worker's loop), at most `max`. */
 export async function sendDue(post: Fetch = fetch, max = 5): Promise<number> {
   let sent = 0;

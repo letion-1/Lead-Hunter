@@ -87,6 +87,7 @@ export default function ProposalPage() {
   const [focusMode, setFocusMode] = useState(false);
   const [approvalHistory, setApprovalHistory] = useState<ApprovalEvent[]>([]);
   const firstLoad = useRef(true);
+  const missed = useRef(false);
   const demos = useDemos();
   // Several leads ticked: write, approve and send them in one go.
   const [ticked, setTicked] = useState<Set<string>>(new Set());
@@ -199,15 +200,26 @@ export default function ProposalPage() {
     if (!queue?.waiting.length) return;
     const timer = setInterval(() => {
       void (async () => {
-        if (nextDue && Date.parse(nextDue) <= Date.now()) {
+        const due = Boolean(nextDue) && Date.parse(nextDue) <= Date.now();
+        if (due) {
           await fetch("/api/send/bulk", { method: "POST", headers: bulkHeaders, body: JSON.stringify({ action: "process" }) });
-          await refresh().catch(() => undefined);
+          // In a background tab the emails still go out; the list itself is read again when you look.
+          if (document.hidden) missed.current = true; else await refresh().catch(() => undefined);
         }
-        await loadQueue();
+        if (!document.hidden || due) await loadQueue();
       })().catch(() => undefined);
     }, 15000);
     return () => clearInterval(timer);
   }, [queue?.waiting.length, nextDue]);
+  useEffect(() => {
+    const back = () => {
+      if (document.hidden || !missed.current) return;
+      missed.current = false;
+      void Promise.all([refresh(), loadQueue()]).catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, []);
 
   const tickedRows = (payload?.records || []).filter(row => ticked.has(row.lead_number));
   const queuedLeads = new Set((queue?.waiting || []).map(row => row.lead_number));

@@ -4,6 +4,7 @@
 // (Seedance), then join, caption, add music and upscale. Every paid step shows its price
 // first and only runs after you confirm it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePolling } from "../components/use-polling";
 import { MAX_CAPTION, quotedLyrics, shotCaption } from "../lib/video-captions";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 import { MAX_PHOTOS } from "../lib/video-presets";
@@ -435,11 +436,7 @@ export default function StudioPage() {
   const isQuick = (p: Project) => p.source.startsWith("quick:");
   const isEdit = (p: Project) => p.source.startsWith("edit:");
   const isShots = (p: Project) => !isQuick(p) && !isEdit(p);
-  useEffect(() => {
-    if (!working) return;
-    const timer = window.setTimeout(() => void load(), 6000);
-    return () => window.clearTimeout(timer);
-  }, [data, working, load]);
+  usePolling(Boolean(working), 8000, () => void load());
 
   async function create() {
     setBusy(true); setError(""); setNote("");

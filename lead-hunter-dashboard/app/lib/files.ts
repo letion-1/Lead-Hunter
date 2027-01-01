@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { database, now, workspaceDir } from "./db";
+import { known, remember } from "./row-cache";
 import { usePostgres } from "./sql";
 import { currentTenant } from "./tenant";
 
@@ -32,19 +33,23 @@ export async function readStored(rel: string): Promise<string | null> {
   if (!usePostgres()) {
     try { return await readFile(diskPath(rel), "utf8"); } catch { return null; }
   }
-  const row = await database().get<{ content: string }>("SELECT content FROM workspace_files WHERE path = ?", [clean(rel)]);
-  return row ? row.content : null;
+  return remember(`file:${clean(rel)}`, async () => {
+    const row = await database().get<{ content: string }>("SELECT content FROM workspace_files WHERE path = ?", [clean(rel)]);
+    return row ? row.content : null;
+  });
 }
 
 /** Write a text file of the current workspace (also to local disk, where workers need it). */
 export async function writeStored(rel: string, content: string): Promise<void> {
   if (!usePostgres()) { await writeDisk(rel, content); return; }
+  known(`file:${clean(rel)}`, content);
   await database().run(`INSERT INTO workspace_files (path, content, updated_at) VALUES (?, ?, ?)
     ON CONFLICT (path) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`, [clean(rel), content, now()]);
   try { await writeDisk(rel, content); } catch { /* read-only disk (Vercel): the table is the copy */ }
 }
 
 export async function removeStored(rel: string): Promise<void> {
+  known(`file:${clean(rel)}`, null);
   if (usePostgres()) await database().run("DELETE FROM workspace_files WHERE path = ?", [clean(rel)]);
   await rm(diskPath(rel), { force: true }).catch(() => undefined);
 }
@@ -156,12 +161,21 @@ export async function removeMedia(rel: string): Promise<void> {
   if (usePostgres() && storageReady()) await storage("DELETE", `object/${BUCKET()}/${objectPath(rel)}`).catch(() => undefined);
 }
 
+// The same link is given out again while most of its time is left, so a browser (and Supabase's
+// own cache) recognises a video it already has instead of downloading it under a new address.
+const links = new Map<string, { url: string; until: number }>();
+
 /**
  * Postgres mode: a link to a media file that works for a few hours without signing in,
  * for services that fetch a file themselves (video upscaling). Null in local mode.
+ * It works for at least three quarters of `seconds`.
  */
 export async function signedMediaUrl(rel: string, seconds = 3 * 3600): Promise<string | null> {
   if (!usePostgres() || !storageReady()) return null;
+  const id = `${objectPath(rel)}|${seconds}`;
+  const have = links.get(id);
+  if (have && have.until - Date.now() >= seconds * 750) return have.url;
+  const asked = Date.now();
   const response = await fetch(`${String(process.env.SUPABASE_URL).replace(/\/$/, "")}/storage/v1/object/sign/${BUCKET()}/${objectPath(rel)}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`, apikey: String(process.env.SUPABASE_SERVICE_ROLE_KEY), "Content-Type": "application/json" },
@@ -169,5 +183,9 @@ export async function signedMediaUrl(rel: string, seconds = 3 * 3600): Promise<s
   });
   if (!response.ok) return null;
   const json = await response.json().catch(() => ({})) as { signedURL?: string };
-  return json.signedURL ? `${String(process.env.SUPABASE_URL).replace(/\/$/, "")}/storage/v1${json.signedURL}` : null;
+  if (!json.signedURL) return null;
+  const url = `${String(process.env.SUPABASE_URL).replace(/\/$/, "")}/storage/v1${json.signedURL}`;
+  if (links.size > 2000) links.clear();
+  links.set(id, { url, until: asked + seconds * 1000 });
+  return url;
 }

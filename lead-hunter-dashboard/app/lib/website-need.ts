@@ -5,7 +5,7 @@
 // business (its listed website, the website research signals, its Google reviews) plus an
 // optional phone speed check, and turns that into a plain "needs a website" score with the
 // reasons, and a "can they pay?" hint. Nothing contacts the business.
-import { database, now } from "./db";
+import { database, listProspects, now, researchBriefs } from "./db";
 import { allDemos } from "./demo-site";
 import { isFranchiseOffice, requestedMarket } from "./hunt";
 import { setting } from "./settings";
@@ -162,11 +162,8 @@ export async function readSpeedChecks(): Promise<Record<string, SpeedCheck>> {
 export async function websiteLeads(): Promise<WebsiteLead[]> {
   const db = database();
   const [rows, research, speeds, contacted, demos, deals] = await Promise.all([
-    db.all<Record<string, string>>(
-      "SELECT p.lead_number, p.company, p.website, p.phone, p.email, p.category, p.address, p.google_maps, p.review_count, " +
-      "p.review_rating, p.created_at, p.discovery_job_id FROM prospects p LEFT JOIN reviews r ON r.lead_number = p.lead_number " +
-      "WHERE r.decision IS NULL OR r.decision <> 'REJECTED'"),
-    db.all<{ lead_number: string; data: string; updated_at: string }>("SELECT lead_number, data, updated_at FROM research_results"),
+    listProspects().then(all => all.filter(lead => lead.human_decision !== "REJECTED")),
+    researchBriefs(),
     readSpeedChecks(),
     db.all<{ lead_number: string }>("SELECT DISTINCT lead_number FROM send_log WHERE mode = 'live' AND status = 'sent'"),
     allDemos(),

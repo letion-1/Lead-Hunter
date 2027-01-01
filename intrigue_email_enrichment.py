@@ -208,10 +208,11 @@ def classify(address: str, domain: str) -> tuple[str, str]:
     return category, status
 
 
-def load_leads() -> list[dict[str, str]]:
+def load_leads(only: str = "") -> list[dict[str, str]]:
     conn = lead_db.connect()
     try:
-        return [{k: "" if v is None else str(v) for k, v in row.items()} for row in lead_db.list_prospects(conn)]
+        return [{k: "" if v is None else str(v) for k, v in row.items()} for row in
+                (lead_db.list_some_prospects(conn, [only]) if only else lead_db.list_prospects(conn))]
     finally:
         conn.close()
 
@@ -301,7 +302,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.limit is not None and not 1 <= args.limit <= 30:
         parser.error("--limit must be between 1 and 30")
-    leads = load_leads()
+    leads = load_leads(args.lead_id or "")
     if args.lead_id:
         leads = [row for row in leads if row["lead_number"] == args.lead_id]
         if not leads:

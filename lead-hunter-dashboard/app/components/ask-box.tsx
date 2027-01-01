@@ -2,6 +2,7 @@
 // "Ask Lead Hunter": type what you want in plain words, check the AI's plan, then let it
 // search, add and rank the businesses. Nothing is sent to anyone.
 import { useCallback, useEffect, useState } from "react";
+import { usePolling } from "./use-polling";
 import Link from "next/link";
 import { Icon } from "./icons";
 
@@ -58,11 +59,7 @@ export default function AskBox({ compact = false }: { compact?: boolean }) {
     return () => clearTimeout(first);
   }, [load]);
   const active = Boolean(status?.active);
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => { void load(); }, 5000);
-    return () => clearInterval(timer);
-  }, [active, load]);
+  usePolling(active, 5000, () => void load());
 
   async function ask(event?: React.FormEvent) {
     event?.preventDefault();

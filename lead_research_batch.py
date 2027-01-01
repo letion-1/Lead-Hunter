@@ -71,18 +71,13 @@ def reconnect_if_broken(conn):
 
 
 def select(conn, limit: int, stale_days: int, include_drafts: bool, only: list[str]) -> list[dict]:
-    rows = lead_db.list_prospects(conn)
     if only:
-        wanted = set(only)
-        return [r for r in rows if r["lead_number"] in wanted][:limit]
+        return lead_db.list_some_prospects(conn, only)[:limit]
+    rows = lead_db.list_prospects(conn)
     cutoff = (datetime.now(timezone.utc) - timedelta(days=stale_days)).isoformat()
     drafts = {r[0] for r in conn.execute("SELECT lead_number FROM proposals")}
     now = datetime.now(timezone.utc)
-    researched = {}
-    for lead_number, data in conn.execute("SELECT lead_number, data FROM research_results"):
-        parsed = json.loads(data)
-        researched[lead_number] = (parsed.get("updated_at") or "", "signals" in parsed,
-                                   str(parsed.get("evidence_status") or ""))
+    researched = lead_db.research_states(conn)
     picked = []
     for row in rows:
         number = row["lead_number"]

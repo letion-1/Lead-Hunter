@@ -3,6 +3,7 @@
 // running ads, writes a campaign with three ads and three pictures each. You pick the
 // pictures, edit, approve, create it in Meta (paused) and launch it yourself.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { usePolling } from "../components/use-polling";
 import { useRouter } from "next/navigation";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 
@@ -231,11 +232,7 @@ export default function AdsPage() {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- first load from the server
   useEffect(() => { void load().catch(e => setError(String(e))); }, [load]);
   const working = data?.campaigns.some(c => c.status === "BUILDING" || c.plan?.ads.some(a => a.images.some(i => i.state === "making")));
-  useEffect(() => {
-    if (!working) return;
-    const timer = window.setTimeout(() => void load(), 5000);
-    return () => window.clearTimeout(timer);
-  }, [data, working, load]);
+  usePolling(Boolean(working), 8000, () => void load());
 
   async function build() {
     setBusy(true); setError(""); setNote("");

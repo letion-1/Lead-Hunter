@@ -169,6 +169,32 @@ def list_prospects(conn: sqlite3.Connection) -> list[dict]:
     return [dict(row) for row in conn.execute(PROSPECT_VIEW + " ORDER BY p.created_at, p.lead_number")]
 
 
+def list_some_prospects(conn: sqlite3.Connection, lead_numbers: list[str]) -> list[dict]:
+    """Only these prospects, in the usual order (the whole table is a large download on Supabase)."""
+    rows: list[dict] = []
+    wanted = list(dict.fromkeys(lead_numbers))
+    for start in range(0, len(wanted), 200):
+        part = wanted[start:start + 200]
+        marks = ", ".join("?" for _ in part)
+        rows += [dict(row) for row in conn.execute(PROSPECT_VIEW + f" WHERE p.lead_number IN ({marks})", part)]
+    return sorted(rows, key=lambda row: (row["created_at"], row["lead_number"]))
+
+
+def research_states(conn: sqlite3.Connection) -> dict[str, tuple[str, bool, str]]:
+    """Per researched prospect: when, whether it has signals, and its status. Without the page texts."""
+    if isinstance(conn, PgConnection):
+        # Postgres refuses the zero character some websites contain, so it is swapped for a harmless one first.
+        data = r"REPLACE(data, '\u0000', '\ufffd')::json"
+        sql = (f"SELECT lead_number, {data}->>'updated_at' AS at, ({data}->'signals') IS NOT NULL AS signals, "
+               f"{data}->>'evidence_status' AS status FROM research_results")
+        return {row[0]: (row[1] or "", bool(row[2]), row[3] or "") for row in (tuple(r) for r in conn.execute(sql))}
+    states = {}
+    for lead_number, data in conn.execute("SELECT lead_number, data FROM research_results"):
+        parsed = json.loads(data)
+        states[lead_number] = (parsed.get("updated_at") or "", "signals" in parsed, str(parsed.get("evidence_status") or ""))
+    return states
+
+
 def upsert_research(conn: sqlite3.Connection, lead_number: str, data: dict) -> None:
     conn.execute(
         """

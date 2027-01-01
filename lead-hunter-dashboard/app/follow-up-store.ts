@@ -164,15 +164,25 @@ export function composeWebsiteFollowUp(company: string, step: Step, language: La
  * queue for approval. Never approves or sends anything. Returns how many were written.
  */
 export async function draftDueFollowUps(at = new Date()): Promise<number> {
-  const leads = await database().all<{ lead_number: string }>("SELECT DISTINCT lead_number FROM send_log WHERE step = 0 AND status = 'sent'");
-  let written = 0;
+  // Only businesses that can be due: first email old enough, no answer yet, and the next follow-up neither
+  // written nor sent. The worker asks every 30 minutes, and checking everyone ever emailed adds up.
+  // pipeline() below still decides.
+  const modes = sendMode() === "live" ? "('live')" : "('live', 'test')";
+  const sent = (step: number) => `EXISTS (SELECT 1 FROM send_log s WHERE s.lead_number = f.lead_number AND s.step = ${step} AND s.status = 'sent' AND s.mode IN ${modes})`;
+  const written = (step: number) => `EXISTS (SELECT 1 FROM follow_ups u WHERE u.lead_number = f.lead_number AND u.step = ${step})`;
+  const leads = await database().all<{ lead_number: string }>(`SELECT DISTINCT f.lead_number FROM send_log f
+    WHERE f.step = 0 AND f.status = 'sent' AND f.mode IN ${modes} AND f.created_at <= ?
+      AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.lead_number = f.lead_number AND r.kind <> 'auto_reply')
+      AND NOT ${sent(2)} AND NOT (${sent(1)} AND ${written(2)}) AND (${sent(1)} OR NOT ${written(1)})`,
+  [new Date(at.getTime() - followUpDays()[0] * 86_400_000).toISOString()]);
+  let count = 0;
   for (const { lead_number } of leads) {
     const state = await pipeline(lead_number, at);
     if (state.stage !== "due" || !state.next_step) continue;
     if (await readFollowUp(lead_number, state.next_step)) continue;
-    if ((await createFollowUp(lead_number, state.next_step)).code === 200) written++;
+    if ((await createFollowUp(lead_number, state.next_step)).code === 200) count++;
   }
-  return written;
+  return count;
 }
 
 /** The first email, quoted under a follow-up the way mail programs do. */

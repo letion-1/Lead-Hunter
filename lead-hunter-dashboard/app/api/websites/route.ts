@@ -6,8 +6,9 @@ import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../l
 import { readResearchJob, startResearch } from "../../lib/research-runner";
 import { setting } from "../../lib/settings";
 import { currentTenant } from "../../lib/tenant";
-import { database } from "../../lib/db";
-import { aiPhotoOn, stockPhotosOn } from "../../lib/demo-site";
+import { allProposals, listProspects } from "../../lib/db";
+import { known, readOnce } from "../../lib/row-cache";
+import { aiPhotoOn, demosBySlug, stockPhotosOn } from "../../lib/demo-site";
 import { usableEmails } from "../../lib/email-quality";
 import { bookingLink } from "../../lib/website-email";
 import { contentHash, demoStillPublished } from "../../proposal-store";
@@ -21,9 +22,9 @@ const LEAD = /^[A-Za-z0-9-]{1,40}$/;
 export async function GET(request: Request) {
   if (!(await isLocalRequest(request))) return localOnly();
   try {
-    const [leads, hunt, research, requests] = await Promise.all([websiteLeads(), readHunt(), readResearchJob(), demoRequests()]);
+    const [leads, hunt, research, requests] = await readOnce(() => Promise.all([websiteLeads(), readHunt(), readResearchJob(), demoRequests()]));
     return Response.json({
-      leads, emails: await emailState(), requests, booking: bookingLink(setting("BOOKING_URL")), speedKey: speedKeySet(), trades: SUGGESTED_TRADES,
+      leads, emails: await readOnce(emailState), requests, booking: bookingLink(setting("BOOKING_URL")), speedKey: speedKeySet(), trades: SUGGESTED_TRADES,
       workspace: currentTenant()?.slug || "default", aiConfigured: Boolean(setting("OPENROUTER_API_KEY")), photosConfigured: stockPhotosOn(), aiPhoto: aiPhotoOn(),
       // The last search started from this page (the Ask box's own searches are shown there).
       hunt: hunt?.plan.purpose === "websites" ? hunt : null, huntActive: isActive(hunt), otherHunt: Boolean(hunt && isActive(hunt) && hunt.plan.purpose !== "websites"),
@@ -38,12 +39,12 @@ export async function GET(request: Request) {
 
 /** Per business: a usable address, and the website email draft (if any) with its state. */
 async function emailState() {
-  const db = database();
   const out: Record<string, { address: string; draft: "" | "DRAFT" | "APPROVED"; other: boolean; current: boolean; hash: string }> = {};
-  for (const row of await db.all<{ lead_number: string; email: string; emails: string; website: string }>("SELECT lead_number, email, emails, website FROM prospects")) {
+  for (const row of await listProspects()) {
     out[row.lead_number] = { address: usableEmails([row.email, row.emails].filter(Boolean).join("; "), row.website)[0] || "", draft: "", other: false, current: false, hash: "" };
   }
-  for (const p of await db.all<Record<string, string>>("SELECT * FROM proposals")) {
+  for (const demo of await demosBySlug()) known(`demo:${demo.slug}`, demo);
+  for (const p of Object.values(await allProposals())) {
     const entry = out[p.lead_number];
     if (!entry) continue;
     if (!String(p.evidence_hash).startsWith("demo:")) { entry.other = true; continue; }

@@ -20,6 +20,7 @@ import { siteWords } from "./demo-words";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { imageKind, imageModel } from "./ads-ai";
+import { cachedRows, remember } from "./row-cache";
 import { diskPath, readMedia, readStored, removeMedia, uploadMedia, writeStored } from "./files";
 import { currentTenant } from "./tenant";
 
@@ -693,15 +694,19 @@ export async function demoFor(leadNumber: string): Promise<DemoRow | null> {
 
 export async function demoBySlug(slug: string): Promise<DemoRow | null> {
   if (!/^[a-z0-9-]{3,60}$/.test(slug)) return null;
-  return asRow(await database().get("SELECT * FROM demo_sites WHERE slug = ?", [slug]));
+  return remember(`demo:${slug}`, async () => asRow(await database().get("SELECT * FROM demo_sites WHERE slug = ?", [slug])));
+}
+
+/** Every demo with its content, by its public name. */
+export async function demosBySlug(): Promise<DemoRow[]> {
+  return (await cachedRows("demo_sites", "id")).map(row => asRow(row)).filter((row): row is DemoRow => Boolean(row));
 }
 
 export type DemoListing = Omit<DemoRow, "content"> & { hero: "video" | "ai" | "stock" | "none"; hero_issue: string; video: string; logo: boolean | null };
 export async function allDemos(): Promise<Record<string, DemoListing>> {
   const out: Record<string, DemoListing> = {};
   const videos = await heroVideos();
-  for (const row of await database().all<Record<string, unknown>>(
-    "SELECT id, lead_number, slug, status, language, source, note, approved_hash, approved_by, approved_at, views, last_viewed_at, created_at, updated_at, content FROM demo_sites")) {
+  for (const row of await cachedRows("demo_sites", "id")) {
     let content: Partial<DemoContent> = {};
     try { content = JSON.parse(String(row.content)) as DemoContent; } catch { /* shown as no picture */ }
     const { content: _drop, ...rest } = row; void _drop;

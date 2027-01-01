@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { getResearchData, pythonExe, rootDir, workspaceDir } from "./db";
+import { database, pythonExe, rootDir, workspaceDir } from "./db";
 import { readStored, writeStored } from "./files";
 import { openJobs, startJob, usesWorker } from "./jobs";
 import { workerEnv } from "./settings";
@@ -96,9 +96,13 @@ async function readPart(file: string): Promise<PartStatus | null> {
 
 /** Leads from the list that have no stored research yet. */
 async function unresearched(leads: string[]): Promise<string[]> {
-  const left: string[] = [];
-  for (const lead of leads) if (!(await getResearchData(lead))) left.push(lead);
-  return left;
+  const done = new Set<string>();
+  for (let i = 0; i < leads.length; i += 200) {
+    const part = leads.slice(i, i + 200);
+    for (const row of await database().all<{ lead_number: string }>(
+      `SELECT lead_number FROM research_results WHERE lead_number IN (${part.map(() => "?").join(", ")})`, part)) done.add(row.lead_number);
+  }
+  return leads.filter(lead => !done.has(lead));
 }
 
 /**

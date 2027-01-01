@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import PhoneFold from "../components/phone-fold";
+import { usePolling } from "../components/use-polling";
 import HeroVideos from "./hero-videos";
 import WorkspaceSidebar from "../components/workspace-sidebar";
 
@@ -146,11 +147,7 @@ export default function WebsitesPage() {
   useEffect(() => { if (only) listTop.current?.scrollIntoView({ block: "start" }); }, [only]);
 
   const busy = Boolean(data?.huntActive || data?.research?.status === "running");
-  useEffect(() => {
-    if (!busy) return;
-    const timer = window.setInterval(() => setTick(value => value + 1), 5000);
-    return () => window.clearInterval(timer);
-  }, [busy]);
+  usePolling(busy, 10_000, () => setTick(value => value + 1));
 
   useEffect(() => {
     if (!speedQueue.length) return;

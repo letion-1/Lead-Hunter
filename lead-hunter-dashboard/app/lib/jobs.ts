@@ -92,6 +92,8 @@ export async function lastWorkerSeen(): Promise<string> {
 /** Take the oldest queued job (safe with several workers). */
 export async function claimJob(worker: string, only?: JobKind): Promise<JobRow | null> {
   const db = await controlDb();
+  // Asked every few seconds, day and night, so first the smallest possible question.
+  if (!(await db.get(`SELECT 1 AS n FROM jobs WHERE status = 'queued'${only ? " AND kind = ?" : ""} LIMIT 1`, only ? [only] : []))) return null;
   const row = await db.get<JobRow>(`UPDATE jobs SET status = 'running', worker = ?, started_at = ?
     WHERE id = (SELECT id FROM jobs WHERE status = 'queued'${only ? " AND kind = ?" : ""} ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,
     only ? [worker, now(), only] : [worker, now()]);

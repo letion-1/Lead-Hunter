@@ -184,6 +184,11 @@ export function lockedEvidence(lead: Lead, research: ResearchPages | null, opps:
   return own.length ? own : generalEvidence(lead, service);
 }
 
+/** Is this the plain introduction? It always holds, so no research is needed to check it. */
+export function isGeneralKey(lead: Lead, key: string): boolean {
+  return generalEvidence(lead).some(e => evidenceKey(e) === key);
+}
+
 /** Keys of all evidence that still holds today, for checking whether a saved draft is current. */
 export function currentEvidenceKeys(lead: Lead, research: ResearchPages | null, opps: Opportunity[]): Set<string> {
   // A general introduction stays valid when research later finds something more specific.

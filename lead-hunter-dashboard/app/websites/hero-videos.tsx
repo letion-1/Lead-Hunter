@@ -3,6 +3,7 @@
 // Your own hero videos for demo websites of one industry (real estate). Upload once; the
 // worker makes a small, silent copy and a still; every real estate demo then plays one.
 import { useEffect, useState } from "react";
+import { usePolling } from "../components/use-polling";
 
 type Video = { id: string; industry: string; name: string; status: "processing" | "ready" | "failed"; error: string;
   width: number; height: number; seconds: number; bytes: number; used: number; cut_end?: number; full?: boolean; version?: number };
@@ -27,11 +28,7 @@ export default function HeroVideos({ wanted = false }: { wanted?: boolean }) {
   }, []);
   // While a video is being made smaller on the worker, look again every 10 seconds.
   const waiting = Boolean(library?.videos.some(v => v.status === "processing"));
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setInterval(() => void load(), 10_000);
-    return () => clearInterval(timer);
-  }, [waiting]);
+  usePolling(waiting, 10_000, () => void load());
 
   async function post(init: RequestInit) {
     const response = await fetch("/api/websites/hero-videos", { method: "POST", ...init });

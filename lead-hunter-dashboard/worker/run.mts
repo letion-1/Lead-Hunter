@@ -12,7 +12,7 @@
 import { hostname } from "node:os";
 import { listWorkspaces, workspaceById, tenantFor } from "../app/lib/control";
 import { sweepInbox } from "../app/inbox-sweep";
-import { sendDue } from "../app/send-queue";
+import { queueWaits, sendDue } from "../app/send-queue";
 import { claimJob, endOwnStopped, finishJob, heartbeat, requeueStale, runHandler, type JobKind } from "../app/lib/jobs";
 import { loadSettings } from "../app/lib/settings";
 import { patiently } from "../app/lib/retry";
@@ -42,13 +42,23 @@ if (ended) console.log(`Ended ${ended} job(s) a stopped worker had left open.`);
 let lastCleanup = 0;
 let lastSweep = 0;
 let lastQueue = 0;
+/** When a workspace's waiting (not yet due) emails were last looked at in full. */
+const lastLook = new Map<number, number>();
 
 /** Emails queued with "Send selected" that are due now, for every workspace (one at a time, spaced). */
 async function sendQueuesAll(): Promise<void> {
   for (const workspace of await listWorkspaces()) {
     try {
       const tenant = tenantFor(workspace, { id: 0, email: "worker", name: "Worker" }, "owner");
-      const sent = await runAs(tenant, async () => { await loadSettings(); return sendDue(fetch, 1); });
+      const sent = await runAs(tenant, async () => {
+        // Nothing waiting: nothing to load. Only later emails: a full look every 5 minutes is enough
+        // (they can still move to today when the daily limit was raised).
+        const waits = await queueWaits();
+        if (waits === "no" || (waits === "later" && Date.now() - (lastLook.get(workspace.id) || 0) < 5 * 60_000)) return 0;
+        lastLook.set(workspace.id, Date.now());
+        await loadSettings();
+        return sendDue(fetch, 1);
+      });
       if (sent) console.log(`Outreach ${workspace.slug}: sent ${sent} queued email.`);
     } catch (error) {
       console.error(`Send queue for ${workspace.slug} failed:`, error instanceof Error ? error.message : error);

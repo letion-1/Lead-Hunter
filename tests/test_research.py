@@ -230,6 +230,11 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(result["evidence_status"], "no_website")
         self.assertEqual(result["top_service"], "web_development")
 
+    def test_batch_with_chosen_leads_reads_only_those(self):
+        with mock.patch.object(lead_db, "list_prospects", side_effect=AssertionError("whole table")):
+            picked = [r["lead_number"] for r in lead_research_batch.select(self.conn, 10, 30, False, ["4", "1", "nope"])]
+        self.assertEqual(picked, ["1", "4"])
+
     def test_batch_skips_rejected_and_drafted(self):
         picked = [r["lead_number"] for r in lead_research_batch.select(self.conn, 10, 30, False, [])]
         self.assertEqual(picked, ["1", "4"])

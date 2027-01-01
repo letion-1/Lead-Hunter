@@ -1,10 +1,13 @@
 // Outreach drafts: list, create from evidence, regenerate, and save edits. Nothing is ever sent here.
-import { allProposals, getResearchData, listProspects, reviewerName } from "../../lib/db";
+import { allOpportunities, allProposals, database, getResearchData, listProspects, researchBriefs, researchTexts, reviewerName } from "../../lib/db";
+import { cachedRows, known, readOnce } from "../../lib/row-cache";
+import { demosBySlug } from "../../lib/demo-site";
+import { isDemoEvidence } from "../../lib/website-email";
 import { isRunning, readResearchJob } from "../../lib/research-runner";
 import { usableEmails } from "../../lib/email-quality";
 import { scannedEmails } from "../../lib/contact-enrichment-run";
 import { isLocalRequest, isLocalWrite, localOnly, readJsonObject } from "../../lib/local-request";
-import { isServiceId, polishOutreach } from "../../lib/outreach";
+import { isGeneralKey, isServiceId, polishOutreach } from "../../lib/outreach";
 import { pipeline } from "../../follow-up-store";
 import {
   approvalBlocker, contentHash, evidenceCurrent, isApprovedForOutreach, isLanguage, isOfferId, outreachEvidence,
@@ -13,18 +16,54 @@ import {
 import { setting } from "../../lib/settings";
 import { onlyService } from "../../lib/business-profile";
 
-async function stageOf(leadNumber: string) {
+/**
+ * Reads everything the list needs in a few queries, before each business is looked at (one by
+ * one this was several queries and the full website texts per business, up to five times over).
+ * Full texts are only loaded where a quote has to be found in them.
+ */
+async function preload(leads: Record<string, string>[], drafts: Record<string, Proposal>): Promise<Set<string>> {
+  const [opportunities, briefs, reviews, demos, only] = await Promise.all([
+    allOpportunities(), researchBriefs(), cachedRows<{ lead_number: string }>("reviews", "lead_number"), demosBySlug(), onlyService()]);
+  const quoted = new Set(leads.filter(lead => {
+    const found = opportunities[lead.lead_number] || [], draft = drafts[lead.lead_number];
+    if (found.some(o => (!only || o.service === only) && o.evidence.some(e => e.quote))) return true;
+    return Boolean(draft && !isDemoEvidence(draft.evidence_hash) && !(isServiceId(draft.service_id) && isGeneralKey(lead, draft.evidence_hash)));
+  }).map(lead => lead.lead_number));
+  const research = new Map(briefs.map(row => [row.lead_number, row.data]));
+  for (const row of await researchTexts(quoted)) research.set(row.lead_number, row.data);
+  const review = new Map(reviews.map(row => [row.lead_number, row]));
+  for (const lead of leads) {
+    const id = lead.lead_number, text = research.get(id);
+    known(`prospect:${id}`, lead);
+    known(`proposal:${id}`, drafts[id] || null);
+    known(`opportunities:${id}`, opportunities[id] || []);
+    known(`review:${id}`, review.get(id) || null);
+    known(`research:${id}`, text ? JSON.parse(text) : null);
+  }
+  for (const demo of demos) known(`demo:${demo.slug}`, demo);
+  // Businesses with anything to show in the pipeline; the rest are simply not contacted yet.
+  return new Set((await database().all<{ lead_number: string }>("SELECT lead_number FROM send_log WHERE status = 'sent' UNION SELECT lead_number FROM replies")).map(row => row.lead_number));
+}
+
+async function stageOf(leadNumber: string, active: Set<string>) {
+  if (!active.has(leadNumber)) return { stage: "not_contacted" as const, due_at: "", interested: false };
   const state = await pipeline(leadNumber);
   return { stage: state.stage, due_at: state.due_at, interested: state.interested };
 }
 
 export async function GET(request: Request) {
   if (!(await isLocalRequest(request))) return localOnly();
+  return readOnce(list);
+}
+
+async function list(): Promise<Response> {
   try {
     const drafts = (await allProposals()) as Record<string, Proposal>;
     // Emails found with "Find email" on Prospects count too (older scans were only kept there).
     const scanned = await scannedEmails();
-    const records = await Promise.all((await listProspects()).filter(lead => lead.human_decision !== "REJECTED").map(async lead => {
+    const leads = (await listProspects()).filter(lead => lead.human_decision !== "REJECTED");
+    const active = await preload(leads, drafts);
+    const records = await Promise.all(leads.map(async lead => {
       const evidence = await outreachEvidence(lead.lead_number);
       const draft = drafts[lead.lead_number] || null;
       return {
@@ -45,7 +84,7 @@ export async function GET(request: Request) {
         approved: (await isApprovedForOutreach(draft)),
         approval_blocker: draft ? (await approvalBlocker(lead.lead_number)) : null,
         stale: Boolean(draft && !(await evidenceCurrent(draft))),
-        ...await stageOf(lead.lead_number),
+        ...await stageOf(lead.lead_number, active),
       };
     }));
     const job = await readResearchJob();

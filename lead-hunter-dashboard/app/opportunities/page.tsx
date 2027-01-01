@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { usePolling } from "../components/use-polling";
 import Link from "next/link";
 import PhoneFold from "../components/phone-fold";
 import WorkspaceSidebar from "../components/workspace-sidebar";
@@ -59,11 +60,7 @@ export default function OpportunitiesPage() {
   }, [tick]);
 
   const running = data?.job?.status === "running";
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => setTick(value => value + 1), 4000);
-    return () => window.clearInterval(timer);
-  }, [running]);
+  usePolling(running, 8000, () => setTick(value => value + 1));
 
   const names = useMemo(() => Object.fromEntries((data?.services || []).map(s => [s.id, s.en])), [data]);
   const shown = useMemo(() => (data?.ranked || []).filter(row =>

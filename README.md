@@ -242,6 +242,8 @@ How it fits together:
 - **Vercel** runs the dashboard pages and quick actions: reviewing, drafts, approvals, sending approved emails, checking Outlook replies, publishing approved posts.
 - **The worker** runs the heavy jobs Vercel cannot: Google Maps discovery, website research, contact scans and image or video rendering. The dashboard puts these in a queue table, and the worker picks them up. Run it on your PC (or any server with the repo, Python and ffmpeg). When it is off, the jobs wait and run once it starts. The worker never sends emails or publishes posts.
 
+**Data traffic (egress).** Supabase's free plan includes about 5 GB a month. List pages therefore keep rows in memory and only download new or changed ones (`app/lib/row-cache.ts`), pages refresh only while they are in view and something is running (`usePolling`), and videos load straight from Storage. New code that lists every business should use `cachedRows()`, `listProspects()` or `researchBriefs()` instead of `SELECT *` from `research_results`: that table holds the full text of every website read.
+
 ### 1. Create the Supabase project
 
 1. At [supabase.com](https://supabase.com), create a project. Pick a region near you and set the same area in `vercel.json` ("regions"): it is `dub1` (Dublin), next to West EU (Ireland, eu-west-1). Save the database password somewhere safe.

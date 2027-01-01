@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { domainKey, phoneKey } from "./identity";
 import { ddlText, inTx, postgresDb, schemaFor, sqliteDb, usePostgres, WORKSPACE_TABLES, type Db } from "./sql";
+import { cachedRows, remember } from "./row-cache";
 import { SERVICES } from "./schema-sql";
 import { currentTenant } from "./tenant";
 
@@ -137,12 +138,30 @@ function asLead(row: unknown): Lead {
 }
 
 export async function listProspects(): Promise<Lead[]> {
-  return (await database().all(PROSPECT_VIEW + " ORDER BY p.created_at, p.lead_number")).map(asLead);
+  if (!usePostgres()) return (await database().all(PROSPECT_VIEW + " ORDER BY p.created_at, p.lead_number")).map(asLead);
+  // The same view put together here, so only new and changed businesses are downloaded (row-cache.ts).
+  const db = database();
+  const [rows, reviews, sends, deals] = await Promise.all([
+    cachedRows("prospects", "lead_number", { tail: "ORDER BY created_at, lead_number" }),
+    cachedRows<ReviewRecord>("reviews", "lead_number"),
+    db.all<{ lead_number: string; at: string }>("SELECT lead_number, MIN(created_at) AS at FROM send_log WHERE status = 'sent' AND mode = 'live' GROUP BY lead_number"),
+    db.all<{ lead_number: string; stage: string }>("SELECT lead_number, stage FROM deals"),
+  ]);
+  const review = new Map(reviews.map(r => [r.lead_number, r]));
+  const sent = new Map(sends.map(r => [r.lead_number, r.at]));
+  const stage = new Map(deals.map(r => [r.lead_number, r.stage]));
+  return rows.map(row => {
+    const id = String(row.lead_number), r = review.get(id);
+    return asLead({ ...row, human_decision: r?.decision ?? "PENDING", reviewer_notes: r?.notes ?? "", reviewed_at: r?.updated_at ?? "",
+      contacted_at: sent.get(id) ?? "", deal_stage: stage.get(id) ?? "" });
+  });
 }
 
 export async function getProspect(leadNumber: string): Promise<Lead | null> {
-  const row = await database().get(PROSPECT_VIEW + " WHERE p.lead_number = ?", [leadNumber]);
-  return row ? asLead(row) : null;
+  return remember(`prospect:${leadNumber}`, async () => {
+    const row = await database().get(PROSPECT_VIEW + " WHERE p.lead_number = ?", [leadNumber]);
+    return row ? asLead(row) : null;
+  });
 }
 
 const PROSPECT_TEXT_FIELDS = [
@@ -174,8 +193,10 @@ export async function insertImportedProspects(rows: Lead[]): Promise<number> {
 // ------------------------------------------------------------------ reviews
 
 export async function getReview(leadNumber: string): Promise<ReviewRecord | null> {
-  const row = await database().get("SELECT * FROM reviews WHERE lead_number = ?", [leadNumber]);
-  return row ? plain<ReviewRecord>(row) : null;
+  return remember(`review:${leadNumber}`, async () => {
+    const row = await database().get("SELECT * FROM reviews WHERE lead_number = ?", [leadNumber]);
+    return row ? plain<ReviewRecord>(row) : null;
+  });
 }
 
 /** Save the current decision and append it to the history (only when something changed). */
@@ -203,13 +224,41 @@ export async function reviewHistory(leadNumber: string): Promise<ReviewEvent[]> 
 // ----------------------------------------------------------------- research
 
 export async function getResearchData<T>(leadNumber: string): Promise<T | null> {
-  const row = await database().get<{ data: string }>("SELECT data FROM research_results WHERE lead_number = ?", [leadNumber]);
-  return row ? JSON.parse(row.data) as T : null;
+  return remember(`research:${leadNumber}`, async () => {
+    const row = await database().get<{ data: string }>("SELECT data FROM research_results WHERE lead_number = ?", [leadNumber]);
+    return row ? JSON.parse(row.data) as T : null;
+  });
+}
+
+/**
+ * Every stored research without the page texts (they are over 90% of its size): status, website,
+ * signals and page addresses, as JSON text. For lists, which never show the texts.
+ */
+export async function researchBriefs(): Promise<{ lead_number: string; data: string; updated_at: string }[]> {
+  const all = { tail: "", columns: "lead_number, data, updated_at" };
+  if (!usePostgres()) return cachedRows("research_results", "lead_number", all);
+  // Postgres refuses the zero character some websites contain, so it is swapped for a harmless one first.
+  const json = "REPLACE(data, '\\u0000', '\\ufffd')::json";
+  const brief = `json_strip_nulls(json_build_object('evidence_status', ${json}->'evidence_status', 'website', ${json}->'website',
+    'signals', ${json}->'signals', 'pages', CASE WHEN json_typeof(${json}->'pages') = 'array'
+      THEN (SELECT json_agg(json_build_object('url', page->'url')) FROM json_array_elements(${json}->'pages') AS page) END))::text`;
+  try {
+    return await cachedRows("research_results", "lead_number", { name: "brief", columns: `lead_number, ${brief} AS data, updated_at` });
+  } catch (error) {
+    // One damaged record must not hide the whole list: read the records as they are.
+    console.error("Short research could not be read, reading all of it", error);
+    return cachedRows("research_results", "lead_number", all);
+  }
+}
+
+/** The complete research of these prospects, as JSON text. */
+export async function researchTexts(leadNumbers?: Set<string>): Promise<{ lead_number: string; data: string }[]> {
+  return cachedRows("research_results", "lead_number", { keys: leadNumbers });
 }
 
 export async function allResearchData<T>(): Promise<Record<string, T>> {
   const result: Record<string, T> = {};
-  for (const row of await database().all<{ lead_number: string; data: string }>("SELECT lead_number, data FROM research_results")) {
+  for (const row of await researchTexts()) {
     result[row.lead_number] = JSON.parse(row.data) as T;
   }
   return result;
@@ -218,13 +267,15 @@ export async function allResearchData<T>(): Promise<Record<string, T>> {
 // ---------------------------------------------------------------- proposals
 
 export async function getProposal(leadNumber: string): Promise<ProposalRow | null> {
-  const row = await database().get("SELECT * FROM proposals WHERE lead_number = ?", [leadNumber]);
-  return row ? plain<ProposalRow>(row) : null;
+  return remember(`proposal:${leadNumber}`, async () => {
+    const row = await database().get("SELECT * FROM proposals WHERE lead_number = ?", [leadNumber]);
+    return row ? plain<ProposalRow>(row) : null;
+  });
 }
 
 export async function allProposals(): Promise<Record<string, ProposalRow>> {
   const result: Record<string, ProposalRow> = {};
-  for (const row of await database().all("SELECT * FROM proposals")) {
+  for (const row of await cachedRows("proposals", "lead_number")) {
     const proposal = plain<ProposalRow>(row);
     result[proposal.lead_number] = proposal;
   }
@@ -284,7 +335,7 @@ function asOpportunity(row: unknown): Opportunity {
 
 export async function allOpportunities(): Promise<Record<string, Opportunity[]>> {
   const result: Record<string, Opportunity[]> = {};
-  for (const row of await database().all("SELECT * FROM opportunities ORDER BY lead_number, fit DESC, id")) {
+  for (const row of await cachedRows("opportunities", "id", { tail: "ORDER BY lead_number, fit DESC, id" })) {
     const opp = asOpportunity(row);
     (result[opp.lead_number] ||= []).push(opp);
   }
@@ -292,7 +343,8 @@ export async function allOpportunities(): Promise<Record<string, Opportunity[]>>
 }
 
 export async function opportunitiesFor(leadNumber: string): Promise<Opportunity[]> {
-  return (await database().all("SELECT * FROM opportunities WHERE lead_number = ? ORDER BY fit DESC, id", [leadNumber])).map(asOpportunity);
+  return remember(`opportunities:${leadNumber}`, async () =>
+    (await database().all("SELECT * FROM opportunities WHERE lead_number = ? ORDER BY fit DESC, id", [leadNumber])).map(asOpportunity));
 }
 
 /** Researched prospects ranked by score. Rejected prospects are left out. */
@@ -332,9 +384,8 @@ export async function researchCoverage(): Promise<Coverage> {
     SELECT (SELECT COUNT(*) FROM prospects) AS prospects,
            (SELECT COUNT(*) FROM prospect_scores) AS researched,
            (SELECT COUNT(*) FROM reviews WHERE decision = 'REJECTED') AS rejected`);
-  const unscored = await db.all<{ data: string }>(`SELECT r.data FROM research_results r
-    WHERE NOT EXISTS (SELECT 1 FROM prospect_scores s WHERE s.lead_number = r.lead_number)`);
-  const unreadable = unscored.filter(row => { try { return (JSON.parse(row.data) as { signals?: unknown }).signals != null; } catch { return false; } }).length;
+  const scored = new Set((await db.all<{ lead_number: string }>("SELECT lead_number FROM prospect_scores")).map(row => row.lead_number));
+  const unreadable = (await researchBriefs()).filter(row => !scored.has(row.lead_number)).filter(row => { try { return (JSON.parse(row.data) as { signals?: unknown }).signals != null; } catch { return false; } }).length;
   return { prospects: Number(counts?.prospects || 0), researched: Number(counts?.researched || 0), unreadable, rejected: Number(counts?.rejected || 0) };
 }
 
